@@ -76,7 +76,7 @@ typedef struct Gfx {
      * be believed (the registers of a frame drawn late went back). Not among the registers a frame keeps. */
     uint32_t xf_row_stamp[0x200], xf_clock, xf_floor;
     int xf_written;
-} Gfx;
+} __attribute__((aligned(32))) Gfx; /* cache lines of its own: the drawing thread's (port_host.h's counts) */
 
 extern Gfx gfx;
 

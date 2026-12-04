@@ -124,6 +124,7 @@ static void show_rates(u64 now)
     if (seconds < 1.0) return;
     printf("\x1b[1;1H\x1b[2K\x1b[33m%5.1f fps\x1b[0m  %5.1f retraces a second  ", (frames - frames_then) / seconds,
            (retraces - retraces_then) / seconds);
+    gfxFlushBuffers(); /* the console flushes on a newline */
     since = now, retraces_then = retraces, frames_then = frames;
 }
 
@@ -160,7 +161,7 @@ void port_console_retrace(uint32_t count)
 typedef struct TimeKeeping {
     u64 spent[PORT_TIME_KINDS], mark;
     int stack[16], depth; /* deeper pushes count, and are charged to the sixteenth */
-} TimeKeeping;
+} __attribute__((aligned(32))) TimeKeeping; /* the two threads' in cache lines of their own (port_host.h) */
 static TimeKeeping game_time, drawing_time; /* the game's thread, the drawing thread (port_sys_thread) */
 static _Thread_local TimeKeeping *own_time;
 
@@ -188,6 +189,8 @@ void port_time_pop(void)
     k->mark = now;
     k->depth--;
 }
+
+uint32_t port_counts[8] __attribute__((aligned(32))); /* port_host.h */
 
 /* For remote_3ds.c: the ticks spent so far in each kind of work, on the game's thread (0) or the drawing
  * thread (1); the time since the thread's last push or pop is not in them yet. */

@@ -12,11 +12,9 @@
 #define CP_REGISTERS GUEST_ADDR(0xCC000000u) /* the command processor's, 0x80 bytes */
 #define PI_REGISTERS GUEST_ADDR(0xCC003000u) /* the processor interface's, 0x100 bytes: the pipe's FIFO */
 
-/* gfx_fifo.c; the compiler tests link (the decomp's port tests) wg_stub.c in its place. */
+/* gfx_fifo.c; and its port_wg_quick (port_host.h) */
 void port_wg_write(const uint8_t *bytes, int count);
 void port_wg_store(uint32_t value, int count);
-extern uint8_t *port_wg_quick_at; /* where the pipe's next byte goes, and how many fit there (gfx_fifo.c) */
-extern uint32_t port_wg_quick_room;
 
 /* Where a volatile store goes: the console's address itself, or with PORT_LOW_MEMORY its low copy (game
  * code writes the pipe, and some other places, through literal console addresses). */
@@ -35,21 +33,24 @@ static inline int is_pipe(const void *address)
     return (uintptr_t)address - WG_PIPE < 8;
 }
 
-/* Another hardware register: the pipe's quick way closes when the command processor's or the processor
- * interface's change, since they say whether the pipe feeds the graphics processor or a display list,
- * and where in RAM the list goes. */
+/* Another hardware register: the pipe's quick way and its typed way close when the command processor's or
+ * the processor interface's change, since they say whether the pipe feeds the graphics processor or a
+ * display list, and where in RAM the list goes. */
 static inline void other_store(const void *address)
 {
-    if ((uintptr_t)address - CP_REGISTERS < 0x80 || (uintptr_t)address - PI_REGISTERS < 0x100) port_wg_quick_room = 0;
+    if ((uintptr_t)address - CP_REGISTERS < 0x80 || (uintptr_t)address - PI_REGISTERS < 0x100) {
+        port_wg_quick.room = 0;
+        port_wg_quick.typed = 0;
+    }
 }
 
 void __becc_vstore8(void *address, uint8_t value)
 {
     address = target(address);
     if (is_pipe(address)) {
-        if (port_wg_quick_room >= 1) {
-            *port_wg_quick_at++ = value;
-            port_wg_quick_room--;
+        if (port_wg_quick.room >= 1) {
+            *port_wg_quick.at++ = value;
+            port_wg_quick.room--;
         } else {
             port_wg_store(value, 1);
         }
@@ -65,11 +66,11 @@ void __becc_vstore16(void *address, uint16_t value)
 
     address = target(address);
     if (is_pipe(address)) {
-        if (port_wg_quick_room >= 2) {
-            uint8_t *to = port_wg_quick_at;
+        if (port_wg_quick.room >= 2) {
+            uint8_t *to = port_wg_quick.at;
             to[0] = (uint8_t)(value >> 8), to[1] = (uint8_t)value;
-            port_wg_quick_at = to + 2;
-            port_wg_quick_room -= 2;
+            port_wg_quick.at = to + 2;
+            port_wg_quick.room -= 2;
         } else {
             port_wg_store(value, 2);
         }
@@ -86,11 +87,11 @@ void __becc_vstore32(void *address, uint32_t value)
 
     address = target(address);
     if (is_pipe(address)) {
-        if (port_wg_quick_room >= 4) {
-            uint8_t *to = port_wg_quick_at;
+        if (port_wg_quick.room >= 4) {
+            uint8_t *to = port_wg_quick.at;
             to[0] = (uint8_t)(value >> 24), to[1] = (uint8_t)(value >> 16), to[2] = (uint8_t)(value >> 8), to[3] = (uint8_t)value;
-            port_wg_quick_at = to + 4;
-            port_wg_quick_room -= 4;
+            port_wg_quick.at = to + 4;
+            port_wg_quick.room -= 4;
         } else {
             port_wg_store(value, 4);
         }

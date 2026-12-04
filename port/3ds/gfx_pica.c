@@ -39,6 +39,10 @@ extern const uint32_t port_pica_shader_size;
 #define TARGET_HEIGHT 480
 #define FRAME_LEFT 80    /* the console's 640 columns in the middle of the 800 */
 #define VERTEX_BYTES (4u << 20)
+#define COMMAND_BYTES (1u << 20)
+#define COMMAND_WORDS (COMMAND_BYTES / 4)
+#define COMMAND_LIMIT (COMMAND_WORDS * 9 / 10)
+#define MAX_FRAME_SPLITS (32 - 8) /* clear, final list and display transfer also take queue entries */
 #define TEXTURE_LIMIT 768
 #define DEPTH_UNITS 16777216.0f
 #define TRANSFER_FLAGS                                                                                       \
@@ -65,6 +69,19 @@ typedef struct PicaTexture {
     C3D_Tex tex;
 } PicaTexture;
 
+typedef struct RetiredTexture {
+    C3D_Tex tex;
+    struct RetiredTexture *next;
+} RetiredTexture;
+
+/* citro3d has no queue getter. Its installed library passes the context itself to libctru. */
+extern char __C3D_Context[];
+static gxCmdQueue_s *const c3d_queue = (gxCmdQueue_s *)__C3D_Context;
+static void (*c3d_queue_finish)(gxCmdQueue_s *);
+static LightLock queue_finish_lock;
+static LightEvent frame_done;
+static int frame_pending;
+
 static C3D_RenderTarget *target;
 static DVLB_s *shader;
 static shaderProgram_s program;
@@ -73,6 +90,8 @@ static C3D_Mtx projection; /* the last set_projection */
 static C3D_Mtx tilt; /* pixels of the 800x480 picture, top row first, to the target's clip space */
 static PicaVertex *vertices;
 static uint32_t vertex_limit, vertex_used, batch_start;
+static uint32_t split_bytes, split_at, splits, flushed_vertex;
+static int heap_flush;
 static int started, in_frame, cull_all, with_textures = 1, cull_setting = 1;
 static int mirrored;     /* the picture is shown mirrored once (SOAL_PICA_FLIP, the touch screen) */
 static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
@@ -80,6 +99,7 @@ static uint32_t frames, dropped, too_big, no_memory;
 uint32_t gfx_pica_frames_shown; /* read by the counter on the bottom screen (sys_3ds.c), from another thread */
 static PicaTexture textures[TEXTURE_LIMIT];
 static int texture_count;
+static RetiredTexture *retired_textures;
 /* The textures of the batch being made: unit u reads the console's map units[u].map with coordinate
  * units[u].coord, scaled to 0..1 over the PICA texture. */
 typedef struct Unit {
@@ -96,23 +116,86 @@ static uint8_t morton[64];
 
 static void set_transform(void); /* the transform on the PICA, below */
 
+static void free_retired_textures(void)
+{
+    while (retired_textures) {
+        RetiredTexture *old = retired_textures;
+        retired_textures = old->next;
+        C3D_TexDelete(&old->tex);
+        free(old);
+    }
+}
+
+static inline uint32_t command_words(void)
+{
+    return COMMAND_WORDS - gpuCmdBufSize + gpuCmdBufOffset;
+}
+
+static void flush_vertices(void)
+{
+    if (flushed_vertex == batch_start) return;
+    GSPGPU_FlushDataCache(vertices + flushed_vertex, (batch_start - flushed_vertex) * sizeof *vertices);
+    flushed_vertex = batch_start;
+}
+
+/* A drain can arrive before FrameEnd has armed the swap, or after another list was added. */
+static void queue_finished(gxCmdQueue_s *queue)
+{
+    LightLock_Lock(&queue_finish_lock);
+    if (queue->lastEntry == queue->numEntries) {
+        c3d_queue_finish(queue);
+        if (frame_pending) {
+            frame_pending = 0;
+            LightEvent_Signal(&frame_done);
+        }
+    }
+    LightLock_Unlock(&queue_finish_lock);
+}
+
 static void begin_frame(void)
 {
     if (in_frame) return;
     /* Waits until the GPU has drawn the last frame, whose vertices are then written over; not for the
      * screen's next refresh (C3D_FRAME_SYNCDRAW): the retraces keep the time (live_3ds.c). */
     port_time_push(PORT_TIME_GPU_WAIT);
+    if (split_bytes && frames) LightEvent_Wait(&frame_done);
     C3D_FrameBegin(0);
     port_time_pop();
+    if (frames) port_count(PORT_COUNT_GPU_US, C3D_GetDrawingTime() * 1000.0f); /* the last frame's, now done */
+    free_retired_textures();
     C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, 0x00FFFFFF);
     C3D_FrameDrawOn(target);
     /* Only the frame's 640 columns of the 800 (in the target's own orientation, rows 80 to 720); after
      * C3D_FrameDrawOn, whose viewport turns the scissor off. */
     C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, FRAME_LEFT, TARGET_HEIGHT, TARGET_WIDTH - FRAME_LEFT);
     in_frame = 1;
-    vertex_used = batch_start = 0;
+    vertex_used = batch_start = flushed_vertex = splits = 0;
+    split_at = split_bytes ? (split_bytes - 1) / 4 + 1 : UINT32_MAX;
+    if (split_bytes) gxCmdQueueRun(c3d_queue);
     frames++;
     gfx.state_changed = 1;
+}
+
+static float end_frame(void)
+{
+    float usage;
+    int final_list;
+
+    flush_vertices();
+    /* FrameEnd flushes the heap after queuing its final list, which may already be running. */
+    if (split_bytes && heap_flush) C3D_FrameSplit(GX_CMDLIST_FLUSH);
+    /* An empty final list leaves citro3d's usage at the last split's value. */
+    final_list = gpuCmdBufOffset != 0;
+    usage = (float)command_words() / COMMAND_WORDS;
+    if (split_bytes) {
+        LightLock_Lock(&queue_finish_lock);
+        LightEvent_Clear(&frame_done);
+        frame_pending = 1;
+    }
+    C3D_FrameEnd(heap_flush ? 0 : GX_CMDLIST_FLUSH);
+    if (split_bytes) LightLock_Unlock(&queue_finish_lock);
+    in_frame = 0;
+    return final_list ? C3D_GetCmdBufUsage() : usage;
 }
 
 /* The console's clip space to the target's: the viewport (pixels = scale * clip + offset * w, depth in
@@ -223,6 +306,19 @@ static PicaTexture *texture_for(const GfxBinding *binding)
     if (width > 1024 || height > 1024) {
         too_big++;
         return NULL;
+    }
+    if (p->ready && p->frame == frames && (p->width != width || p->height != height || p->version != t->version)) {
+        RetiredTexture *old = malloc(sizeof *old);
+        if (!old) {
+            no_memory++;
+            return NULL;
+        }
+        /* Earlier draws still hold this address, even when the new decoding fits in the old storage. */
+        old->tex = p->tex;
+        old->next = retired_textures;
+        retired_textures = old;
+        p->ready = 0;
+        p->frame = frames - 1;
     }
     if (!p->ready || p->width != width || p->height != height) {
         if (p->ready) C3D_TexDelete(&p->tex);
@@ -665,6 +761,7 @@ static void apply_state(void)
     const uint32_t *viewport = &gfx.xf_register[0x1A];
     unsigned mask = 0;
 
+    port_count(PORT_COUNT_STATES, 1);
     gfx_prepare_state();
     set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]), gfx_float(viewport[3]) - (float)state->offset_x,
                    gfx_float(viewport[4]) - (float)state->offset_y, gfx_float(viewport[2]), gfx_float(viewport[5]));
@@ -1056,8 +1153,15 @@ void gfx_gl_flush(void)
 {
     if (!in_frame || vertex_used == batch_start) return;
     C3D_DrawArrays(GPU_TRIANGLES, (int)batch_start, (int)(vertex_used - batch_start));
+    port_count(PORT_COUNT_DRAWS, 1);
+    port_count(PORT_COUNT_VERTICES, vertex_used - batch_start);
     gfx.triangles += (vertex_used - batch_start) / 3;
     batch_start = vertex_used;
+    if (gpuCmdBufOffset >= split_at) {
+        flush_vertices();
+        C3D_FrameSplit(GX_CMDLIST_FLUSH);
+        if (++splits == MAX_FRAME_SPLITS) split_at = UINT32_MAX;
+    }
 }
 
 static void put_in(const GfxVertex *v, int slot)
@@ -1117,13 +1221,13 @@ void gfx_gl_triangle(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c)
         port_time_pop();
     }
     if (cull_all) return;
-    if (vertex_used + 3 > vertex_limit || C3D_GetCmdBufUsage() > 0.9f) { /* until the frame ends */
+    if (vertex_used + 3 > vertex_limit || command_words() > COMMAND_LIMIT) { /* until the frame ends */
         static uint32_t told_frame;
         if (told_frame != frames) { /* once a frame: why */
             told_frame = frames;
             port_log("PICA: frame %lu drops triangles: %lu of %lu vertices used, command buffer %.0f%% full",
                      (unsigned long)frames, (unsigned long)vertex_used, (unsigned long)vertex_limit,
-                     C3D_GetCmdBufUsage() * 100.0f);
+                     command_words() * (100.0f / COMMAND_WORDS));
         }
         dropped++;
         return;
@@ -1188,7 +1292,7 @@ void gfx_gl_clear(int left, int top, int width, int height)
 
     if (!in_frame) begin_frame();
     gfx_gl_flush();
-    if (!mask || vertex_used + 6 > vertex_limit) return;
+    if (!mask || vertex_used + 6 > vertex_limit || command_words() > COMMAND_LIMIT) return;
     set_projection(1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
     plain_environment();
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
@@ -1218,19 +1322,20 @@ void gfx_gl_read(int left, int top, int width, int height, int depth)
     (void)left, (void)top, (void)width, (void)height, (void)depth;
 }
 
-/* A finished frame to the top screen: the frame's commands go to the GPU, whose display transfer halves
- * the target into the screen's buffer. */
+/* The display transfer halves the finished target into the top screen's buffer. */
 void gfx_gl_present(int left, int top, int width, int height)
 {
+    float usage;
+
     (void)left, (void)top, (void)width, (void)height;
     if (!in_frame) begin_frame();
     port_time_push(PORT_TIME_PRESENT);
     gfx_gl_flush();
-    if (vertex_used) GSPGPU_FlushDataCache(vertices, vertex_used * sizeof *vertices);
-    C3D_FrameEnd(0);
+    usage = end_frame();
+    port_count(PORT_COUNT_CMDBUF, usage * 1000.0f);
+    port_count(PORT_COUNT_SPLITS, splits);
     port_time_pop();
     __atomic_store_n(&gfx_pica_frames_shown, gfx_pica_frames_shown + 1, __ATOMIC_RELAXED);
-    in_frame = 0;
     gfx.state_changed = 1;
     if (frames % 600 == 0 && port_trace("time")) {
         port_log("PICA: frame %lu: %lu vertices in the last frame, %d textures, %lu triangles dropped, %lu "
@@ -1238,7 +1343,7 @@ void gfx_gl_present(int left, int top, int width, int height)
                  "PICA stages, %lu constant clashes, %lu textures without memory to decode; linear %lu KB free; "
                  "draws transformed on the PICA %lu, on the CPU %lu, batches ended by a full palette %lu",
                  (unsigned long)frames, (unsigned long)vertex_used, texture_count, (unsigned long)dropped,
-                 (unsigned long)too_big, C3D_GetCmdBufUsage() * 100.0f, (unsigned long)too_many_stages,
+                 (unsigned long)too_big, usage * 100.0f, (unsigned long)too_many_stages,
                  (unsigned long)constant_clashes, (unsigned long)no_memory, (unsigned long)linearSpaceFree() / 1024,
                  (unsigned long)gpu_draws, (unsigned long)cpu_draws, (unsigned long)palette_flushes);
     }
@@ -1280,9 +1385,13 @@ const char *gfx_pica_toggle(int which)
 void gfx_pica_close(void)
 {
     if (!started) return;
-    if (in_frame) C3D_FrameEnd(0);
-    in_frame = 0;
+    if (in_frame) {
+        vertex_used = batch_start; /* leave an unfinished batch out of the last submission */
+        end_frame();
+    }
+    if (split_bytes && frames) LightEvent_Wait(&frame_done);
     C3D_Fini();
+    free_retired_textures();
     started = 0;
 }
 
@@ -1293,6 +1402,7 @@ int gfx_gl_start(void)
     C3D_DEPTHTYPE depth;
     unsigned x, y;
     int flip;
+    long split_setting;
 
     for (y = 0; y < 8; y++) {
         for (x = 0; x < 8; x++) {
@@ -1303,11 +1413,20 @@ int gfx_gl_start(void)
     gfx_texture_transient = 1; /* each texture once, in the PICA's copy (gfx_tex.c) */
     texture_flip = (int)port_setting_number("SOAL_PICA_TEXFLIP", 0) ^ 1;
     cull_setting = (int)port_setting_number("SOAL_PICA_CULL", 1);
-    if (!C3D_Init(0x100000)) {
+    split_setting = port_setting_number("SOAL_PICA_SPLIT", 32768);
+    split_bytes = split_setting > 0 ? (uint32_t)split_setting : 0;
+    heap_flush = !split_bytes || port_setting_number("SOAL_PICA_HEAPFLUSH", 0) != 0;
+    if (!C3D_Init(COMMAND_BYTES)) {
         port_log("PICA: citro3d does not start: drawing in software");
         return 0;
     }
     started = 1;
+    if (split_bytes) {
+        LightLock_Init(&queue_finish_lock);
+        LightEvent_Init(&frame_done, RESET_STICKY);
+        c3d_queue_finish = c3d_queue->callback;
+        c3d_queue->callback = queue_finished;
+    }
     /* The target is given in the screen buffer's orientation: 480 across, 800 down. C3D_DEPTHTYPE is a
      * transparent union of an int and an enum, which clang does not take as one with short enums; a
      * union of four bytes is passed as the int is. */
@@ -1370,5 +1489,6 @@ int gfx_gl_start(void)
     make_tilt();
     C3D_DepthMap(true, -1.0f, 0.0f);
     port_log("drawing with the PICA200 (citro3d), %u vertices a frame at most", (unsigned)vertex_limit);
+    port_log("PICA: split %lu bytes, heap flush %d", (unsigned long)split_bytes, heap_flush);
     return 1;
 }

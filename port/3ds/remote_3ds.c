@@ -9,7 +9,11 @@
  *   press NAMES FRAMES      the buttons (A, B, X, Y, START, L, R, Z, UP, DOWN, LEFT, RIGHT, STICK_UP,
  *                           STICK_DOWN, STICK_LEFT, STICK_RIGHT, C_UP, C_DOWN, C_LEFT, C_RIGHT; joined by
  *                           +) held for FRAMES retraces from now, added to the console's own (live_3ds.c)
- *   status                  the retrace, the time a retrace took over the last 60, retraces a second
+ *   status [RETRACE]        the retrace, the time a retrace took over the last 60, retraces a second;
+ *                           since the last status (from which this one counts again), the time by kind of
+ *                           work and port_host.h's counts for each frame drawn. With RETRACE, taken when
+ *                           the game reaches that retrace (remote.py measure), waiting a minute at most
+ *   retrace                 "retrace N\n" only, the counts left alone
  *   log [FROM]              the log from byte FROM (default: its last 4096 bytes), at most 64 KB:
  *                           "log NEXT BYTES\n" and the bytes; remote.py follows it by asking from NEXT
  *   put BYTES               a new program, BYTES of a 3dsx, saved as sdmc:/3ds/soal/soal-NNNNNNNN.3dsx, a
@@ -54,6 +58,7 @@
 int port_3ds_sockets(void);                         /* sys_3ds.c */
 void port_3ds_timing(uint32_t *retraces, double *ms); /* sys_3ds.c */
 void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS]);
+extern uint32_t gfx_pica_frames_shown;              /* gfx_pica.c */
 
 static Thread thread;
 static volatile int stopping, restart_wanted;
@@ -190,21 +195,27 @@ static void status(int client)
     uint32_t retrace;
     double ms, rate = 0.0;
     u64 now = svcGetSystemTick();
-    char text[1024];
+    char text[1536];
 
     struct mallinfo heap = mallinfo(); /* newlib's: not under the heap's lock, so a close reading */
 
     static const char *const kinds[2][PORT_TIME_KINDS] = {
         {"game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list"},
         {"parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list"}};
+    enum { PIPE_BYTES = PORT_COUNT_KINDS, TYPED, COUNTS }; /* the game thread's, in port_wg_quick */
     static uint64_t last_spent[2][PORT_TIME_KINDS];
+    static uint32_t last_counts[COUNTS], last_frames;
     uint64_t spent[2][PORT_TIME_KINDS];
+    uint32_t counts[COUNTS], frames = __atomic_load_n(&gfx_pica_frames_shown, __ATOMIC_RELAXED);
     size_t used;
     int k, thread;
 
     port_3ds_timing(&retrace, &ms);
     port_3ds_time_spent(0, spent[0]);
     port_3ds_time_spent(1, spent[1]);
+    for (k = 0; k < PORT_COUNT_KINDS; k++) counts[k] = __atomic_load_n(&port_counts[k], __ATOMIC_RELAXED);
+    counts[PIPE_BYTES] = __atomic_load_n(&port_wg_quick.pipe_bytes, __ATOMIC_RELAXED);
+    counts[TYPED] = __atomic_load_n(&port_wg_quick.typed_commands, __ATOMIC_RELAXED);
     if (last_tick && now > last_tick) rate = (retrace - last_retrace) / ((now - last_tick) / 268111856.0);
     used = (size_t)snprintf(text, sizeof text, "retrace %lu; %.1f ms a retrace over the last 60; %.1f retraces a second since the "
              "last status; heap %lu KB in use, %lu KB free in %lu pieces, %lu KB taken; linear %lu KB free; built %s %s\n",
@@ -223,9 +234,21 @@ static void status(int client)
                                          (spent[thread][k] - last_spent[thread][k]) / 268111.856 / (retrace - last_retrace));
             }
         }
+        if (frames > last_frames && used < sizeof text) { /* port_host.h's counts, for each frame drawn */
+            double n = frames - last_frames, c[COUNTS];
+            for (k = 0; k < COUNTS; k++) c[k] = (counts[k] - last_counts[k]) / n;
+            used += (size_t)snprintf(text + used, sizeof text - used, "; a PICA frame (%lu): states %.0f, draws %.0f, "
+                                     "vertices %.0f, GPU %.2f ms, command buffer %.1f%%, splits %.0f, pipe bytes %.0f, "
+                                     "commands %.0f, typed %.0f", (unsigned long)(frames - last_frames), c[PORT_COUNT_STATES],
+                                     c[PORT_COUNT_DRAWS], c[PORT_COUNT_VERTICES], c[PORT_COUNT_GPU_US] / 1000.0,
+                                     c[PORT_COUNT_CMDBUF] / 10.0, c[PORT_COUNT_SPLITS], c[PIPE_BYTES],
+                                     c[PORT_COUNT_COMMANDS], c[TYPED]);
+        }
         if (used < sizeof text - 1) text[used++] = '\n', text[used] = '\0';
     }
     memcpy(last_spent, spent, sizeof spent);
+    memcpy(last_counts, counts, sizeof counts);
+    last_frames = frames;
     last_retrace = retrace, last_tick = now;
     send_text(client, text);
 }
@@ -370,7 +393,22 @@ static void serve_one(int client)
         else press(names, frames ? (uint32_t)strtoul(frames, NULL, 10) : 6, answer, sizeof answer);
         send_text(client, answer);
     } else if (strcmp(command, "status") == 0) {
+        char *at = strtok_r(NULL, " ", &save);
+        if (at) { /* the game's retrace count, looked at every millisecond */
+            uint32_t wanted = (uint32_t)strtoul(at, NULL, 10), now;
+            int waited;
+            for (waited = 0; waited < 60000 && !stopping; waited++) {
+                port_3ds_timing(&now, NULL);
+                if ((int32_t)(now - wanted) >= 0) break;
+                svcSleepThread(1000000);
+            }
+        }
         status(client);
+    } else if (strcmp(command, "retrace") == 0) {
+        uint32_t now;
+        port_3ds_timing(&now, NULL);
+        snprintf(answer, sizeof answer, "retrace %lu\n", (unsigned long)now);
+        send_text(client, answer);
     } else if (strcmp(command, "log") == 0) {
         read_log(client, strtok_r(NULL, " ", &save));
     } else if (strcmp(command, "put") == 0) {
@@ -381,7 +419,7 @@ static void serve_one(int client)
         if (set_next_program(rest, answer, sizeof answer)) restart_wanted = 1;
         send_text(client, answer);
     } else {
-        send_text(client, "error: shot, press, status, log, put, restart\n");
+        send_text(client, "error: shot, press, status, retrace, log, put, restart\n");
     }
 }
 

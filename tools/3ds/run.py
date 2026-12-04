@@ -108,6 +108,7 @@ def pack(frames, disc, trace="dvd", live=False, extra=()):
     if not (OUT / "soal").is_file():
         sys.exit("build the program first: python3 tools/build/build_arm.py --3ds (WSL)")
     romfs = OUT / "romfs"
+    romfs.mkdir(parents=True, exist_ok=True)
     wanted = disc_files() if disc == "romfs" else set()
     for path in wanted:
         copy_if_changed(DISC / path, romfs / path)

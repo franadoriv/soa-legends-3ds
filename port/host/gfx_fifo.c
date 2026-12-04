@@ -205,8 +205,10 @@ static void clear_frame_buffer(int left, int top, int width, int height)
 #define KEPT_REFERENCES 0xF1 /* then the size in 4 bytes, then the data for the draw that follows */
 #ifdef __3DS__
 #define GX_THREAD_DEFAULT 1 /* SOAL_GX_THREAD ("the drawing thread" below) */
+#define GX_DIRECT_DEFAULT 1 /* SOAL_GX_DIRECT ("the typed way" below) */
 #else
 #define GX_THREAD_DEFAULT 0
+#define GX_DIRECT_DEFAULT 0
 #endif
 #define KEPT_TLUT 0xF2       /* then the size in 4 bytes, a GXLoadTlut's register write, the palette's bytes */
 #define FRAME_STAMP 0xF4     /* then the retrace of the display copy that follows, 4 bytes (the drawing thread's) */
@@ -608,17 +610,41 @@ static int record(const uint8_t *bytes, int count)
  * interface's registers. A command still runs at the write that completes it, as before. While a display
  * list is being recorded the quick way leads into the list in RAM, as far as the write pointer stays
  * where it is (it moves at each 32 bytes, and the game reads it): the write that moves it is record()'s. */
-uint8_t *port_wg_quick_at;
-uint32_t port_wg_quick_room;
+PortWgQuick port_wg_quick;
 static uint8_t *quick_list; /* where the quick way into a display list began; NULL: it leads into the pipe */
+
+/* The typed way (SOAL_GX_DIRECT, with the drawing thread): between commands, while the pipe feeds the
+ * graphics processor, the quick way leads into typed_bytes instead of the pipe, one byte at first (the
+ * opcode), then as far as the byte before the command is complete. The write that completes it frames it
+ * there and then (frame_command), without the pipe's bookkeeping, record() or open_quick: most commands
+ * take one call here instead of two or three. A draw goes on in the pipe from its first bytes. becc_rt.c
+ * closes the typed way (port_wg_quick.typed) with the quick way when the game writes the command
+ * processor's or the processor interface's registers; what it held then goes to the pipe. */
+#define TYPED_BYTES 512
+static uint8_t typed_bytes[TYPED_BYTES];
+static int direct = -1; /* SOAL_GX_DIRECT */
+static int typed_open;  /* the quick way leads into typed_bytes */
+static int threaded;    /* SOAL_GX_THREAD: another thread executes the commands */
+static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *need);
+static void note_framed(const uint8_t *p);
+static void publish(void);
+static void pipe_write(const uint8_t *bytes, int count);
 
 static void open_quick(void)
 {
     uint32_t have = pipe_count - pipe_start, room = 0;
 
     quick_list = NULL;
+    typed_open = 0;
     if (!started || !linked_once) {
     } else if (be16(CP_CONTROL) & 0x10) {
+        if (shown == 0xFFFFFFFFu && have == 0 && direct > 0) {
+            typed_open = 1;
+            port_wg_quick.typed = 1;
+            port_wg_quick.at = typed_bytes;
+            port_wg_quick.room = 1;
+            return;
+        }
         if (shown == 0xFFFFFFFFu && have + 1 < pipe_need) {
             room = pipe_need - have - 1;
             if (room > sizeof pipe_bytes - pipe_count) room = (uint32_t)(sizeof pipe_bytes - pipe_count);
@@ -629,14 +655,14 @@ static void open_quick(void)
         room = 31 - (list_written & 31);
         target = at + room <= top ? (uint8_t *)gfx_ram(0x80000000u + at, room) : NULL;
         if (room && target) {
-            quick_list = port_wg_quick_at = target;
-            port_wg_quick_room = room;
+            quick_list = port_wg_quick.at = target;
+            port_wg_quick.room = room;
             return;
         }
         room = 0;
     }
-    port_wg_quick_at = pipe_bytes + pipe_count;
-    port_wg_quick_room = room;
+    port_wg_quick.at = pipe_bytes + pipe_count;
+    port_wg_quick.room = room;
 }
 
 /* A store of 1, 2 or 4 bytes to the pipe that did not fit the quick way, the value's bytes taken from
@@ -655,22 +681,84 @@ void port_wg_store(uint32_t value, int count)
     port_wg_write(bytes, count);
 }
 
-static void pipe_write(const uint8_t *bytes, int count);
+/* The size of the command typed_bytes begins with, as far as its first `have` bytes tell; a command not
+ * known is one byte, as frame_command takes it. */
+static uint32_t typed_size(uint32_t have)
+{
+    switch (typed_bytes[0]) {
+    case 0x08: return 6;
+    case 0x10: return have < 5 ? 5 : 5 + 4 * ((uint32_t)be16(typed_bytes + 1) + 1);
+    case 0x20:
+    case 0x28:
+    case 0x30:
+    case 0x38:
+    case 0x61: return 5;
+    case 0x40: return 9;
+    default: return 1;
+    }
+}
+
+/* A write that did not fit the typed way's room: it completes a command, or begins a draw, or the way was
+ * closed (port_wg_quick.typed). */
+static void typed_write(const uint8_t *bytes, int count)
+{
+    uint32_t have = (uint32_t)(port_wg_quick.at - typed_bytes), size, need;
+
+    if (port_wg_quick.typed && have + (uint32_t)count <= TYPED_BYTES) {
+        memcpy(typed_bytes + have, bytes, (size_t)count);
+        have += (uint32_t)count;
+        bytes = NULL, count = 0;
+        for (;;) {
+            if (typed_bytes[0] >= 0x80 && typed_bytes[0] < 0xC0) break; /* a draw: the pipe's */
+            size = typed_size(have);
+            if (size > TYPED_BYTES) break;
+            if (have < size) {
+                port_wg_quick.at = typed_bytes + have;
+                port_wg_quick.room = size - have - 1;
+                return;
+            }
+            frame_command(typed_bytes, size, &need);
+            note_framed(typed_bytes);
+            port_wg_quick.typed_commands++;
+            /* The frame's end goes to the drawing thread at once, not with the next kilobyte. */
+            if (typed_bytes[0] == 0x61 && (typed_bytes[1] == 0x52 || typed_bytes[1] == 0x47)) publish();
+            have -= size;
+            if (!have) {
+                port_wg_quick.at = typed_bytes;
+                port_wg_quick.room = 1;
+                return;
+            }
+            memmove(typed_bytes, typed_bytes + size, have); /* a write that went past the command's end */
+        }
+    }
+    /* On in the pipe: what typed_bytes holds, then the write. */
+    typed_open = 0;
+    port_wg_quick.room = 0;
+    port_wg_quick.pipe_bytes += have + (uint32_t)count;
+    if (have) pipe_write(typed_bytes, (int)have);
+    if (count) pipe_write(bytes, count);
+    open_quick();
+}
 
 void port_wg_write(const uint8_t *bytes, int count)
 {
+    if (typed_open) {
+        typed_write(bytes, count);
+        return;
+    }
     /* what came the quick way */
-    if (quick_list) list_written += (uint32_t)(port_wg_quick_at - quick_list);
-    else if (port_wg_quick_at) pipe_count = (uint32_t)(port_wg_quick_at - pipe_bytes);
+    if (quick_list) {
+        list_written += (uint32_t)(port_wg_quick.at - quick_list);
+    } else if (port_wg_quick.at) {
+        port_wg_quick.pipe_bytes += (uint32_t)(port_wg_quick.at - pipe_bytes) - pipe_count + (uint32_t)count;
+        pipe_count = (uint32_t)(port_wg_quick.at - pipe_bytes);
+    }
     pipe_write(bytes, count);
     open_quick();
 }
 
-static int threaded; /* SOAL_GX_THREAD: another thread executes the commands */
 static int ahead;    /* SOAL_GX_AHEAD: and the game may run a frame ahead of it */
 static void drawing_thread(void);
-static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *need);
-static void note_framed(const uint8_t *p);
 
 static void start_drawing(void)
 {
@@ -694,11 +782,13 @@ static void pipe_write(const uint8_t *bytes, int count)
 #endif
         drawn_frame = port_frame;
         threaded = wanted && port_sys_thread(drawing_thread);
+        direct = threaded && port_setting_number("SOAL_GX_DIRECT", GX_DIRECT_DEFAULT) != 0;
         if (threaded) {
             atexit(gfx_fifo_stop);
             ahead = port_setting_number("SOAL_GX_AHEAD", 1) != 0;
-            port_log("GX: the commands are executed on a thread of their own (SOAL_GX_THREAD)%s",
-                     ahead ? ", the game a frame ahead of it (SOAL_GX_AHEAD)" : "");
+            port_log("GX: the commands are executed on a thread of their own (SOAL_GX_THREAD)%s%s",
+                     ahead ? ", the game a frame ahead of it (SOAL_GX_AHEAD)" : "",
+                     direct ? ", framed as they are written (SOAL_GX_DIRECT)" : "");
         } else {
             start_drawing();
         }
@@ -746,7 +836,13 @@ static void pipe_write(const uint8_t *bytes, int count)
 
 static uint8_t ring[RING_BYTES];
 static uint32_t ring_written;             /* the framing thread's */
-static uint32_t ring_published, ring_read; /* shared: what was handed over, what was executed */
+static uint32_t ring_handed, ring_seen;   /* its ring_published as last stored, ring_read as last loaded */
+/* Shared: what was handed over, what was executed. Each has a cache line of its own (32 bytes on the 3DS),
+ * away from what either thread keeps to itself: a line that both cores write goes back and forth between
+ * them at every write. */
+static struct { uint32_t value; } __attribute__((aligned(32))) shared_line[2];
+#define ring_published (shared_line[0].value)
+#define ring_read (shared_line[1].value)
 static uint32_t drawing_stop, drawing_stopped;
 static GfxCp framer;                      /* the command processor's registers, as the framing thread knows them */
 static uint32_t framer_bp[256], framer_mask = 0xFFFFFF;
@@ -754,25 +850,37 @@ static uint32_t framer_bp[256], framer_mask = 0xFFFFFF;
 static uint32_t load_acquire(const uint32_t *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
 static void store_release(uint32_t *p, uint32_t value) { __atomic_store_n(p, value, __ATOMIC_RELEASE); }
 
+/* Everything framed, to the drawing thread. With SOAL_GX_DIRECT the ring is handed over a kilobyte at a
+ * time, at the frame's end and before every wait for the drawing thread, not after every command: each
+ * handing over is a barrier between the cores. */
+static void publish(void)
+{
+    if (ring_handed != ring_written) store_release(&ring_published, ring_handed = ring_written);
+}
+
 /* The framing thread waits until the drawing thread has executed everything handed over. */
 static void drain(void)
 {
     if (!threaded || on_drawing_thread) return;
+    publish();
     if (load_acquire(&ring_read) == ring_written) return;
     port_time_push(PORT_TIME_GX_WAIT);
     while (load_acquire(&ring_read) != ring_written) port_sys_pause();
     port_time_pop();
 }
 
-/* `bytes` in a row in the ring, waiting for room if need be; NULL for more than half the ring. */
+/* `bytes` in a row in the ring, waiting for room if need be; NULL for more than half the ring. The
+ * drawing thread's count is loaded again only when the one last loaded leaves too little room. */
 static uint8_t *ring_reserve(uint32_t bytes)
 {
     uint32_t at = ring_written & RING_MASK, need = bytes + (at + bytes > RING_BYTES ? RING_BYTES - at : 0);
 
     if (need > RING_BYTES / 2) return NULL;
-    if (RING_BYTES - (ring_written - load_acquire(&ring_read)) < need) {
+    if (RING_BYTES - (ring_written - ring_seen) < need &&
+        RING_BYTES - (ring_written - (ring_seen = load_acquire(&ring_read))) < need) {
+        publish();
         port_time_push(PORT_TIME_GX_WAIT);
-        while (RING_BYTES - (ring_written - load_acquire(&ring_read)) < need) port_sys_pause();
+        while (RING_BYTES - (ring_written - (ring_seen = load_acquire(&ring_read))) < need) port_sys_pause();
         port_time_pop();
     }
     if (at + bytes > RING_BYTES) {
@@ -786,7 +894,7 @@ static uint8_t *ring_reserve(uint32_t bytes)
 static void ring_commit(uint32_t bytes)
 {
     ring_written += bytes;
-    store_release(&ring_published, ring_written);
+    if (direct <= 0 || ring_written - ring_handed >= 1024) publish();
 }
 
 /* A command too big for the ring: executed here, once the drawing thread has caught up and waits. */
@@ -988,6 +1096,7 @@ static void note_framed(const uint8_t *p)
 
 static void wait_until_read(uint32_t count)
 {
+    publish();
     if ((int32_t)(load_acquire(&ring_read) - count) >= 0) return;
     port_time_push(PORT_TIME_GX_WAIT);
     while ((int32_t)(load_acquire(&ring_read) - count) < 0) port_sys_pause();
@@ -1019,6 +1128,7 @@ static void drawing_thread(void)
             }
             used = command(ring + at, RING_BYTES - at, &need);
             if (!used) port_fatal("GX: a command cut short in the ring (opcode %02X)", ring[at]);
+            port_count(PORT_COUNT_COMMANDS, 1);
             r += used;
             /* The data of KEPT_REFERENCES is read by the draw after it: not handed back before that. */
             if (ring[at] != KEPT_REFERENCES) store_release(&ring_read, r);

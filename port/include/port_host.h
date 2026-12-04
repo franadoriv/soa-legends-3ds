@@ -97,6 +97,35 @@ void port_time_pop(void);
 #define port_time_pop() ((void)0)
 #endif
 
+/* Counts of the drawing thread's events, kept on a 3DS only (sys_3ds.c) and given by remote.py status for
+ * each frame the PICA drew since the last status; the remote server reads them from its own thread, a close
+ * reading. GPU_US is citro3d's GPU time from FrameEnd to queue completion, the whole frame when splitting
+ * is off. CMDBUF is the command buffer's use at the frame's end in thousandths. They share one cache line
+ * (32 bytes on the 3DS), which no other thread writes: a line two cores write goes back and forth between
+ * them at every write. */
+enum { PORT_COUNT_STATES, PORT_COUNT_DRAWS, PORT_COUNT_VERTICES, PORT_COUNT_GPU_US, PORT_COUNT_CMDBUF,
+       PORT_COUNT_COMMANDS, PORT_COUNT_SPLITS, PORT_COUNT_KINDS };
+#ifdef __3DS__
+extern uint32_t port_counts[8];
+#define port_count(kind, n) ((void)(port_counts[kind] += (uint32_t)(n)))
+#else
+#define port_count(kind, n) ((void)0)
+#endif
+
+/* The graphics pipe's quick way in (gfx_fifo.c, becc_rt.c): where its next byte goes, how many fit there,
+ * and whether its typed way may stay open; and the game thread's counts for remote.py status, the bytes that
+ * went through the byte pipe and the commands that went the typed way. Written at nearly every store to the
+ * pipe, by the game's thread only: a cache line of its own, as the counts above. The counts are here, in the
+ * line the pipe writes anyway: kept in lines of their own, the game's thread took about 2 ms a retrace more
+ * than without them (attract demo, 2026-12-04). */
+typedef struct PortWgQuick {
+    uint8_t *at;
+    uint32_t room;
+    uint8_t typed;
+    uint32_t pipe_bytes, typed_commands;
+} __attribute__((aligned(32))) PortWgQuick;
+extern PortWgQuick port_wg_quick;
+
 /* sys_posix.c, sys_windows.c: what differs between systems */
 void port_sys_map_memory(void);   /* the console's RAM, its mirror and the hardware area, at their addresses */
 void port_sys_catch_faults(void); /* a fault is reported with the frame number and ends the program */

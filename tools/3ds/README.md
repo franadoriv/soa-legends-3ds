@@ -46,7 +46,10 @@ controller's, and the retraces keep the console's pace when the game keeps up. I
 setting to the RomFS's: `SOAL_PICA_TEX=0` draws without textures, `SOAL_PICA_CULL=0` culls nothing and
 `-1` the other side, `SOAL_PICA_FLIP` turns the picture (1 upside down, 2 mirrored), `SOAL_PICA_TEXFLIP`
 the textures' rows (1) or columns (2), `SOAL_PICA_TRANSFORM=0` transforms and lights every vertex on the CPU
-(by default the GPU's vertex shader does it where it can, "How" below). Touching the bottom screen's left, middle or right third toggles
+(by default the GPU's vertex shader does it where it can, "How" below). `SOAL_PICA_SPLIT` sets the number
+of command-list bytes between submissions (32768 by default, 0 submits at the end of the frame).
+`SOAL_PICA_HEAPFLUSH=1` flushes the whole linear heap at the end of the frame (default 0, forced to 1
+when splitting is off). Touching the bottom screen's left, middle or right third toggles
 the picture, the textures or the culled side while the game runs, for trials; the bottom screen and the
 log say what is set.
 
@@ -60,6 +63,7 @@ python tools/3ds/remote.py CONSOLE_IP press A+UP 30       # held for 30 retraces
 python tools/3ds/remote.py CONSOLE_IP log --follow
 python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE]   # pack, save, restart into it
 python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE...]
+python tools/3ds/remote.py CONSOLE_IP measure 2510 3068 [--shots 3080,3200] [--tag NAME]
 ```
 `send` packs the build as `--live` does, saves it as `sdmc:/3ds/soal/soal-NNNNNNNN.3dsx`, a name not used
 before, and restarts the program from that file through Luma3DS's loader (`hb:ldr`, as the Homebrew
@@ -72,8 +76,16 @@ the program can be started from its menu without 3dslink. `status` ends with the
 compiled, which says which build runs only when that file was rebuilt; the `PICA:` lines of the log say
 more. `status` also gives the milliseconds a retrace by kind since the status before: the game, drawing
 (decoding and sending vertices), state (the GX state turned into the GPU's), texture, waiting for the GPU,
-presenting, sound and pacing (`port_time_push` in the host code). Each `status` starts the counts again, so a
-script that polls it measures only its last interval: read one at the start and one at the end. A screenshot is the top screen's buffer as
+presenting, sound and pacing (`port_time_push` in the host code); and, for each frame the GPU drew, the
+counts of `port_host.h`: state changes, citro3d draw calls, vertices, the GPU's time from citro3d's
+`C3D_FrameEnd` to queue completion (the whole GPU frame when splitting is off), the command buffer's use,
+mid-frame splits, the bytes that went through the byte pipe, the commands executed and those that went the
+typed way (`gfx_fifo.c`). Each `status` starts the counts again, so a script that
+polls it measures only its last interval: `measure FROM TO` takes one status at retrace FROM and one at TO,
+and in between asks only `retrace`, which leaves the counts alone (the attract demo's 3D scene: 2510 to
+3068); `--shots` takes screenshots at those retraces, after the measured interval when they are past it.
+`send --set` puts its settings in the RomFS, so they hold for later restarts too; `restart`'s hold for one
+start. A screenshot is the top screen's buffer as
 libctru keeps it, a frame behind the one shown; it holds the game's picture and stays in the ignored
 `build/`. `status` also gives the C heap and the linear memory left, to follow memory while the game runs.
 After the game ends or stops on an error the server keeps answering while the report is served on port
@@ -98,12 +110,26 @@ default-NaN modes on, as a 3DS runs it (`fz.c`), into a folder of its own.
 - `live_3ds.c` and `gfx_pica.c` take the place of `live.c` and `gfx_gl.c`: `gfx_pica.c` turns the port's
   GX state into citro3d's (the TEV stages into up to six PICA combiner stages, the textures into 8×8 tiles,
   the vertices through `pica.v.pica`), into a 480×800 target shown halved on the top screen.
+  The GX queue starts with the target clear, and completed batches go to the GPU in command lists while
+  the drawing thread builds the rest of the frame. Each submission flushes the vertices it adds.
+  Measured on 2026-12-04 in the attract demo (retraces 2510 to 3068, same build): 23.3 retraces a second
+  with the default (12 lists a frame), 19.9 with `SOAL_PICA_SPLIT=0`, 23.1 with 131072 bytes (2 lists).
+  The drawing thread's wait for the GPU went from 12.6 ms a retrace to 1.6, and presenting from 1.0 to
+  0.1 without the flush of the whole linear heap; drawing and state took about 3 ms a retrace more, and
+  the game's thread about 2 ms more, while the GPU runs beside them. The screenshots at 3080 and 3200
+  were the same as before, pixel for pixel.
 - The drawing thread: `gfx_fifo.c` executes the graphics commands on a thread on the third core
   (`port_sys_thread` in `sys_3ds.c`, `SOAL_GX_THREAD`, on by default here), the game's thread only framing
   them; `status` then adds the drawing thread's time after `drawing thread:` (parsing, draw, state, GPU
   wait, present, idle), and the game's `gx-wait` is its waiting for that thread. Without a third core (an
   original 3DS) the commands run on the game's thread as before. The game builds the next frame while
-  that thread draws one (`SOAL_GX_AHEAD`, on; 0 makes it wait for each frame).
+  that thread draws one (`SOAL_GX_AHEAD`, on; 0 makes it wait for each frame). With `SOAL_GX_DIRECT` (on
+  here; 0 for the byte pipe alone, to compare) the commands other than draws take the typed way: their
+  bytes are gathered apart from the pipe and framed by the write that completes them, and the ring goes to
+  the drawing thread a kilobyte at a time rather than after every command. Measured on 2026-12-04 in the
+  attract demo (retraces 2510 to 3068, same build): the game's thread 45.1 ms a retrace with 0, 37.8 with
+  the typed way (43.3 before this change); the pace stays near 19.8 retraces a second, since the drawing
+  thread is then busy all the time (its idle 2.5 ms a retrace, the game waiting 11.3 for it).
 - The transform on the GPU: `gfx_draw.c` asks `gfx_gl_gpu_draw` before a draw's vertices. For triangles
   and quads whose state the shader can do, the CPU only decodes them (and makes the texture coordinates
   the units read) and sends them untransformed, with their matrix index; `pica.v.pica` does the position

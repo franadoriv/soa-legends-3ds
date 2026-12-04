@@ -9,6 +9,7 @@ port 5001 (port/3ds/remote_3ds.c): screenshots, buttons, the log, the run's pace
     python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE ...] [--no-pack] [--no-restart]
     python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE ...]
     python tools/3ds/remote.py CONSOLE_IP wait [--timeout SECONDS]
+    python tools/3ds/remote.py CONSOLE_IP measure FROM TO [--shots R,R] [--tag NAME]
 
 send packs build/arm-probe/3ds/soal (build_arm.py --3ds) as run.py --live does, saves the 3dsx on the
 console under a name of its own (sdmc:/3ds/soal/soal-NNNNNNNN.3dsx: Luma's loader started a file of the
@@ -159,6 +160,51 @@ def wait(address, timeout):
     return False
 
 
+def retrace_line(address, command):
+    answer, connection = ask(address, command, timeout=70)
+    connection.close()
+    if not answer.startswith("retrace "):
+        sys.exit(answer)
+    return int(answer.split()[1].rstrip(";")), answer
+
+
+def wait_for(address, wanted):
+    """Ask the retrace (which leaves the counts alone) until it is `wanted` or later; the last one asked."""
+    rate, last = 20.0, None
+    while True:
+        retrace = retrace_line(address, "retrace")[0]
+        now = time.monotonic()
+        if last and now - last[1] > 1 and retrace > last[0]:
+            rate = (retrace - last[0]) / (now - last[1])
+        last = (retrace, now)
+        if retrace >= wanted:
+            return retrace
+        left = (wanted - retrace) / max(rate, 1.0)
+        time.sleep(min(left * 0.6, 20) if left > 2 else 0.05)
+
+
+def measure(address, start, end, shots, tag):
+    """The pace between two retraces: a status at `start` (it starts the counts again) and one at `end`,
+    each taken by the program when the game reaches that retrace; between them only the retrace is asked and
+    screenshots taken, which leave the counts alone."""
+    wait_for(address, start - 40)
+    first, line = retrace_line(address, "status %d" % start)
+    print(line)
+    if first > start + 3:
+        print("(started late, at %d)" % first)
+    for wanted in sorted(r for r in shots if r < end):
+        wait_for(address, wanted)
+        shot(address, False, SHOTS / ("%s-%05d.png" % (tag, wanted)))
+    wait_for(address, end - 40)
+    last, line = retrace_line(address, "status %d" % end)
+    print(line)
+    print("covered retraces %d to %d" % (first, last))
+    for wanted in sorted(r for r in shots if r >= end):
+        wait_for(address, wanted)
+        shot(address, False, SHOTS / ("%s-%05d.png" % (tag, wanted)))
+    return True
+
+
 def send(address, settings, do_pack, do_restart, trace):
     if do_pack:
         run.pack(0, "sd", trace, True, settings)
@@ -196,6 +242,11 @@ def main():
     one.add_argument("settings", nargs="*", metavar="NAME=VALUE", help="settings for this start only")
     one = commands.add_parser("wait", help="wait until the program answers (after a restart)")
     one.add_argument("--timeout", type=float, default=60)
+    one = commands.add_parser("measure", help="the pace between two retraces of a run (attract demo: 2510 3068)")
+    one.add_argument("start", type=int)
+    one.add_argument("end", type=int)
+    one.add_argument("--shots", default="", metavar="R,R", help="screenshots at these retraces (top screen)")
+    one.add_argument("--tag", default="measure", help="the screenshots' name: TAG-RETRACE.png")
     args = parser.parse_args()
     try:
         if args.command == "status":
@@ -213,6 +264,9 @@ def main():
             ok = True
         elif args.command == "restart":
             ok = simple(args.address, " ".join(["restart"] + args.settings))
+        elif args.command == "measure":
+            ok = measure(args.address, args.start, args.end,
+                         [int(r) for r in args.shots.split(",") if r.strip()], args.tag)
         else:
             ok = wait(args.address, args.timeout)
     except KeyboardInterrupt:

@@ -82,6 +82,7 @@ int port_live_open(void)
     open_sound();
     due = svcGetSystemTick();
     printf("\x1b[4;0Htouch the left, middle or right third:\nturn the picture, the textures, the faces");
+    gfxFlushBuffers(); /* the console flushes on a newline */
     port_log("running live on the top screen");
     return 1;
 }
@@ -171,6 +172,7 @@ void port_live_pad(PortPad *pad)
         hidTouchRead(&touch);
         line = gfx_pica_toggle(touch.px < 107 ? 0 : touch.px < 214 ? 1 : 2);
         printf("\x1b[6;0H%-40.40s\n%-40.40s", line, line + (strlen(line) > 40 ? 40 : strlen(line)));
+        gfxFlushBuffers();
         port_log("touch: %s", line);
     }
     if (keys & KEY_START) pad->buttons |= 0x1000;
