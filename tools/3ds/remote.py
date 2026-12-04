@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Look at and drive the port running on a New 3DS from the PC, through the server the program runs on TCP
+port 5001 (port/3ds/remote_3ds.c): screenshots, buttons, the log, the run's pace, a new build and a restart.
+
+    python tools/3ds/remote.py CONSOLE_IP status
+    python tools/3ds/remote.py CONSOLE_IP shot [--bottom] [--out FILE.png]
+    python tools/3ds/remote.py CONSOLE_IP press A [FRAMES]       # A+UP, STICK_LEFT, C_UP ...
+    python tools/3ds/remote.py CONSOLE_IP log [--from BYTE] [--follow]
+    python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE ...] [--no-pack] [--no-restart]
+    python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE ...]
+    python tools/3ds/remote.py CONSOLE_IP wait [--timeout SECONDS]
+
+send packs build/arm-probe/3ds/soal (build_arm.py --3ds) as run.py --live does, saves the 3dsx on the
+console under a name of its own (sdmc:/3ds/soal/soal-NNNNNNNN.3dsx: Luma's loader started a file of the
+name it had loaded before as it was then) and restarts the program from it; the first run is started with
+run.py --live, or from the Homebrew Launcher's menu, which lists those files. Screenshots go to the ignored
+build/arm-probe/3ds/shots/: they hold the game's pictures and stay out of the repository."""
+import argparse
+import socket
+import struct
+import sys
+import time
+import zlib
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run  # noqa: E402  (pack, OUT)
+
+PORT = 5001
+SHOTS = run.OUT / "shots"
+
+
+def connect(address, timeout=10):
+    return socket.create_connection((address, PORT), timeout=timeout)
+
+
+def read_line(connection):
+    data = bytearray()
+    while True:
+        byte = connection.recv(1)
+        if not byte:
+            break
+        if byte == b"\n":
+            break
+        data += byte
+    return data.decode("utf-8", "replace")
+
+
+def read_exactly(connection, size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = connection.recv(min(65536, size - len(data)))
+        if not chunk:
+            raise OSError("connection closed after %d of %d bytes" % (len(data), size))
+        data += chunk
+    return bytes(data)
+
+
+def ask(address, line, payload=None, timeout=10):
+    """One command; the answer's first line, and the connection for what follows it."""
+    connection = connect(address, timeout)
+    connection.sendall(line.encode("ascii") + b"\n")
+    if payload is not None:
+        connection.sendall(payload)
+    return read_line(connection), connection
+
+
+def simple(address, line, payload=None, timeout=10):
+    answer, connection = ask(address, line, payload, timeout)
+    connection.close()
+    print(answer)
+    return not answer.startswith("error")
+
+
+def write_png(path, width, height, rows):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\0" + row for row in rows)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                     chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def to_rgb(data, pixel_format):
+    """The frame buffer's pixels as RGB triples, in its own order."""
+    if pixel_format == "BGR8":
+        out = bytearray(len(data))
+        out[0::3], out[1::3], out[2::3] = data[2::3], data[1::3], data[0::3]
+        return bytes(out)
+    if pixel_format == "RGBA8":  # bytes A, B, G, R
+        out = bytearray(len(data) // 4 * 3)
+        out[0::3], out[1::3], out[2::3] = data[3::4], data[2::4], data[1::4]
+        return bytes(out)
+    if pixel_format == "RGB565":
+        out = bytearray()
+        for (value,) in struct.iter_unpack("<H", data):
+            out += bytes(((value >> 11) * 255 // 31, (value >> 5 & 63) * 255 // 63, (value & 31) * 255 // 31))
+        return bytes(out)
+    sys.exit("no conversion for %s yet" % pixel_format)
+
+
+def shot(address, bottom, out):
+    answer, connection = ask(address, "shot bottom" if bottom else "shot top", timeout=30)
+    words = answer.split()
+    if len(words) != 6 or words[0] != "shot":
+        sys.exit(answer)
+    _, screen, columns, rows, pixel_format, size = words
+    columns, rows, size = int(columns), int(rows), int(size)
+    data = read_exactly(connection, size)
+    connection.close()
+    rgb = to_rgb(data, pixel_format)
+    # The buffer is the screen turned: each of its lines of `columns` pixels is one column of the screen,
+    # from the left, its pixels from the bottom up. On the screen: `rows` wide, `columns` high.
+    width, height = rows, columns
+    lines = []
+    for y in range(height):
+        source = height - 1 - y
+        lines.append(b"".join(rgb[(x * columns + source) * 3:(x * columns + source) * 3 + 3] for x in range(width)))
+    if out is None:
+        out = SHOTS / ("%s-%s.png" % (screen, datetime.now().strftime("%Y%m%d-%H%M%S")))
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_png(out, width, height, lines)
+    print("%s: %dx%d, %s" % (out, width, height, pixel_format))
+
+
+def log(address, start, follow):
+    at = start
+    while True:
+        answer, connection = ask(address, "log" if at is None else "log %d" % at)
+        words = answer.split()
+        if len(words) != 3 or words[0] != "log":
+            connection.close()
+            sys.exit(answer)
+        at, size = int(words[1]), int(words[2])
+        sys.stdout.write(read_exactly(connection, size).decode("utf-8", "replace"))
+        sys.stdout.flush()
+        connection.close()
+        if not follow:
+            print("\n(next: --from %d)" % at)
+            return
+        if size < 65536:
+            time.sleep(1)
+
+
+def wait(address, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            answer, connection = ask(address, "status", timeout=3)
+            connection.close()
+            if answer.startswith("retrace"):
+                print(answer)
+                return True
+        except OSError:
+            pass
+        time.sleep(2)
+    print("no answer from %s:%d in %d s" % (address, PORT, timeout))
+    return False
+
+
+def send(address, settings, do_pack, do_restart, trace):
+    if do_pack:
+        run.pack(0, "sd", trace, True, settings)
+    program = (run.OUT / "soal.3dsx").read_bytes()
+    print("sending %.1f MB" % (len(program) / 1048576))
+    if not simple(address, "put %d" % len(program), program, timeout=120):
+        sys.exit(1)
+    if do_restart:
+        if not simple(address, "restart"):
+            sys.exit(1)
+        time.sleep(3)
+        wait(address, 60)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("address", help="the console's address (the bottom screen shows it)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="the retrace and the pace")
+    one = commands.add_parser("shot", help="a screenshot, as a PNG")
+    one.add_argument("--bottom", action="store_true", help="the bottom screen (the text console)")
+    one.add_argument("--out", help="the PNG to write (default build/arm-probe/3ds/shots/SCREEN-TIME.png)")
+    one = commands.add_parser("press", help="hold buttons for some retraces")
+    one.add_argument("names", help="A, B, X, Y, START, L, R, Z, UP, DOWN, LEFT, RIGHT, STICK_*, C_*; joined by +")
+    one.add_argument("frames", type=int, nargs="?", default=6, help="retraces to hold them (default 6)")
+    one = commands.add_parser("log", help="the program's log")
+    one.add_argument("--from", dest="start", type=int, help="from this byte (default: the last 4096)")
+    one.add_argument("--follow", action="store_true", help="keep reading as it grows (Ctrl+C ends)")
+    one = commands.add_parser("send", help="pack the build, save it on the console and restart into it")
+    one.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting in the RomFS")
+    one.add_argument("--trace", default="time", help="SOAL_TRACE (default time)")
+    one.add_argument("--no-pack", action="store_true", help="send build/arm-probe/3ds/soal.3dsx as it is")
+    one.add_argument("--no-restart", action="store_true", help="only save it")
+    one = commands.add_parser("restart", help="end the program and start sdmc:/3ds/soal/soal.3dsx again")
+    one.add_argument("settings", nargs="*", metavar="NAME=VALUE", help="settings for this start only")
+    one = commands.add_parser("wait", help="wait until the program answers (after a restart)")
+    one.add_argument("--timeout", type=float, default=60)
+    args = parser.parse_args()
+    try:
+        if args.command == "status":
+            ok = simple(args.address, "status")
+        elif args.command == "shot":
+            shot(args.address, args.bottom, args.out)
+            ok = True
+        elif args.command == "press":
+            ok = simple(args.address, "press %s %d" % (args.names, args.frames))
+        elif args.command == "log":
+            log(args.address, args.start, args.follow)
+            ok = True
+        elif args.command == "send":
+            send(args.address, args.set, not args.no_pack, not args.no_restart, args.trace)
+            ok = True
+        elif args.command == "restart":
+            ok = simple(args.address, " ".join(["restart"] + args.settings))
+        else:
+            ok = wait(args.address, args.timeout)
+    except KeyboardInterrupt:
+        ok = True
+    except OSError as error:
+        sys.exit("%s:%d: %s (is the program running, with SOAL_REMOTE not 0?)" % (args.address, PORT, error))
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

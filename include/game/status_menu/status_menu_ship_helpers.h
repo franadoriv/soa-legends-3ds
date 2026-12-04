@@ -1,0 +1,4 @@
+#ifndef GAME_STATUS_MENU_STATUS_MENU_SHIP_HELPERS_H
+#define GAME_STATUS_MENU_STATUS_MENU_SHIP_HELPERS_H
+#include "game/status_menu/status_menu_crew_helpers.h"
+#endif

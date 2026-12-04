@@ -1,0 +1,4 @@
+#ifndef GAME_STATUS_MENU_STATUS_MENU_SHIP_EQUIPMENT_PAGE_COUNT_H
+#define GAME_STATUS_MENU_STATUS_MENU_SHIP_EQUIPMENT_PAGE_COUNT_H
+#include "game/status_menu/status_menu_crew_helpers.h"
+#endif

@@ -1,0 +1,4 @@
+#ifndef GAME_SHIP_BATTLE_SB_MENU_HIDE_TURN_HUD_H
+#define GAME_SHIP_BATTLE_SB_MENU_HIDE_TURN_HUD_H
+#include "game/ship_battle/sb_menu_gauge.h"
+#endif

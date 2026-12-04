@@ -1,0 +1,65 @@
+# Never commit game content: everything below comes from the user's own disc image.
+/orig/*
+!/orig/README.md
+*.iso
+*.gcm
+*.rvz
+*.ciso
+*.gcz
+*.wbfs
+*.nkit.*
+*.gdi
+*.cdi
+*.chd
+*.bin
+*.raw
+
+# Memory cards and saves
+/saves/
+*.gci
+
+# Files extracted from the disc, and generated disassembly
+/extracted/
+/asm/
+
+# Build output
+/build/
+*.3dsx
+*.smdh
+*.shbin
+
+# Tool caches and downloads
+__pycache__/
+*.pyc
+/tools/bin/
+/third_party/
+
+# dtk-template: IDE folders and caches
+.idea/
+.vs/
+__pycache__
+.mypy_cache
+.cache/
+
+# dtk-template: original and generated binary files
+orig/*/*
+!orig/*/.gitkeep
+*.dol
+*.rel
+*.elf
+*.o
+*.map
+*.MAP
+*.exe
+
+# dtk-template: build files and generated configs
+build/
+.ninja_*
+build.ninja
+objdiff.json
+compile_commands.json
+
+# dtk-template: decompctx output and miscellaneous generated text
+ctx.*
+*.ctx
+/*.txt

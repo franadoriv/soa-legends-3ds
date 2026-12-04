@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Run the port headless on a New 3DS and read how long each retrace took.
+
+The console reads the user's DOL, the disc header and the disc files the scripted new game of compare.sh
+reads (the list is that run's disc trace, build/arm-probe/runs/x86/dvd.txt) from its SD card, in
+sdmc:/3ds/soal/disc, put there once through the console's FTP server (ftpd) with --ftp; or, with
+--disc romfs, from the 3dsx's RomFS, sent every time (31.7 MB). Packs build/arm-probe/3ds/soal
+(build_arm.py --3ds) into a 3dsx with settings for compare.sh's pad input; sends it to the Homebrew
+Launcher, which must be waiting for 3dslink (Y); then reads the report the program serves on TCP port 5000
+when it ends, into build/arm-probe/3ds/report.tsv. Game files stay under the ignored build/ and on the
+user's SD card (3dslink saves the 3dsx in sdmc:/3ds/).
+
+    python tools/3ds/run.py - --ftp CONSOLE_IP:PORT    # the disc files to the SD, once
+    python tools/3ds/run.py CONSOLE_IP [--frames N] [--no-send] [--wait SECONDS]
+    python tools/3ds/run.py CONSOLE_IP --live        # to play: picture, sound, buttons
+
+Run on Windows (it starts WSL for the toolchain) or in WSL."""
+import argparse
+import os
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "build" / "arm-probe" / "3ds"
+DISC = ROOT / "build" / "disc-extract"
+TRACE = ROOT / "build" / "arm-probe" / "runs" / "x86" / "dvd.txt"
+TOOLS = "$HOME/devkitpro-20260610/tools/bin"
+PORT = 5000
+# compare.sh's input: through the title menu into a new game, A every 40 retraces, then up.
+PAD = "952-957:START,1224-1229:START,1524-1529:START,2124-17300/40:A,17500-17700:STICK_UP"
+TICKS_PER_SECOND = 268111856
+
+
+def in_linux(command):
+    """Run a shell command in WSL (or here, on Linux) from the repository's root."""
+    if os.name == "nt":
+        root = "/mnt/%s/%s" % (ROOT.drive[0].lower(), "/".join(ROOT.parts[1:]))
+        return subprocess.run(["wsl", "-d", "Ubuntu-24.04", "--", "bash", "-lc",
+                               "cd %s && %s" % (shlex.quote(root), command)])
+    return subprocess.run(["bash", "-lc", command], cwd=ROOT)
+
+
+def copy_if_changed(source, target):
+    if source.is_dir():  # the game opened a folder
+        target.mkdir(parents=True, exist_ok=True)
+        return
+    if target.is_file() and target.stat().st_size == source.stat().st_size:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
+def disc_files():
+    """The DOL, the disc header and the files compare.sh's run read, relative to build/disc-extract."""
+    if not TRACE.is_file():
+        sys.exit("no disc trace: run bash tools/profile/compare.sh (WSL) once")
+    names = sorted({line.split(": ", 2)[2].rsplit(" (", 1)[0] for line in TRACE.read_text().splitlines()})
+    return {Path("sys/main.dol"), Path("sys/boot.bin"), *(Path("files") / name for name in names)}
+
+
+def all_disc_files():
+    """Every file of the extracted disc, relative to build/disc-extract: what a game played by hand reads."""
+    return {path.relative_to(DISC) for path in (DISC / "files").rglob("*") if path.is_file()} |         {Path("sys/main.dol"), Path("sys/boot.bin")}
+
+
+def upload(server, everything=False):
+    """Put the disc files on the console's SD card, in sdmc:/3ds/soal/disc, through an FTP server running
+    there (ftpd); a file already there with the same size is left alone."""
+    import ftplib
+    host, _, port = server.partition(":")
+    ftp = ftplib.FTP()
+    ftp.connect(host, int(port or 5000), timeout=30)
+    ftp.login()
+    sent = skipped = 0
+    for path in sorted(all_disc_files() if everything else disc_files()):
+        source = DISC / path
+        target = "/3ds/soal/disc/" + path.as_posix()
+        if source.is_dir():
+            parts = target.strip("/").split("/")
+        else:
+            try:
+                if ftp.size(target) == source.stat().st_size:
+                    skipped += 1
+                    continue
+            except ftplib.error_perm:
+                pass
+            parts = target.strip("/").split("/")[:-1]
+        for depth in range(1, len(parts) + 1):
+            try:
+                ftp.mkd("/" + "/".join(parts[:depth]))
+            except ftplib.error_perm:
+                pass  # it exists
+        if source.is_file():
+            with open(source, "rb") as handle:
+                ftp.storbinary("STOR " + target, handle, blocksize=65536)
+            sent += 1
+            print("  %s (%.1f MB)" % (path.as_posix(), source.stat().st_size / 1048576), flush=True)
+    ftp.quit()
+    print("disc files on the SD: %d sent, %d already there" % (sent, skipped))
+
+
+def pack(frames, disc, trace="dvd", live=False, extra=()):
+    if not (OUT / "soal").is_file():
+        sys.exit("build the program first: python3 tools/build/build_arm.py --3ds (WSL)")
+    romfs = OUT / "romfs"
+    wanted = disc_files() if disc == "romfs" else set()
+    for path in wanted:
+        copy_if_changed(DISC / path, romfs / path)
+    for path in sorted(romfs.rglob("*"), reverse=True):  # what an earlier list had and this one does not
+        relative = path.relative_to(romfs)
+        if path.is_file() and relative not in wanted and relative not in (Path("settings.txt"), Path("card.raw")):
+            path.unlink()
+        elif path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+    root = "romfs:" if disc == "romfs" else "sdmc:/3ds/soal/disc"
+    settings = {"SOAL_DOL": root + "/sys/main.dol", "SOAL_DISC": root + "/files"}
+    if live:  # played on the console: its own card, kept from one run to the next
+        settings.update({"SOAL_CARD": "sdmc:/3ds/soal/play.raw", "SOAL_TRACE": trace})
+    else:
+        settings.update({"SOAL_CARD": "sdmc:/3ds/soal/card.raw", "SOAL_3DS_NEW_CARD": "1", "SOAL_FRAMES": str(frames),
+                         "SOAL_LATE": "0", "SOAL_TRACE": trace, "SOAL_PAD": PAD})
+    for item in extra:
+        name, _, value = item.partition("=")
+        settings[name] = value
+    (romfs / "settings.txt").write_text("".join("%s=%s\n" % item for item in settings.items()), encoding="ascii")
+    # The empty card the PC's runs start from (tools/build/card.py create), copied to SOAL_CARD at the
+    # start: a card the port formats itself takes one more reading of the clock, and the random numbers
+    # of the new game's first room are seeded from it.
+    empty = ROOT / "build/arm-probe/empty.raw"
+    if not empty.is_file():
+        subprocess.run([sys.executable, str(ROOT / "tools/build/card.py"), "create", str(empty)], check=True,
+                       stdout=subprocess.DEVNULL)
+    copy_if_changed(empty, romfs / "card.raw")
+    size = sum(path.stat().st_size for path in romfs.rglob("*") if path.is_file())
+    print("RomFS: %d files, %.1f MB" % (len(wanted) + 2, size / 1048576))
+    # A 3dsx with a RomFS needs the extended header, and that a title and an icon (libctru's own).
+    done = in_linux("%s/smdhtool --create 'soal_3ds' 'The PC port of the game, on a New 3DS' 'soal' "
+                    "$HOME/devkitpro-20260610/libctru/default_icon.png build/arm-probe/3ds/soal.smdh && "
+                    "%s/3dsxtool build/arm-probe/3ds/soal build/arm-probe/3ds/soal.3dsx "
+                    "--smdh=build/arm-probe/3ds/soal.smdh --romfs=build/arm-probe/3ds/romfs" % (TOOLS, TOOLS))
+    if done.returncode:
+        sys.exit("3dsxtool failed")
+
+
+def fetch(address, wait):
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with socket.create_connection((address, PORT), timeout=10) as connection:
+                chunks = []
+                while True:
+                    chunk = connection.recv(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+            text = b"".join(chunks).decode("utf-8", "replace")
+            if "# done" in text:
+                return text
+        except OSError:
+            pass
+        if time.monotonic() > deadline:
+            sys.exit("no report from %s:%d" % (address, PORT))
+        time.sleep(10)
+
+
+def summarize(text):
+    ticks = []
+    log = []
+    in_log = False
+    for line in text.splitlines():
+        if line == "# log":
+            in_log = True
+        elif in_log and line != "# done":
+            log.append(line)
+        elif not line.startswith("#") and "\t" in line:
+            ticks.append(int(line.split("\t")[1]))
+    print(text.splitlines()[0])
+    for line in log:
+        if "FATAL" in line or "memory:" in line or "stopp" in line or "return" in line:
+            print("  " + line)
+    print("%-13s %9s %9s %9s" % ("retraces", "mean ms", "max ms", "s"))
+    step = 1000
+    for start in range(0, len(ticks), step):
+        part = ticks[start:start + step]
+        print("%6d-%-6d %9.1f %9.1f %9.1f" % (start + 1, start + len(part), sum(part) / len(part) / TICKS_PER_SECOND * 1e3,
+                                             max(part) / TICKS_PER_SECOND * 1e3, sum(part) / TICKS_PER_SECOND))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("address")
+    parser.add_argument("--frames", type=int, default=17800, help="retraces to run (default 17800)")
+    parser.add_argument("--no-send", action="store_true", help="only read the report of a run that was sent")
+    parser.add_argument("--wait", type=float, default=7200, help="seconds to wait for the report (default 7200)")
+    parser.add_argument("--disc", choices=("sd", "romfs"), default="sd",
+                        help="where the console reads the disc files: the SD card (put there once with --ftp) "
+                             "or the 3dsx's RomFS (sent every time); default sd")
+    parser.add_argument("--ftp", metavar="HOST:PORT", help="first put the disc files on the SD through ftpd")
+    parser.add_argument("--all", action="store_true",
+                        help="with --ftp, the whole disc (1.4 GB), as a game played by hand needs, not only the files of "
+                             "compare.sh's run")
+    parser.add_argument("--trace", help="SOAL_TRACE on the console (default dvd; time with --live)")
+    parser.add_argument("--live", action="store_true",
+                        help="a run to play on the console: picture, sound, buttons, no script, no report awaited")
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                        help="one more setting for the console's run (SOAL_PICA_FLIP=1, ...); may be repeated")
+    args = parser.parse_args()
+    if args.ftp:
+        upload(args.ftp, args.all)
+        if args.address == "-":
+            return
+    if not args.no_send:
+        pack(args.frames, args.disc, args.trace or ("time" if args.live else "dvd"), args.live, args.set)
+        if in_linux("%s/3dslink -a %s build/arm-probe/3ds/soal.3dsx" % (TOOLS, shlex.quote(args.address))).returncode:
+            sys.exit("3dslink failed: is the Homebrew Launcher waiting for 3dslink (Y)?")
+    if args.live:
+        print("sent: SELECT and START together end the run; then run.py %s --no-send reads its report" % args.address)
+        return
+    text = fetch(args.address, args.wait)
+    (OUT / "report.tsv").write_text(text, encoding="utf-8")
+    summarize(text)
+
+
+if __name__ == "__main__":
+    main()

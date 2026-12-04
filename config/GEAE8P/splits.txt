@@ -1,0 +1,2878 @@
+Sections:
+	.init       type:code align:4
+	.text       type:code align:8
+	.ctors      type:rodata align:8
+	.dtors      type:rodata align:32
+	.rodata     type:rodata align:32
+	.data       type:data align:32
+	.bss        type:bss align:4
+	.sdata      type:data align:16
+	.sbss       type:bss align:32
+	.sdata2     type:rodata align:32
+	.sbss2      type:bss align:32
+
+dolphin/os/OSAlloc.c:
+	.text       start:0x80005600 end:0x80005D98
+	.rodata     start:0x802AC820 end:0x802ACBC0
+	.sdata      start:0x80346720 end:0x80346728
+
+game/graphics/draw2d.c:
+	.text       start:0x80005D98 end:0x80006618
+	.rodata     start:0x802ACBC0 end:0x802ACBE0
+	.sdata2     start:0x80348000 end:0x80348010
+
+game/model/motion_keyframe_reader.c:
+	.text       start:0x80006618 end:0x80007280
+	.sdata      start:0x80346728 end:0x80346738
+	.sdata2     start:0x80348010 end:0x80348060
+
+game/model/nj_motion_shape_draw.c:
+	.text       start:0x80007280 end:0x800073C0
+
+game/system/date.c:
+	.text       start:0x800073C0 end:0x80007514
+
+game/graphics/texture_load.c:
+	.text       start:0x80007514 end:0x80008274
+	.data       start:0x802DADC0 end:0x802DAE50 align:4
+	.sdata      start:0x80346738 end:0x80346740 align:4
+	.sdata2     start:0x80348060 end:0x80348070
+
+game/battle/b_actor_model_id.c:
+	.text       start:0x80008274 end:0x80008308
+	.rodata     start:0x802ACBE0 end:0x802ACC40 align:4
+
+game/battle/b_command.c:
+	.text       start:0x80008308 end:0x80008AB4
+
+game/battle/b_command_query.c:
+	.text       start:0x80008AB4 end:0x80008C00
+
+game/battle/b_std.c:
+	.text       start:0x80008C00 end:0x80009874
+	.sdata2     start:0x80348070 end:0x80348074 align:4
+
+game/battle/b_mode.c:
+	.text       start:0x80009874 end:0x8000A38C
+	.rodata     start:0x802ACC50 end:0x802ACCB8
+	.data       start:0x802DAE50 end:0x802DAEAC
+	.sdata2     start:0x80348080 end:0x803480E0
+
+game/battle/b_selection_marker.c:
+	.text       start:0x8000A38C end:0x8000AA98
+	.sdata2     start:0x803480E0 end:0x80348100
+
+game/battle/b_resource_cleanup.c:
+	.text       start:0x8000AA98 end:0x8000ABCC
+
+game/battle/b_stage_scenery.c:
+	.text       start:0x8000ABCC end:0x8000CCBC
+	.rodata     start:0x802ACCB8 end:0x802ACD18
+	.data       start:0x802DAEB0 end:0x802DAFA4
+	.sdata2     start:0x80348100 end:0x80348138
+
+game/battle/b_stage_scenery_callbacks.c:
+	.text       start:0x8000CCBC end:0x8000F168
+	.data       start:0x802DAFA8 end:0x802DAFE0
+	.sdata2     start:0x80348138 end:0x80348160
+
+game/battle/b_companion_model.c:
+	.text       start:0x8000F168 end:0x8000F2A0
+
+game/battle/b_model_recolor.c:
+	.text       start:0x8000F2A0 end:0x8000F718
+
+game/battle/b_item_model.c:
+	.text       start:0x8000F718 end:0x80010340
+	.rodata     start:0x802ACD18 end:0x802ACDF0 align:4
+	.sdata2     start:0x80348160 end:0x80348188
+
+game/battle/b_escape_check.c:
+	.text       start:0x80010340 end:0x80010474
+
+game/battle/b_combat_status.c:
+	.text       start:0x80010474 end:0x80010584
+
+game/battle/b_battle_calculations.c:
+	.text       start:0x80010584 end:0x800110C8
+	.sdata2     start:0x80348188 end:0x803481B8
+
+game/battle/b_actor_fade.c:
+	.text       start:0x800110C8 end:0x80011160
+
+game/battle/b_camera_control.c:
+	.text       start:0x80011160 end:0x80014784
+	.data       start:0x802DAFE0 end:0x802DB110
+	.sbss       start:0x80346AB0 end:0x80346AB8 align:4
+	.sdata2     start:0x803481B8 end:0x80348238
+
+game/battle/b_presentation.c:
+	.text       start:0x80014784 end:0x80015A58
+	.rodata     start:0x802ACDF0 end:0x802ACF90
+	.data       start:0x802DB110 end:0x802DB3F8
+	.sdata2     start:0x80348238 end:0x80348240
+
+game/battle/b_actor_helpers.c:
+	.text       start:0x80015A58 end:0x80017A7C
+	.rodata     start:0x802ACF90 end:0x802ACFA0
+	.data       start:0x802DB3F8 end:0x802DB454
+	.sdata2     start:0x80348240 end:0x80348288
+
+game/battle/b_actor_animation.c:
+	.text       start:0x80017A7C end:0x8001BAC0
+	.data       start:0x802DB458 end:0x802DB66C
+	.sbss       start:0x80346AB8 end:0x80346AC0 align:4
+	.sdata2     start:0x80348288 end:0x803482C8
+
+game/battle/b_actor_action_checks.c:
+	.text       start:0x8001BAC0 end:0x8001BCC8
+
+game/battle/b_actor_action_state.c:
+	.text       start:0x8001BCC8 end:0x8001C1F0
+
+game/battle/b_actor_hit_reaction.c:
+	.text       start:0x8001C1F0 end:0x8001C474
+
+game/battle/b_actor_hit_reaction_commands.c:
+	.text       start:0x8001C474 end:0x8001C6CC
+
+game/battle/b_actor.c:
+	.text       start:0x8001C6CC end:0x80022A9C
+	.rodata     start:0x802ACFA0 end:0x802AD070 align:4
+	.data       start:0x802DB670 end:0x802DB910
+	.sdata2     start:0x803482C8 end:0x80348340
+
+game/battle/b_hud.c:
+	.text       start:0x80022A9C end:0x8002903C
+	.data       start:0x802DB910 end:0x802DBAD4
+	.bss        start:0x80302A1C end:0x80302A50 align:4
+	.sbss       start:0x80346AC0 end:0x80346BB0 align:4
+	.sdata2     start:0x80348340 end:0x803484A8
+
+game/battle/b_hud_gauge_and_markers.c:
+	.text       start:0x8002903C end:0x800290A8
+
+game/battle/b_status_panel.c:
+	.text       start:0x800290A8 end:0x8002B970
+	.rodata     start:0x802AD070 end:0x802AD0F4
+	.data       start:0x802DBAD8 end:0x802DBB0C
+	.bss        start:0x80302AB0 end:0x80302AE0
+	.sdata      start:0x80346740 end:0x80346748
+	.sbss       start:0x80346BB0 end:0x80346BB8 align:4
+	.sdata2     start:0x803484A8 end:0x80348548
+
+game/battle/b_status_panel_quad.c:
+	.text       start:0x8002B970 end:0x8002BA8C
+
+game/battle/b_actor_effects.c:
+	.text       start:0x8002BA8C end:0x8002DD8C
+	.data       start:0x802DBB10 end:0x802DBC60
+
+game/battle/b_actor_command.c:
+	.text       start:0x8002DD8C end:0x8002DF0C
+
+game/battle/b_action_feedback_dispatch.c:
+	.text       start:0x8002DF0C end:0x8002E5D0
+	.data       start:0x802DBC60 end:0x802DBECC align:4
+
+game/battle/b_actor_target_feedback.c:
+	.text       start:0x8002E5D0 end:0x8002EB4C
+	.data       start:0x802DBECC end:0x802DBF34 align:4
+
+game/battle/b_actor_random_reaction.c:
+	.text       start:0x8002EB4C end:0x8002ECA4
+	.sdata2     start:0x80348548 end:0x80348550 align:4
+
+game/battle/b_actor_result.c:
+	.text       start:0x8002ECA4 end:0x8002EEB0
+
+game/battle/b_action_status_reaction.c:
+	.text       start:0x8002EEB0 end:0x8002EEFC
+
+game/battle/b_actor_target_status.c:
+	.text       start:0x8002EEFC end:0x8002F35C
+
+game/battle/b_scripted_input.c:
+	.text       start:0x8002F35C end:0x8002F448
+
+game/battle/b_capture_blend.c:
+	.text       start:0x8002F448 end:0x8002F598
+
+game/battle/b_runtime.c:
+	.text       start:0x8002F598 end:0x800309C0
+	.rodata     start:0x802AD0F8 end:0x802AD1E0
+	.data       start:0x802DBF38 end:0x802DBFD8
+	.sbss       start:0x80346BB8 end:0x80346BC0 align:4
+	.sdata2     start:0x80348550 end:0x80348570
+
+game/battle/b_frame.c:
+	.text       start:0x800309C0 end:0x80030AE8
+
+game/battle/b_action_feedback_delay.c:
+	.text       start:0x80030AE8 end:0x8003136C
+
+game/battle/b_actor_action_effect.c:
+	.text       start:0x8003136C end:0x8003146C
+
+game/battle/b_action_feedback_classify.c:
+	.text       start:0x8003146C end:0x800315FC
+
+game/battle/b_status_panel_cleanup.c:
+	.text       start:0x800315FC end:0x800316F8
+
+game/battle/b_action_feedback_results.c:
+	.text       start:0x800316F8 end:0x800325B8
+	.data       start:0x802DBFD8 end:0x802DC138
+
+game/battle/b_actor_texture_override.c:
+	.text       start:0x800325B8 end:0x8003266C
+
+game/battle/b_model_material_color.c:
+	.text       start:0x8003266C end:0x80032AF8
+
+game/battle/b_status_panel_control.c:
+	.text       start:0x80032AF8 end:0x80032C6C
+
+game/battle/b_effect_resource_object_flags.c:
+	.text       start:0x80032C6C end:0x80032E44
+	.sbss       start:0x80346BC0 end:0x80346BC8
+
+game/graphics/texlist.c:
+	.text       start:0x80032E44 end:0x80032E78
+
+game/graphics/draw_helpers.c:
+	.text       start:0x80032E78 end:0x80035918
+	.rodata     start:0x802AD1E0 end:0x802AD220
+	.data       start:0x802DC138 end:0x802DC1F8
+	.sdata      start:0x8034674C end:0x80346750 align:4
+	.sdata2     start:0x80348570 end:0x803485D0
+
+game/battle/b_std_entry_loader.c:
+	.text       start:0x80035918 end:0x80036520
+	.data       start:0x802DD0C8 end:0x802DD238
+
+game/model/mld_model_instance_by_id.c:
+	.text       start:0x80036520 end:0x80036584
+
+game/battle/b_actor_node_selection.c:
+	.text       start:0x80036584 end:0x800365FC
+
+game/battle/b_actor_task_slots.c:
+	.text       start:0x800365FC end:0x80036630
+
+game/battle/b_effect_command_noops.c:
+	.text       start:0x80036630 end:0x80036794
+
+game/battle/b_effect_commands.c:
+	.text       start:0x80036794 end:0x800372E0
+	.data       start:0x802DD238 end:0x802DE208
+
+game/battle/b_std_category5_commands.c:
+	.text       start:0x800372E0 end:0x80037918
+	.data       start:0x802DE208 end:0x802DE610
+
+game/battle/b_effect_task_factories.c:
+	.text       start:0x80037918 end:0x8003DCF4
+	.rodata     start:0x802AD220 end:0x802AD290
+	.data       start:0x802DE610 end:0x802DE630
+	.sdata2     start:0x803485D0 end:0x80348618
+
+game/battle/b_action_match.c:
+	.text       start:0x8003DCF4 end:0x8003DEE0
+
+game/battle/b_sound.c:
+	.text       start:0x8003DEE0 end:0x80040044
+	.rodata     start:0x802AD290 end:0x802AD360
+	.data       start:0x802DE630 end:0x802DF030
+	.sdata2     start:0x80348618 end:0x80348638
+
+game/battle/b_effect_particles.c:
+	.text       start:0x80040044 end:0x80046704
+	.sbss       start:0x80346BC8 end:0x80346BD0 align:4
+	.sdata2     start:0x80348638 end:0x80348690
+
+game/battle/b_effect_visuals.c:
+	.text       start:0x80046704 end:0x8004DE48
+	.rodata     start:0x802AD360 end:0x802AD3A4
+	.data       start:0x802DF030 end:0x802DF0FC
+	.sdata2     start:0x80348690 end:0x80348700
+
+game/battle/b_effect_scene_tasks.c:
+	.text       start:0x8004DE48 end:0x80051264
+	.rodata     start:0x802AD3A8 end:0x802AD3B8
+	.data       start:0x802DF100 end:0x802DF190
+	.sdata2     start:0x80348700 end:0x80348740
+
+game/battle/b_system_camera_and_effects.c:
+	.text       start:0x80051264 end:0x80055558
+	.data       start:0x802DF190 end:0x802DF2B4
+	.sdata2     start:0x80348740 end:0x803487D8
+
+game/battle/b_effect_tasks.c:
+	.text       start:0x80055558 end:0x800583D4
+	.rodata     start:0x802AD3B8 end:0x802AD3C8
+	.sdata2     start:0x803487D8 end:0x80348820
+
+game/battle/b_effect_actor_tasks.c:
+	.text       start:0x800583D4 end:0x8005CCB0
+	.rodata     start:0x802AD3C8 end:0x802AD428
+	.sbss       start:0x80346BD0 end:0x80346BD8 align:4
+	.sdata2     start:0x80348820 end:0x80348868
+
+game/battle/b_effect_presentation.c:
+	.text       start:0x8005CCB0 end:0x800608C8
+	.rodata     start:0x802AD428 end:0x802AD440
+	.sdata2     start:0x80348868 end:0x803488A8
+
+game/system/game_util.c:
+	.text       start:0x800608C8 end:0x80061FCC
+	.sdata2     start:0x803488A8 end:0x803488E8
+
+game/battle/b_follow_model.c:
+	.text       start:0x80061FCC end:0x80067E8C
+	.rodata     start:0x802B04D4 end:0x802B0610 align:4
+	.data       start:0x802DF2B8 end:0x802DF56C
+	.sbss       start:0x80346BD8 end:0x80346BE0 align:4
+	.sdata2     start:0x803488E8 end:0x80348998
+
+game/battle/b_fina_weapon_loader.c:
+	.text       start:0x80067E8C end:0x80068128
+	.sdata2     start:0x80348998 end:0x803489B0
+
+game/battle/b_fina_weapon_model.c:
+	.text       start:0x80068128 end:0x800683D8
+	.sdata2     start:0x803489B0 end:0x803489B8
+
+game/battle/b_action_effect_dispatch.c:
+	.text       start:0x800683D8 end:0x80068778
+	.data       start:0x802DF570 end:0x802DF6AC
+
+game/battle/b_regeneration_stat_boost.c:
+	.text       start:0x80068778 end:0x80068810
+
+game/battle/b_ability_mp_recovery.c:
+	.text       start:0x80068810 end:0x800688C4
+
+game/battle/b_simple_action_effects.c:
+	.text       start:0x800688C4 end:0x80068994
+
+game/battle/b_damage_status_effects.c:
+	.text       start:0x80068994 end:0x80068E20
+
+game/battle/b_enemy_replacement_summon.c:
+	.text       start:0x80068E20 end:0x80068F68
+
+game/battle/b_interruptible_hp_regeneration.c:
+	.text       start:0x80068F68 end:0x80069008
+
+game/battle/b_special_action_effects.c:
+	.text       start:0x80069008 end:0x80069150
+
+game/battle/b_hp_mp_recovery.c:
+	.text       start:0x80069150 end:0x800691D8
+
+game/battle/b_full_mp_recovery.c:
+	.text       start:0x800691D8 end:0x8006922C
+
+game/battle/b_mp_recovery.c:
+	.text       start:0x8006922C end:0x800692D8
+
+game/battle/b_enemy_summon_effect.c:
+	.text       start:0x800692D8 end:0x800695A0
+
+game/battle/b_crew_action_effects.c:
+	.text       start:0x800695A0 end:0x800696A8
+
+game/battle/b_action_effect.c:
+	.text       start:0x800696A8 end:0x80069AE4
+	.data       start:0x802DF6AC end:0x802DF6C8 align:4
+
+game/battle/b_full_hp_revival.c:
+	.text       start:0x80069AE4 end:0x80069B58
+
+game/battle/b_hp_drain.c:
+	.text       start:0x80069B58 end:0x80069C24
+
+game/battle/b_spirit_effects.c:
+	.text       start:0x80069C24 end:0x80069E4C
+
+game/battle/b_hp_regeneration.c:
+	.text       start:0x80069E4C end:0x80069FF4
+
+game/battle/b_ailment_cure.c:
+	.text       start:0x80069FF4 end:0x8006A078
+
+game/battle/b_status_revival.c:
+	.text       start:0x8006A078 end:0x8006A1F4
+
+game/battle/b_stat_modifier_effects.c:
+	.text       start:0x8006A1F4 end:0x8006A3E4
+
+game/battle/b_triple_status_effect.c:
+	.text       start:0x8006A3E4 end:0x8006A70C
+
+game/battle/b_status_effect_queue.c:
+	.text       start:0x8006A70C end:0x8006A974
+
+game/battle/b_status_effect_results.c:
+	.text       start:0x8006A974 end:0x8006AB04
+
+game/battle/b_defeat_status_effects.c:
+	.text       start:0x8006AB04 end:0x8006AC68
+
+game/battle/b_status_action_results.c:
+	.text       start:0x8006AC68 end:0x8006AE20
+
+game/battle/b_hp_recovery.c:
+	.text       start:0x8006AE20 end:0x8006AFD0
+
+game/battle/b_action_damage.c:
+	.text       start:0x8006AFD0 end:0x8006B3EC
+
+game/battle/b_light_defaults.c:
+	.text       start:0x8006B3EC end:0x8006B46C
+	.sdata2     start:0x803489C0 end:0x803489C8 align:4
+
+game/battle/b_light_scene_control_task.c:
+	.text       start:0x8006B46C end:0x8006B5B8
+	.sdata2     start:0x803489C8 end:0x803489E0 align:4
+
+game/battle/b_scene_control_slots.c:
+	.text       start:0x8006B5B8 end:0x8006B71C
+
+game/battle/b_scene_control_init.c:
+	.text       start:0x8006B71C end:0x8006B774
+
+game/battle/b_scene_control_requests.c:
+	.text       start:0x8006B774 end:0x8006B8A8
+
+game/battle/b_light_scene_control.c:
+	.text       start:0x8006B8A8 end:0x8006BD84
+	.sdata2     start:0x803489E0 end:0x803489E8 align:4
+
+game/battle/b_scene_control_slot.c:
+	.text       start:0x8006BD84 end:0x8006BDB4
+
+game/battle/b_scene_control_task.c:
+	.text       start:0x8006BDB4 end:0x8006BEFC
+	.data       start:0x802DF6C8 end:0x802DF6E0 align:4
+
+game/battle/b_action_mlk_load.c:
+	.text       start:0x8006BEFC end:0x8006C124
+	.rodata     start:0x802B0678 end:0x802B069C align:4
+	.data       start:0x802DF6E0 end:0x802DF6FC align:4
+
+game/battle/b_mlk_loader.c:
+	.text       start:0x8006C124 end:0x8006C5B4
+	.data       start:0x802DF6FC end:0x802DF71C align:4
+
+game/battle/b_party_mlk.c:
+	.text       start:0x8006C5B4 end:0x8006C710
+	.rodata     start:0x802B06A8 end:0x802B06B4 align:4
+
+game/battle/b_actor_mlk_load.c:
+	.text       start:0x8006C710 end:0x8006C860
+	.rodata     start:0x802B06B4 end:0x802B06C0 align:4
+
+game/battle/b_mlk_file_utils.c:
+	.text       start:0x8006C860 end:0x8006C8DC
+
+game/battle/b_resource_directory.c:
+	.text       start:0x8006C8DC end:0x8006C9AC
+
+game/model/model_node_lookup.c:
+	.text       start:0x8006C9AC end:0x8006C9E4
+
+game/battle/b_model_node_lookup.c:
+	.text       start:0x8006C9E4 end:0x8006CEEC
+
+game/model/mld_record_access.c:
+	.text       start:0x8006CEEC end:0x8006CF54
+
+game/model/mld_model_roots.c:
+	.text       start:0x8006CF54 end:0x8006D02C
+	.sdata2     start:0x803489F8 end:0x80348A08 align:4
+
+game/battle/b_mld_resource_release.c:
+	.text       start:0x8006D02C end:0x8006D1C4
+
+game/battle/b_presentation_wait.c:
+	.text       start:0x8006D1C4 end:0x8006D308
+
+game/battle/b_mld_resource_cleanup.c:
+	.text       start:0x8006D308 end:0x8006D524
+
+game/battle/b_mld_cleanup.c:
+	.text       start:0x8006D524 end:0x8006D7CC
+
+game/battle/b_mld_file_ref_cleanup.c:
+	.text       start:0x8006D7CC end:0x8006D888
+
+game/battle/b_mld_file_refs.c:
+	.text       start:0x8006D888 end:0x8006D954
+	.rodata     start:0x802B06C0 end:0x802B06DC align:4
+
+game/battle/b_resource_files.c:
+	.text       start:0x8006D954 end:0x8006DB94
+
+game/battle/b_resource_load_status.c:
+	.text       start:0x8006DB94 end:0x8006DBDC
+
+game/battle/b_resource_load_start.c:
+	.text       start:0x8006DBDC end:0x8006DDBC
+
+game/battle/b_std_cache_loader.c:
+	.text       start:0x8006DDBC end:0x8006E00C
+
+game/battle/b_resource_request_load.c:
+	.text       start:0x8006E00C end:0x8006E244
+
+game/battle/b_mld_entry.c:
+	.text       start:0x8006E244 end:0x8006E4CC
+
+game/battle/b_mlk_tail_loader.c:
+	.text       start:0x8006E4CC end:0x8006E5BC
+
+game/battle/b_mlk_entry_validation.c:
+	.text       start:0x8006E5BC end:0x8006E640
+
+game/battle/b_mlk_load.c:
+	.text       start:0x8006E640 end:0x8006E75C
+
+game/battle/b_resource_requests.c:
+	.text       start:0x8006E75C end:0x8006E924
+
+game/model/mld_resource_acquire.c:
+	.text       start:0x8006E924 end:0x8006EAB4
+
+game/model/mld_resource_reference_query.c:
+	.text       start:0x8006EAB4 end:0x8006EB04
+
+game/battle/b_mld_resource_init.c:
+	.text       start:0x8006EB04 end:0x8006EB88
+
+game/battle/b_mld_resource_load.c:
+	.text       start:0x8006EB88 end:0x8006EDA0
+	.rodata     start:0x802B06DC end:0x802B06F0
+	.sdata2     start:0x80348A08 end:0x80348A18
+
+game/battle/b_turn_queue.c:
+	.text       start:0x8006EDA0 end:0x8006EE54
+
+game/battle/b_action_turn_priority.c:
+	.text       start:0x8006EE54 end:0x8006EF48
+	.data       start:0x802DF720 end:0x802DF754
+
+game/battle/b_spirit.c:
+	.text       start:0x8006EF48 end:0x8006F020
+
+game/battle/b_escape_result.c:
+	.text       start:0x8006F020 end:0x8006F424
+
+game/battle/b_defeat.c:
+	.text       start:0x8006F424 end:0x8006F4B0
+
+game/battle/b_victory_rewards.c:
+	.text       start:0x8006F4B0 end:0x8006FD6C
+	.sbss       start:0x80346BE0 end:0x80346BE4
+
+game/battle/b_round_end.c:
+	.text       start:0x8006FD6C end:0x8007050C
+	.sbss       start:0x80346BE4 end:0x80346BF0
+
+game/battle/b_turn_completion.c:
+	.text       start:0x8007050C end:0x80070848
+
+game/battle/b_action_wait.c:
+	.text       start:0x80070848 end:0x800708C0
+
+game/battle/b_action_preparation.c:
+	.text       start:0x800708C0 end:0x80070C18
+
+game/battle/b_round_order.c:
+	.text       start:0x80070C18 end:0x800715F0
+	.data       start:0x802DF754 end:0x802DF778
+	.bss        start:0x80302B48 end:0x80302BD8
+
+game/battle/b_command_selection.c:
+	.text       start:0x800715F0 end:0x8007181C
+
+game/battle/b_command_actor_selection.c:
+	.text       start:0x8007181C end:0x80071990
+
+game/battle/b_command_init.c:
+	.text       start:0x80071990 end:0x80071A78
+
+game/math/vector_math.c:
+	.text       start:0x80071A78 end:0x80072190
+	.sdata2     start:0x80348A18 end:0x80348A30
+
+game/battle/b_actor_motion_blend.c:
+	.text       start:0x80072190 end:0x80072DD4
+	.sdata2     start:0x80348A30 end:0x80348A58
+
+game/battle/b_crew_action.c:
+	.text       start:0x80072DD4 end:0x80073D0C
+	.rodata     start:0x802B06F0 end:0x802B0788 align:4
+	.data       start:0x802DF778 end:0x802DF7E0 align:4
+	.sdata2     start:0x80348A58 end:0x80348A68 align:4
+
+game/battle/b_task_no_ops.c:
+	.text       start:0x80073D0C end:0x80073D18
+
+game/model/model_node_utils.c:
+	.text       start:0x80073D18 end:0x80074E2C
+
+game/model/model_instance_motion.c:
+	.text       start:0x80074E2C end:0x8007629C
+	.sdata2     start:0x80348A68 end:0x80348A78 align:4
+
+game/battle/b_get_mot_mat.c:
+	.text       start:0x8007629C end:0x80076584
+	.rodata     start:0x802B0788 end:0x802B07C4
+	.sbss       start:0x80346BF0 end:0x80346BF8
+
+game/battle/battle_setup.c:
+	.text       start:0x80076584 end:0x80077E34
+	.rodata     start:0x802B07C4 end:0x802B0830 align:4
+
+game/battle/battle_action_helpers.c:
+	.text       start:0x80077E34 end:0x800786C0
+	.rodata     start:0x802B0830 end:0x802B0C10
+	.data       start:0x802DF7E0 end:0x802DF818
+
+game/battle/b_action_banner.c:
+	.text       start:0x800786C0 end:0x80078D24
+	.rodata     start:0x802B0C10 end:0x802B0C80
+	.data       start:0x802DF818 end:0x802DF83C
+	.sdata2     start:0x80348A78 end:0x80348A80
+
+game/battle/b_target_selection.c:
+	.text       start:0x80078D24 end:0x80079C5C
+	.sbss       start:0x80346C00 end:0x80346C0C align:4
+
+game/battle/b_item_equipment_menu.c:
+	.text       start:0x80079C5C end:0x8007B010
+
+game/battle/b_magic_menu.c:
+	.text       start:0x8007B010 end:0x8007B958
+
+game/battle/b_skill_menu.c:
+	.text       start:0x8007B958 end:0x8007C600
+
+game/battle/b_command_menu.c:
+	.text       start:0x8007C600 end:0x8007D318
+
+game/battle/b_command_menu_lifecycle.c:
+	.text       start:0x8007D318 end:0x8007D42C
+
+game/battle/battle_music_and_uv_scroll.c:
+	.text       start:0x8007D42C end:0x8007DFC0
+	.bss        start:0x80302BD8 end:0x80302BF0 align:4
+	.sdata2     start:0x80348A80 end:0x80348AB0
+
+game/battle/b_stage_models.c:
+	.text       start:0x8007DFC0 end:0x8007EBBC
+	.sdata2     start:0x80348AB0 end:0x80348AC8
+
+game/battle/b_action_target_dispatch.c:
+	.text       start:0x8007EBBC end:0x8007FAB0
+
+game/battle/b_actor_action.c:
+	.text       start:0x8007FAB0 end:0x8008100C
+	.data       start:0x802DF964 end:0x802DF9F4 align:4
+
+game/battle/b_actor_action_helpers.c:
+	.text       start:0x8008100C end:0x80081FEC
+
+game/battle/b_action_route.c:
+	.text       start:0x80081FEC end:0x80082840
+	.data       start:0x802DF9F4 end:0x802DFAE8 align:4
+
+game/battle/b_actor_path.c:
+	.text       start:0x80082840 end:0x80083D3C
+
+game/battle/b_actor_random_placement.c:
+	.text       start:0x80083D3C end:0x80083F34
+
+game/battle/b_grid_position.c:
+	.text       start:0x80083F34 end:0x80083FF8
+
+game/battle/b_grid_column_to_world_x.c:
+	.text       start:0x80083FF8 end:0x800840BC
+
+game/battle/b_terrain_grid.c:
+	.text       start:0x800840BC end:0x800842A0
+
+game/battle/b_actor_task_init.c:
+	.text       start:0x800842A0 end:0x80084570
+
+game/battle/b_encounter_actors.c:
+	.text       start:0x80084570 end:0x80084E38
+
+game/battle/b_party_special.c:
+	.text       start:0x80084E38 end:0x80085064
+
+game/battle/b_party_ability.c:
+	.text       start:0x80085064 end:0x80085414
+
+game/battle/b_party_random_special.c:
+	.text       start:0x80085414 end:0x800855AC
+
+game/battle/b_party_basic_actions.c:
+	.text       start:0x800855AC end:0x80085CE0
+
+game/battle/b_party_attack.c:
+	.text       start:0x80085CE0 end:0x80086C48
+
+game/battle/b_party_actor_command.c:
+	.text       start:0x80086C48 end:0x80087054
+	.data       start:0x802DFAE8 end:0x802DFB0C align:4
+
+game/battle/b_enemy_skill.c:
+	.text       start:0x80087054 end:0x80087844
+	.data       start:0x802DFC8C end:0x802DFD10 align:4
+
+game/battle/b_enemy_attack.c:
+	.text       start:0x80087844 end:0x80088ABC
+	.sbss       start:0x80346C18 end:0x80346C20 align:4
+
+game/battle/b_enemy_basic_actions.c:
+	.text       start:0x80088ABC end:0x80088F64
+
+game/battle/b_ai_party_target_selectors.c:
+	.text       start:0x80088F64 end:0x8008999C
+
+game/battle/b_ai_targets.c:
+	.text       start:0x8008999C end:0x8008A424
+
+game/battle/b_ai_rules.c:
+	.text       start:0x8008A424 end:0x8008AAC8
+
+game/battle/b_ai_conditions.c:
+	.text       start:0x8008AAC8 end:0x8008B9E0
+	.sdata2     start:0x80348AE0 end:0x80348AE8 align:4
+
+game/battle/b_actor_behavior.c:
+	.text       start:0x8008B9E0 end:0x8008C98C
+	.data       start:0x802DFD10 end:0x802DFD44 align:4
+
+game/battle/b_actor_reaction_tasks.c:
+	.text       start:0x8008C98C end:0x8008D3B0
+	.data       start:0x802DFD48 end:0x802DFE4C
+	.sbss       start:0x80346C20 end:0x80346C28 align:4
+
+game/battle/b_actor_reactions.c:
+	.text       start:0x8008D3B0 end:0x8008DEEC
+	.data       start:0x802DFE4C end:0x802DFE9C align:4
+
+game/battle/b_actor_responses_and_model_effects.c:
+	.text       start:0x8008DEEC end:0x8008F084
+	.data       start:0x802DFEA0 end:0x802DFEEC
+	.sdata2     start:0x80348AE8 end:0x80348B20
+
+game/model/model_effects_and_appends.c:
+	.text       start:0x8008F084 end:0x8008F9B8
+	.bss        start:0x80302D78 end:0x80302DA8 align:4
+
+game/field/fld_utilities.c:
+	.text       start:0x8008F9B8 end:0x80090DBC
+	.bss        start:0x80302DA8 end:0x80302F18 align:4
+	.sbss       start:0x80346C28 end:0x80346C30 align:4
+	.sdata2     start:0x80348B20 end:0x80348B58
+
+game/camera/camera_follow.c:
+	.text       start:0x80090DBC end:0x80096260
+	.sbss       start:0x80346C44 end:0x80346C50 align:4
+	.sdata2     start:0x80348B70 end:0x80348B80
+
+game/camera/camera_apply_parameters.c:
+	.text       start:0x80096260 end:0x80096570
+	.data       start:0x802E0044 end:0x802E0084 align:4
+
+game/camera/camera_control.c:
+	.text       start:0x80096570 end:0x80097B0C
+	.data       start:0x802E0134 end:0x802E0174 align:4
+	.bss        start:0x80303248 end:0x80303340 align:4
+
+game/field/fld_screen_transition.c:
+	.text       start:0x80097B0C end:0x80097CEC
+	.bss        start:0x80303340 end:0x80303368 align:4
+	.sbss       start:0x80346C6C end:0x80346C78 align:4
+	.sdata2     start:0x80348BD8 end:0x80348BE8 align:4
+
+game/battle/battle_transition.c:
+	.text       start:0x80097CEC end:0x800998F4
+	.data       start:0x802E0D54 end:0x802E0D9C align:4
+	.bss        start:0x80303368 end:0x803033B0 align:4
+	.sbss       start:0x80346C78 end:0x80346CC0 align:4
+	.sdata2     start:0x80348BE8 end:0x80348C38
+
+game/field/fld_cloud2.c:
+	.text       start:0x800998F4 end:0x80099F28
+	.sdata2     start:0x80348C38 end:0x80348C78
+
+game/field/fld_colorsky.c:
+	.text       start:0x80099F28 end:0x8009B3F4
+	.sbss       start:0x80346CC0 end:0x80346CD0 align:4
+	.sdata2     start:0x80348C78 end:0x80348CF0
+
+game/model/deform_tracks.c:
+	.text       start:0x8009B3F4 end:0x8009B58C
+	.sdata2     start:0x80348CF0 end:0x80348CF8
+
+game/model/deform_actor_params.c:
+	.text       start:0x8009B58C end:0x8009B9B0
+	.sdata2     start:0x80348CF8 end:0x80348D18 align:4
+
+game/field/fld_deform_door.c:
+	.text       start:0x8009B9B0 end:0x8009C3D0
+	.sdata2     start:0x80348D18 end:0x80348D28
+
+game/field/fld_effect_control.c:
+	.text       start:0x8009C3D0 end:0x8009CBB8
+	.sbss       start:0x80346CDC end:0x80346CE4 align:4
+	.sdata2     start:0x80348D30 end:0x80348D44 align:4
+
+game/field/fld_music_zones.c:
+	.text       start:0x8009CBB8 end:0x8009CFD8
+	.sdata2     start:0x80348D44 end:0x80348D58 align:4
+
+game/field/fld_fish_pickup_popups.c:
+	.text       start:0x8009CFD8 end:0x8009D294
+	.sdata2     start:0x80348D58 end:0x80348D70
+
+game/effect/eff_support.c:
+	.text       start:0x8009D294 end:0x8009E8B0
+
+game/effect/eff_task_pool.c:
+	.text       start:0x8009E8B0 end:0x8009E910
+
+game/effect/eff_helpers.c:
+	.text       start:0x8009E910 end:0x800A3680
+	.bss        start:0x80303468 end:0x80303518 align:4
+	.sbss       start:0x80346CF0 end:0x80346D10 align:4
+
+game/effect/eff_manager.c:
+	.text       start:0x800A3680 end:0x800A3ED4
+
+game/effect/eff_copy_task.c:
+	.text       start:0x800A3ED4 end:0x800A432C
+	.bss        start:0x80303518 end:0x80303618 align:4
+	.sdata2     start:0x80348DD0 end:0x80348DE0
+
+game/effect/eff_particle_draw.c:
+	.text       start:0x800A432C end:0x800A4924
+
+game/effect/eff_spark_particle_trail.c:
+	.text       start:0x800A4924 end:0x800A619C
+
+game/effect/eff_particle_tasks.c:
+	.text       start:0x800A619C end:0x800AE000
+	.sdata2     start:0x80348E40 end:0x80348E60
+
+game/effect/eff_camera.c:
+	.text       start:0x800AE000 end:0x800AE300
+	.sdata2     start:0x80348E60 end:0x80348E70
+
+game/effect/eff_shield_blend_spread.c:
+	.text       start:0x800AE300 end:0x800AE4E0
+
+game/effect/eff_shield_neighbors.c:
+	.text       start:0x800AE4E0 end:0x800AF780
+
+game/effect/eff_screen_sprite_shield.c:
+	.text       start:0x800AF780 end:0x800B45D4
+	.bss        start:0x80303618 end:0x803036E8 align:4
+	.sdata2     start:0x80348E80 end:0x80348E88 align:4
+
+game/effect/eff_shield_ring_mesh.c:
+	.text       start:0x800B45D4 end:0x800B4EEC
+
+game/effect/eff_shield_beam_trail.c:
+	.text       start:0x800B4EEC end:0x800B8CB8
+	.sdata2     start:0x80348F38 end:0x80348F70
+
+game/effect/eff_smoke3_clip_particle.c:
+	.text       start:0x800B8CB8 end:0x800B96D8
+
+game/effect/eff_model.c:
+	.text       start:0x800B96D8 end:0x800C1A34
+	.sbss       start:0x80346D10 end:0x80346D18 align:4
+	.sdata2     start:0x80348FA8 end:0x80348FF8
+
+game/battle/battle_encounter_selection.c:
+	.text       start:0x800C1A34 end:0x800C1C24
+
+game/battle/battle_encounter.c:
+	.text       start:0x800C1C24 end:0x800C2650
+	.bss        start:0x803036E8 end:0x803056E8 align:4
+	.sbss       start:0x80346D18 end:0x80346D20 align:4
+	.sdata2     start:0x80348FF8 end:0x80349028
+
+game/menu/menu_panel_frames.c:
+	.text       start:0x800C2650 end:0x800C3428
+	.rodata     start:0x802B13A0 end:0x802B13D0
+	.sbss       start:0x80346D30 end:0x80346D48 align:4
+	.sdata2     start:0x80349028 end:0x80349050
+
+game/field/fld_actor_resources.c:
+	.text       start:0x800C3428 end:0x800C3648
+
+game/camera/camera_player_orbit.c:
+	.text       start:0x800C3648 end:0x800C381C
+	.sdata2     start:0x80349050 end:0x80349054 align:4
+
+game/camera/camera_modes.c:
+	.text       start:0x800C381C end:0x800C5530
+	.rodata     start:0x802B13D0 end:0x802B13E0
+	.sdata2     start:0x80349054 end:0x803490B8 align:4
+
+game/camera/camera_grid_navigation.c:
+	.text       start:0x800C5530 end:0x800C56AC
+	.sdata2     start:0x803490B8 end:0x803490C0 align:4
+
+game/camera/camera_grid_view_update.c:
+	.text       start:0x800C56AC end:0x800C5940
+
+game/camera/camera_grid_and_actor_uv.c:
+	.text       start:0x800C5940 end:0x800C5C14
+	.sdata2     start:0x803490C0 end:0x803490D0
+
+game/field/fld_material_animation.c:
+	.text       start:0x800C5C14 end:0x800C6310
+	.sdata2     start:0x803490D0 end:0x803490E8
+
+game/field/fld_actor_material_and_event.c:
+	.text       start:0x800C6310 end:0x800C6474
+
+game/field/fld_event_hook_and_stage5555.c:
+	.text       start:0x800C6474 end:0x800C6890
+	.sbss       start:0x80346D48 end:0x80346D4C align:4
+
+game/field/fld_scenery.c:
+	.text       start:0x800C6890 end:0x800C8D90
+	.rodata     start:0x802B1410 end:0x802B1448
+	.data       start:0x802E0F40 end:0x802E10F0
+	.bss        start:0x803056E8 end:0x80305B08
+	.sbss       start:0x80346D4C end:0x80346D70 align:4
+	.sdata2     start:0x803490E8 end:0x803491B8
+
+game/field/map_scene_and_menu_models.c:
+	.text       start:0x800C8D90 end:0x800C926C
+
+game/field/fld_fish.c:
+	.text       start:0x800C926C end:0x800CAF6C
+	.sbss       start:0x80346D7C end:0x80346D80 align:4
+	.sdata2     start:0x803491B8 end:0x80349260
+
+game/field/fld_drop.c:
+	.text       start:0x800CAF6C end:0x800CC9EC
+	.data       start:0x802E10F0 end:0x802E1118
+	.sdata2     start:0x80349260 end:0x803492A8
+
+game/script/scpt_event_table.c:
+	.text       start:0x800CC9EC end:0x800CD270
+	.bss        start:0x80305B08 end:0x80305B18 align:4
+	.sbss       start:0x80346D80 end:0x80346D88 align:4
+
+game/field/fld_promi.c:
+	.text       start:0x800CD270 end:0x800CE2B4
+	.sdata2     start:0x803492A8 end:0x803492F8
+
+game/field/fld_ship.c:
+	.text       start:0x800CE2B4 end:0x800D2048
+	.rodata     start:0x802B152C end:0x802B1578 align:4
+	.data       start:0x802E13D4 end:0x802E1450 align:4
+	.bss        start:0x80305B18 end:0x80305B28
+	.sbss       start:0x80346D8C end:0x80346D94 align:4
+	.sdata2     start:0x803492F8 end:0x803493C8
+
+game/field/fld_environment.c:
+	.text       start:0x800D2048 end:0x800D3598
+	.rodata     start:0x802B1578 end:0x802B1590
+	.bss        start:0x80305B28 end:0x80305C28
+	.sdata2     start:0x803493C8 end:0x80349430
+
+game/field/fld_train.c:
+	.text       start:0x800D3598 end:0x800D4984
+	.sdata2     start:0x80349430 end:0x80349468
+
+game/field/fld_flycloud.c:
+	.text       start:0x800D4984 end:0x800D4F00
+	.sdata2     start:0x8034946C end:0x80349498 align:4
+
+game/field/fld_flycloud_particle.c:
+	.text       start:0x800D4F00 end:0x800D5184
+	.sdata2     start:0x80349498 end:0x803494C0 align:4
+
+game/field/fld_parameter_effects.c:
+	.text       start:0x800D5184 end:0x800D59CC
+	.sdata2     start:0x803494C0 end:0x803494C8 align:4
+
+game/field/fscranim.c:
+	.text       start:0x800D59CC end:0x800D6580
+	.rodata     start:0x802B1590 end:0x802B15A0
+	.data       start:0x802E1450 end:0x802E1468
+	.sdata2     start:0x803494C8 end:0x803494F8
+
+game/field/fld_fstone.c:
+	.text       start:0x800D6580 end:0x800D7B28
+	.rodata     start:0x802B15A0 end:0x802B15B0
+	.sdata2     start:0x803494F8 end:0x80349528
+
+game/field/fld_pause_menu.c:
+	.text       start:0x800D7B28 end:0x800D8584
+	.rodata     start:0x802B15B0 end:0x802B15DC
+	.data       start:0x802E1468 end:0x802E2888
+	.sbss       start:0x80346D98 end:0x80346DA0 align:4
+	.sdata2     start:0x80349528 end:0x80349570
+
+game/field/fld_general.c:
+	.text       start:0x800D8584 end:0x800D9BA0
+	.sdata2     start:0x80349570 end:0x803495C0
+
+game/field/fld_special_objects.c:
+	.text       start:0x800D9BA0 end:0x800DDE60
+	.rodata     start:0x802B1640 end:0x802B1700
+	.sbss       start:0x80346DA0 end:0x80346DA8 align:4
+	.sdata2     start:0x803495C0 end:0x80349668
+
+game/field/fld_hakken_texture.c:
+	.text       start:0x800DDE60 end:0x800DE228
+	.sdata2     start:0x80349668 end:0x80349698
+
+game/field/fld_house.c:
+	.text       start:0x800DE228 end:0x800E126C
+	.rodata     start:0x802B1700 end:0x802B1760
+	.data       start:0x802E3710 end:0x802E3764
+	.sdata2     start:0x80349698 end:0x803496C8
+
+game/field/fld_name.c:
+	.text       start:0x800E126C end:0x800E1A24
+	.bss        start:0x80305C28 end:0x80305C40 align:4
+	.sbss       start:0x80346DA8 end:0x80346DAC align:4
+	.sdata2     start:0x803496C8 end:0x80349700
+
+game/field/minimap.c:
+	.text       start:0x800E1A24 end:0x800E3594
+	.rodata     start:0x802B19A8 end:0x802B19E8
+	.data       start:0x802E3B88 end:0x802E3BA0
+	.bss        start:0x80305C40 end:0x80305C78
+	.sbss       start:0x80346DB0 end:0x80346DC8 align:4
+	.sdata2     start:0x80349700 end:0x80349750
+
+game/field/fld_battle_results.c:
+	.text       start:0x800E3594 end:0x800EAAAC
+	.rodata     start:0x802B19E8 end:0x802B1B50
+	.data       start:0x802E3BA0 end:0x802E3CB0
+	.sbss       start:0x80346DC8 end:0x80346DD4 align:4
+	.sdata2     start:0x80349750 end:0x803497F0
+
+game/field/fld_item_proximity.c:
+	.text       start:0x800EAAAC end:0x800EB58C
+	.sbss       start:0x80346DD8 end:0x80346DE0 align:4
+	.sdata2     start:0x803497F0 end:0x80349820
+
+game/field/sonar.c:
+	.text       start:0x800EB58C end:0x800ED8C4
+	.rodata     start:0x802B1CC0 end:0x802B1CD8
+	.data       start:0x802E3CB0 end:0x802E3E68
+	.bss        start:0x80305C78 end:0x80305CF0
+	.sbss       start:0x80346DE0 end:0x80346E00 align:4
+	.sdata2     start:0x80349820 end:0x803498A8
+
+game/field/world_map.c:
+	.text       start:0x800ED8C4 end:0x800F0A18
+	.rodata     start:0x802B1CD8 end:0x802B21B0
+	.data       start:0x802E3E68 end:0x802E4534
+	.sbss       start:0x80346E00 end:0x80346E20 align:4
+	.sdata2     start:0x803498A8 end:0x803499F0
+
+game/field/fld_lightch.c:
+	.text       start:0x800F0A18 end:0x800F0C68
+	.sdata2     start:0x803499F0 end:0x803499F4 align:4
+
+game/graphics/line.c:
+	.text       start:0x800F0C68 end:0x800F1DB4
+	.data       start:0x802E4538 end:0x802E455C
+	.sdata2     start:0x803499F8 end:0x80349A28
+
+game/field/fld_man.c:
+	.text       start:0x800F1DB4 end:0x800F8A50
+	.rodata     start:0x802B21B0 end:0x802B2238
+	.data       start:0x802E4560 end:0x802E4688
+	.sdata2     start:0x80349A28 end:0x80349A70
+
+game/field/fld_manship.c:
+	.text       start:0x800F8A50 end:0x800FF218
+	.rodata     start:0x802B2238 end:0x802B2308
+	.data       start:0x802E4688 end:0x802E46E0
+	.sbss       start:0x80346E20 end:0x80346E30 align:4
+	.sdata2     start:0x80349A70 end:0x80349AF8
+
+game/field/map_scene.c:
+	.text       start:0x800FF218 end:0x80101E64
+	.data       start:0x802E471C end:0x802E475C align:4
+	.bss        start:0x80305CF0 end:0x80305D10 align:4
+	.sbss       start:0x80346E30 end:0x80346E48 align:4
+
+game/field/fld_object_effects.c:
+	.text       start:0x80101E64 end:0x80107C24
+	.data       start:0x802E4760 end:0x802E477C
+	.sdata2     start:0x80349B30 end:0x80349BB8
+
+game/field/fld_motion_tasks.c:
+	.text       start:0x80107C24 end:0x80108828
+	.rodata     start:0x802B2460 end:0x802B24B0
+	.sdata2     start:0x80349BB8 end:0x80349BE0
+
+game/field/fld_wall_passage.c:
+	.text       start:0x80108828 end:0x80109118
+	.rodata     start:0x802B24B0 end:0x802B24C8
+	.sdata2     start:0x80349BE0 end:0x80349C00
+
+game/model/mld_group.c:
+	.text       start:0x80109118 end:0x8010B258
+	.bss        start:0x80305D10 end:0x80305D98 align:4
+	.sbss       start:0x80346E58 end:0x80346E60 align:4
+	.sdata2     start:0x80349C30 end:0x80349C88
+
+game/menu/msg_window.c:
+	.text       start:0x8010B258 end:0x8010D8C0
+	.rodata     start:0x802B3088 end:0x802B30F0
+	.data       start:0x802E4C70 end:0x802E4CB0
+	.sbss       start:0x80346E60 end:0x80346E68 align:4
+	.sdata2     start:0x80349C88 end:0x80349D08
+
+game/field/fld_object_actions.c:
+	.text       start:0x8010D8C0 end:0x8010DEE8
+	.sdata2     start:0x80349D08 end:0x80349D38
+
+game/field/fld_player_actions.c:
+	.text       start:0x8010DEE8 end:0x80114138
+	.rodata     start:0x802B30F0 end:0x802B3158
+	.data       start:0x802E4CB0 end:0x802E4DB8
+	.bss        start:0x80305D98 end:0x80305DF8
+	.sbss       start:0x80346E68 end:0x80346E80 align:4
+	.sdata2     start:0x80349D38 end:0x80349DE8
+
+game/field/fld_movement_collision.c:
+	.text       start:0x80114138 end:0x8011605C
+	.data       start:0x802E4DB8 end:0x802E4F2C
+	.sdata2     start:0x80349DE8 end:0x80349E18
+
+game/field/fld_player.c:
+	.text       start:0x8011605C end:0x8011A2A8
+	.rodata     start:0x802B3158 end:0x802B31A8
+	.data       start:0x802E4F30 end:0x802E54B0
+	.bss        start:0x80305DF8 end:0x80305E78
+	.sdata      start:0x80346790 end:0x803467A0
+	.sbss       start:0x80346E84 end:0x80346EB0 align:4
+	.sdata2     start:0x80349E18 end:0x80349EE0
+
+game/field/fld_rain.c:
+	.text       start:0x8011A2A8 end:0x8011A8B0
+	.bss        start:0x80305E78 end:0x80305EB8 align:4
+	.sdata2     start:0x80349EE0 end:0x80349F08
+
+game/math/vector_spline.c:
+	.text       start:0x8011A8B0 end:0x8011B128
+	.sdata2     start:0x80349F08 end:0x80349F30
+
+game/effect/eff_fade_wipe.c:
+	.text       start:0x8011B128 end:0x8011BAE8
+	.sbss       start:0x80346EB0 end:0x80346EB4 align:4
+	.sdata2     start:0x80349F30 end:0x80349F70
+
+game/effect/eff_light_locus_screen_fx1.c:
+	.text       start:0x8011BAE8 end:0x8011D02C
+	.sdata2     start:0x80349F70 end:0x80349F98
+
+game/effect/eff_screen_fx1_pixels.c:
+	.text       start:0x8011D02C end:0x8011D2D8
+
+game/effect/screen_fx1_filter.c:
+	.text       start:0x8011D2D8 end:0x8011D548
+	.sdata2     start:0x80349FAC end:0x80349FB0 align:4
+
+game/effect/eff_lens_flare.c:
+	.text       start:0x8011D548 end:0x8011F000
+	.bss        start:0x80305EB8 end:0x80305F60
+	.sbss       start:0x80346EB8 end:0x80346EC0 align:4
+	.sdata2     start:0x80349FC8 end:0x8034A030
+
+game/effect/actor_burst_and_ship_projectiles.c:
+	.text       start:0x8011F000 end:0x80122768
+	.rodata     start:0x802B3200 end:0x802B32A0
+	.sdata2     start:0x8034A030 end:0x8034A110
+
+game/system/rdt_vibrate.c:
+	.text       start:0x80122768 end:0x80122ED8
+	.rodata     start:0x802B32A0 end:0x802B32E4 align:4
+
+game/effect/eff_rope.c:
+	.text       start:0x80122ED8 end:0x80123CBC
+	.data       start:0x802E57E8 end:0x802E57F8
+	.sdata2     start:0x8034A110 end:0x8034A168
+
+game/field/map_save_menu_and_ship_enemy.c:
+	.text       start:0x80123CBC end:0x80124390
+	.sbss       start:0x80346EC0 end:0x80346EC8 align:4
+	.sdata2     start:0x8034A168 end:0x8034A180
+
+game/ship_battle/sb_enemy_motion.c:
+	.text       start:0x80124390 end:0x80128F2C
+	.rodata     start:0x802B3330 end:0x802B3388
+	.data       start:0x802E57F8 end:0x802E5900
+	.sbss       start:0x80346EC8 end:0x80346ED0 align:4
+	.sdata2     start:0x8034A180 end:0x8034A378
+	.sbss2      start:0x8034D468 end:0x8034D478
+
+game/sound/scene_audio_nametag.c:
+	.text       start:0x80128F2C end:0x8012910C
+	.bss        start:0x80305F60 end:0x80305F80 align:4
+	.sbss       start:0x80346ED0 end:0x80346EDC align:4
+
+game/ship_battle/sb_scene.c:
+	.text       start:0x8012910C end:0x8012A8DC
+	.rodata     start:0x802B33C8 end:0x802B343C
+	.bss        start:0x80305F80 end:0x80305FA0
+	.sbss       start:0x80346EDC end:0x80346EF0 align:4
+	.sdata2     start:0x8034A378 end:0x8034A3A8
+
+game/ship_battle/sb_map_mode.c:
+	.text       start:0x8012A8DC end:0x8012A900
+
+game/ship_battle/sb_hud.c:
+	.text       start:0x8012A900 end:0x8012ADB4
+	.rodata     start:0x802B3440 end:0x802B3458
+	.sdata2     start:0x8034A3A8 end:0x8034A3B0
+
+game/ship_battle/sb_spirit_gauge.c:
+	.text       start:0x8012ADB4 end:0x8012C048
+	.data       start:0x802E5960 end:0x802E59A8
+	.sbss       start:0x80346F10 end:0x80346F18 align:4
+	.sdata2     start:0x8034A3B0 end:0x8034A418
+
+game/ship_battle/sb_menu_backdrop.c:
+	.text       start:0x8012C048 end:0x8012C390
+	.data       start:0x802E59A8 end:0x802E5A04
+	.sbss       start:0x80346F18 end:0x80346F20
+	.sdata2     start:0x8034A418 end:0x8034A430
+
+game/ship_battle/sb_command_ring.c:
+	.text       start:0x8012C390 end:0x8012E404
+	.data       start:0x802E5A08 end:0x802E5A70
+	.sbss       start:0x80346F20 end:0x80346F28 align:4
+	.sdata2     start:0x8034A430 end:0x8034A4D0
+
+game/ship_battle/sb_command_list.c:
+	.text       start:0x8012E404 end:0x8012F458
+	.data       start:0x802E5A70 end:0x802E5AD0
+	.sbss       start:0x80346F28 end:0x80346F30 align:4
+	.sdata2     start:0x8034A4D0 end:0x8034A518
+
+game/ship_battle/sb_hud_panels.c:
+	.text       start:0x8012F458 end:0x80130304
+	.sbss       start:0x80346F30 end:0x80346F40 align:4
+	.sdata2     start:0x8034A518 end:0x8034A550
+
+game/ship_battle/sb_hud_menu.c:
+	.text       start:0x80130304 end:0x80131500
+	.data       start:0x802E5AD0 end:0x802E5B30
+	.bss        start:0x80305FA0 end:0x80305FC0
+	.sdata2     start:0x8034A550 end:0x8034A580
+
+game/ship_battle/sb_command_grid.c:
+	.text       start:0x80131500 end:0x801323F0
+	.data       start:0x802E5B30 end:0x802E5B98 align:4
+	.sbss       start:0x80346F48 end:0x80346F50 align:4
+	.sdata2     start:0x8034A580 end:0x8034A5C8
+
+game/ship_battle/sb_menu_gauge.c:
+	.text       start:0x801323F0 end:0x801326B0
+
+game/ship_battle/sb_menu_gauge_rows.c:
+	.text       start:0x801326B0 end:0x80133030
+	.sdata2     start:0x8034A5CC end:0x8034A648 align:4
+
+game/ship_battle/sb_menu_status.c:
+	.text       start:0x80133030 end:0x801355A4
+	.bss        start:0x80305FC0 end:0x80306738 align:4
+	.sbss       start:0x80346F58 end:0x80346F60 align:4
+	.sdata2     start:0x8034A648 end:0x8034A690
+
+game/ship_battle/sb_menu_turn_hud_cycle.c:
+	.text       start:0x801355A4 end:0x801358A0
+	.data       start:0x802E5C24 end:0x802E5C4C align:4
+
+game/ship_battle/sb_menu_command_planning.c:
+	.text       start:0x801358A0 end:0x80141610
+	.data       start:0x802E5C4C end:0x802E5CE0 align:4
+
+game/ship_battle/sb_menu_command_selection.c:
+	.text       start:0x80141610 end:0x80142C78
+	.data       start:0x802E5CE0 end:0x802E5D4C align:4
+
+game/ship_battle/sb_menu_hide_turn_hud.c:
+	.text       start:0x80142C78 end:0x80142CD8
+
+game/ship_battle/sb_menu_show_turn_hud.c:
+	.text       start:0x80142CD8 end:0x80142F04
+
+game/ship_battle/sb_menu_control.c:
+	.text       start:0x80142F04 end:0x80143200
+
+game/ship_battle/sb_command_simulation.c:
+	.text       start:0x80143200 end:0x80146BF4
+	.data       start:0x802E5D50 end:0x802E5E64
+	.sbss       start:0x80346F78 end:0x80346F80 align:4
+	.sdata2     start:0x8034A698 end:0x8034A6B0
+
+game/ship_battle/sb_control.c:
+	.text       start:0x80146BF4 end:0x801491CC
+	.data       start:0x802E5EB8 end:0x802E5ED8 align:4
+	.sbss       start:0x80346F80 end:0x80346F90 align:4
+	.sdata2     start:0x8034A6B0 end:0x8034A6E0
+
+game/ship_battle/sb_geff.c:
+	.text       start:0x801491CC end:0x8014B6F8
+	.rodata     start:0x802B3918 end:0x802B39B8
+	.sdata2     start:0x8034A6E0 end:0x8034A740
+
+game/ship_battle/sb_ship_actors.c:
+	.text       start:0x8014B6F8 end:0x8014EF34
+	.rodata     start:0x802B39B8 end:0x802B3A78
+	.data       start:0x802E5ED8 end:0x802E5EF0
+	.sbss       start:0x80346F90 end:0x80346F98 align:4
+	.sdata2     start:0x8034A740 end:0x8034A7D8
+
+game/ship_battle/sb_presentation_events.c:
+	.text       start:0x8014EF34 end:0x801502B8
+	.sbss       start:0x80346FA0 end:0x80346FAC align:4
+	.sdata2     start:0x8034A7D8 end:0x8034A7E4 align:4
+
+game/ship_battle/sb_camera_selection.c:
+	.text       start:0x801502B8 end:0x801514C4
+	.rodata     start:0x802B3AB0 end:0x802B3B28
+	.data       start:0x802E5EF0 end:0x802E5F28
+	.sdata2     start:0x8034A7E8 end:0x8034A828
+
+game/ship_battle/sb_camera_motion.c:
+	.text       start:0x801514C4 end:0x8015184C
+	.sdata2     start:0x8034A828 end:0x8034A830
+
+game/ship_battle/sb_camera_motion_pose.c:
+	.text       start:0x8015184C end:0x8015205C
+	.rodata     start:0x802B3B28 end:0x802B3B38
+	.sdata2     start:0x8034A838 end:0x8034A850
+
+game/ship_battle/sb_camera_motion_init.c:
+	.text       start:0x8015205C end:0x80152284
+	.sdata2     start:0x8034A850 end:0x8034A8A8
+
+game/ship_battle/sb_presentation.c:
+	.text       start:0x80152284 end:0x801539C8
+	.rodata     start:0x802B3B38 end:0x802B3BD8
+	.data       start:0x802E5F28 end:0x802E6B30
+	.bss        start:0x80306758 end:0x80306AC8
+	.sdata2     start:0x8034A8A8 end:0x8034A8C8
+
+game/ship_battle/sb_hit_point_selection.c:
+	.text       start:0x801539C8 end:0x80153DA8
+
+game/ship_battle/sb_points.c:
+	.text       start:0x80153DA8 end:0x80154B04
+	.rodata     start:0x802B3BF8 end:0x802B3C58
+	.sdata2     start:0x8034A8C8 end:0x8034A8F8
+
+game/ship_battle/sb_rumble_requests.c:
+	.text       start:0x80154B04 end:0x80154E54
+
+game/ship_battle/sb_rumble_merge.c:
+	.text       start:0x80154E54 end:0x8015519C
+
+game/ship_battle/sb_scene_playback.c:
+	.text       start:0x8015519C end:0x80156768
+	.sbss       start:0x80346FE8 end:0x80347008 align:4
+
+game/ship_battle/sb_trajectory.c:
+	.text       start:0x80156768 end:0x80158200
+	.rodata     start:0x802B3F00 end:0x802B3F50
+	.bss        start:0x80306C98 end:0x80306D98
+	.sdata2     start:0x8034A8F8 end:0x8034A938
+
+game/ship_battle/sb_status_panel_and_impact.c:
+	.text       start:0x80158200 end:0x8015983C
+	.rodata     start:0x802B3F50 end:0x802B3FA0
+	.data       start:0x802E6F00 end:0x802E6F54
+	.bss        start:0x80306D98 end:0x80306DD8
+	.sbss       start:0x80347028 end:0x80347038 align:4
+	.sdata2     start:0x8034A938 end:0x8034A988
+
+game/ship_battle/sb_exchange_presentation.c:
+	.text       start:0x8015983C end:0x8015C8F4
+	.rodata     start:0x802B3FA0 end:0x802B4118
+	.data       start:0x802E6F58 end:0x802E70A8
+	.bss        start:0x80306DD8 end:0x80306F58
+	.sbss       start:0x80347038 end:0x80347070 align:4
+	.sdata2     start:0x8034A988 end:0x8034AA20
+
+game/script/scpt_actor.c:
+	.text       start:0x8015C8F4 end:0x8015F6C0
+	.rodata     start:0x802B4290 end:0x802B4310
+	.sbss       start:0x80347070 end:0x80347078 align:4
+	.sdata2     start:0x8034AA20 end:0x8034AA80
+
+game/script/scpt_actor_movement.c:
+	.text       start:0x8015F6C0 end:0x80165C84
+	.rodata     start:0x802B4310 end:0x802B4350
+	.data       start:0x802E70A8 end:0x802E70C8
+	.sdata2     start:0x8034AA80 end:0x8034AAE0
+
+game/script/scpt_actor_helpers.c:
+	.text       start:0x80165C84 end:0x801677D0
+	.rodata     start:0x802B4350 end:0x802B4360
+	.data       start:0x802E70C8 end:0x802E70D8
+	.sdata2     start:0x8034AAE0 end:0x8034AB08
+
+game/field/fld_sound_filter.c:
+	.text       start:0x801677D0 end:0x8016AA0C
+	.bss        start:0x80306F58 end:0x80306F70
+	.sbss       start:0x80347078 end:0x80347090 align:4
+	.sdata2     start:0x8034AB08 end:0x8034ABA8
+
+game/field/fld_flight_hud.c:
+	.text       start:0x8016AA0C end:0x8016D12C
+	.rodata     start:0x802B4360 end:0x802B4378
+	.data       start:0x802E70D8 end:0x802E8F00
+	.sdata      start:0x803467A4 end:0x803467A8 align:4
+	.sbss       start:0x80347090 end:0x803470C0 align:4
+	.sdata2     start:0x8034ABA8 end:0x8034AC88
+
+game/field/sky_map_reveal.c:
+	.text       start:0x8016D12C end:0x8016E220
+	.rodata     start:0x802B4378 end:0x802B43A4
+	.data       start:0x802E8F00 end:0x802E8F60
+	.sdata2     start:0x8034AC88 end:0x8034ACA0
+
+game/status_menu/status_menu_character_actions.c:
+	.text       start:0x8016E220 end:0x80171C80
+	.rodata     start:0x802B43A8 end:0x802B444C
+	.data       start:0x802E9020 end:0x802E90D8
+	.sdata2     start:0x8034ACA0 end:0x8034ADE0
+
+game/status_menu/status_menu_crew_assignment.c:
+	.text       start:0x80171C80 end:0x801732C8
+	.data       start:0x802E90D8 end:0x802E913C
+	.sdata2     start:0x8034ADE0 end:0x8034AE30
+
+game/status_menu/status_menu_crew_overview_and_journal_list.c:
+	.text       start:0x801732C8 end:0x80174518
+	.data       start:0x802E9140 end:0x802E920C
+	.sbss       start:0x803470C0 end:0x803470C8 align:4
+	.sdata2     start:0x8034AE30 end:0x8034AE80
+
+game/status_menu/status_menu_equipment_slots.c:
+	.text       start:0x80174518 end:0x80175774
+	.data       start:0x802E9210 end:0x802E9274
+	.sdata2     start:0x8034AE80 end:0x8034AEC8
+
+game/status_menu/status_menu_equipment_list.c:
+	.text       start:0x80175774 end:0x80176D70
+	.data       start:0x802E9278 end:0x802E92DC
+	.sdata2     start:0x8034AEC8 end:0x8034AF20
+
+game/status_menu/status_menu_inventory_selection.c:
+	.text       start:0x80176D70 end:0x801780C8
+	.data       start:0x802E92E0 end:0x802E9344
+	.sdata2     start:0x8034AF20 end:0x8034AF78
+
+game/status_menu/status_menu_spell_list_and_journal_viewer.c:
+	.text       start:0x801780C8 end:0x8017A040
+	.data       start:0x802E9348 end:0x802E9414
+	.bss        start:0x80306F70 end:0x80306F88
+	.sdata2     start:0x8034AF78 end:0x8034B000
+
+game/status_menu/status_menu_options_journal.c:
+	.text       start:0x8017A040 end:0x8017B6F4
+	.data       start:0x802E9438 end:0x802E9504
+	.sdata2     start:0x8034B000 end:0x8034B058
+
+game/status_menu/status_menu_ship_equipment_item_selection.c:
+	.text       start:0x8017B6F4 end:0x8017BB1C
+	.data       start:0x802E9508 end:0x802E956C
+
+game/status_menu/status_menu_ship_equipment_list.c:
+	.text       start:0x8017BB1C end:0x8017C6BC
+	.sdata2     start:0x8034B058 end:0x8034B09C
+
+game/status_menu/status_menu_init_ship_equipment_item_selection.c:
+	.text       start:0x8017C6BC end:0x8017C948
+	.sdata2     start:0x8034B09C end:0x8034B0A8 align:4
+
+game/status_menu/status_menu_ship_equipment_slot_selection.c:
+	.text       start:0x8017C948 end:0x8017CC70
+	.data       start:0x802E9570 end:0x802E95D4
+
+game/status_menu/status_menu_ship_equipment_and_abilities.c:
+	.text       start:0x8017CC70 end:0x80181318
+	.data       start:0x802E95D8 end:0x802E963C
+	.sdata2     start:0x8034B0A8 end:0x8034B1B8
+
+game/status_menu/status_menu_selection.c:
+	.text       start:0x80181318 end:0x80185C00
+	.data       start:0x802E96D8 end:0x802E97BC
+	.sbss       start:0x803470C8 end:0x803470D0 align:4
+	.sdata2     start:0x8034B1B8 end:0x8034B248
+
+game/status_menu/status_menu_detail_widgets.c:
+	.text       start:0x80185C00 end:0x80189900
+	.data       start:0x802E9838 end:0x802E989C
+	.sbss       start:0x803470D0 end:0x803470E8 align:4
+	.sdata2     start:0x8034B2B4 end:0x8034B330 align:4
+
+game/status_menu/status_menu_display_widgets.c:
+	.text       start:0x80189900 end:0x8018DEFC
+	.sdata2     start:0x8034B398 end:0x8034B3B8
+
+game/status_menu/status_menu_journal_panel.c:
+	.text       start:0x8018DEFC end:0x8018E82C
+	.rodata     start:0x802B45D8 end:0x802B45F0
+	.data       start:0x802E9958 end:0x802EB0E0
+	.sdata2     start:0x8034B400 end:0x8034B428
+
+game/status_menu/status_menu_ship_panels.c:
+	.text       start:0x8018E82C end:0x80191A04
+	.data       start:0x802EB0E0 end:0x802EB124
+	.sdata2     start:0x8034B428 end:0x8034B458
+
+game/status_menu/status_menu_ship_sprites.c:
+	.text       start:0x80191A04 end:0x80191EC8
+	.data       start:0x802EB124 end:0x802EB168 align:4
+	.sdata2     start:0x8034B458 end:0x8034B470
+
+game/status_menu/status_menu_lifecycle.c:
+	.text       start:0x80191EC8 end:0x801929FC
+	.rodata     start:0x802B45F0 end:0x802B460C
+	.bss        start:0x80308088 end:0x803080F8
+	.sbss       start:0x803470F8 end:0x8034710C align:4
+	.sdata2     start:0x8034B470 end:0x8034B478
+
+game/status_menu/status_menu_journal_navigation.c:
+	.text       start:0x801929FC end:0x80193F28
+
+game/status_menu/status_menu_helpers.c:
+	.text       start:0x80193F28 end:0x801949AC
+	.rodata     start:0x802B4850 end:0x802B4890
+	.sdata      start:0x803467CC end:0x803467D8 align:4
+
+game/status_menu/status_menu_crew_helpers.c:
+	.text       start:0x801949AC end:0x80194E6C
+
+game/status_menu/status_menu_ship_equipment_page_count.c:
+	.text       start:0x80194E6C end:0x80194ECC
+
+game/status_menu/status_menu_ship_helpers.c:
+	.text       start:0x80194ECC end:0x80194F88
+
+game/status_menu/status_menu_widgets.c:
+	.text       start:0x80194F88 end:0x8019AE84
+	.data       start:0x802EBBB4 end:0x802EBC90 align:4
+	.sdata2     start:0x8034B478 end:0x8034B538
+
+game/status_menu/status_menu_card_progress.c:
+	.text       start:0x8019AE84 end:0x8019B36C
+	.sdata2     start:0x8034B558 end:0x8034B568
+
+game/status_menu/status_menu_vm_and_field_effects.c:
+	.text       start:0x8019B36C end:0x8019CCB8
+	.sdata2     start:0x8034B568 end:0x8034B570
+
+game/field/fld_water_effects.c:
+	.text       start:0x8019CCB8 end:0x8019DF70
+	.rodata     start:0x802B48E8 end:0x802B4920
+	.data       start:0x802EBCD0 end:0x802EBD30
+	.sdata      start:0x803467E0 end:0x803467E8
+	.sbss       start:0x80347160 end:0x80347168 align:4
+	.sdata2     start:0x8034B5E0 end:0x8034B628
+
+game/save/treasure_save_menu.c:
+	.text       start:0x8019DF70 end:0x8019E3A8
+	.sdata2     start:0x8034B628 end:0x8034B638
+
+game/save/save_menu.c:
+	.text       start:0x8019E3A8 end:0x801A2424
+	.rodata     start:0x802B4920 end:0x802B4978
+	.data       start:0x802EBDB4 end:0x802EBDD0 align:4
+	.sdata2     start:0x8034B638 end:0x8034B690
+
+game/save/memdrv_comment.c:
+	.text       start:0x801A2424 end:0x801A2500
+
+game/save/w_memdrv.c:
+	.text       start:0x801A2500 end:0x801A4AF4
+	.rodata     start:0x802B4978 end:0x802B4A00
+	.data       start:0x802EBDD0 end:0x802EBE04
+	.sbss       start:0x80347168 end:0x80347198
+	.sdata2     start:0x8034B698 end:0x8034B6B0
+
+game/save/save_menu_widgets.c:
+	.text       start:0x801A4AF4 end:0x801A6A88
+	.data       start:0x802EBEB8 end:0x802EBEF0
+	.sdata2     start:0x8034B6B0 end:0x8034B7B0
+
+game/shop/wshop_buy.c:
+	.text       start:0x801A6A88 end:0x801ABA30
+	.rodata     start:0x802B69E8 end:0x802B6A18
+	.data       start:0x802EBEF0 end:0x802EBF5C
+	.sdata2     start:0x8034B7B0 end:0x8034B808
+
+game/shop/wshop_panels.c:
+	.text       start:0x801ABA30 end:0x801B7274
+	.sbss       start:0x80347198 end:0x803471A0 align:4
+	.sdata2     start:0x8034B874 end:0x8034B880 align:4
+
+game/shop/wshop_bounty_poster.c:
+	.text       start:0x801B7274 end:0x801B737C
+	.data       start:0x802EBFBC end:0x802EBFDC align:4
+
+game/shop/wshop_sell_and_bounty.c:
+	.text       start:0x801B737C end:0x801B9B48
+	.data       start:0x802EC080 end:0x802EC0A0
+
+game/shop/wshop_discovery_wanted.c:
+	.text       start:0x801B9B48 end:0x801BD5A4
+	.rodata     start:0x802C3928 end:0x802C39A0
+	.data       start:0x802EE4B8 end:0x802EE578
+	.sbss       start:0x803471A0 end:0x803471A8 align:4
+	.sdata2     start:0x8034BAF8 end:0x8034BB70
+
+game/shop/wshop_discovery_wanted_resources.c:
+	.text       start:0x801BD5A4 end:0x801BE670
+	.sbss       start:0x803471AC end:0x803471B4 align:4
+
+game/shop/wshop_menu.c:
+	.text       start:0x801BE670 end:0x801BEA70
+	.rodata     start:0x802C39B8 end:0x802C39D0
+	.sdata2     start:0x8034BB70 end:0x8034BB88
+
+game/shop/wshop_create.c:
+	.text       start:0x801BEA70 end:0x801BECA8
+
+game/shop/wshop_selection.c:
+	.text       start:0x801BECA8 end:0x801C0814
+	.data       start:0x802EE578 end:0x802EE618
+	.sdata2     start:0x8034BB88 end:0x8034BBA8
+
+game/shop/wshop_utils.c:
+	.text       start:0x801C0814 end:0x801C3050
+	.rodata     start:0x802C3A68 end:0x802C3B70
+	.data       start:0x802EE634 end:0x802EE688 align:4
+	.bss        start:0x8030A2F4 end:0x8030A318 align:4
+	.sbss       start:0x803471C0 end:0x803471C8 align:4
+
+game/menu/menu_sprite_helpers.c:
+	.text       start:0x801C3050 end:0x801C5758
+	.data       start:0x802EE688 end:0x802EE75C
+	.sdata2     start:0x8034BBA8 end:0x8034BBD0
+
+game/field/fld_actor_utils.c:
+	.text       start:0x801C5758 end:0x801C610C
+	.sdata2     start:0x8034BBE0 end:0x8034BC00
+
+game/field/fld_object_task.c:
+	.text       start:0x801C610C end:0x801C621C
+	.sdata2     start:0x8034BC00 end:0x8034BC10 align:4
+
+game/system/akFIO.c:
+	.text       start:0x801C621C end:0x801C78B4
+	.rodata     start:0x802C3B70 end:0x802C3BE4 align:4
+	.data       start:0x802EE770 end:0x802EE798 align:4
+	.sbss       start:0x803471C8 end:0x803471D8 align:4
+	.sdata2     start:0x8034BC10 end:0x8034BC20 align:4
+
+game/system/pad_button_repeat.c:
+	.text       start:0x801C78B4 end:0x801C7A2C
+	.bss        start:0x8030A6D4 end:0x8030A764 align:4
+
+game/collision/collider_model.c:
+	.text       start:0x801C7A2C end:0x801C812C
+	.sdata2     start:0x8034BC20 end:0x8034BC28
+
+game/collision/collision_geometry.c:
+	.text       start:0x801C812C end:0x801C83B4
+	.sdata2     start:0x8034BC28 end:0x8034BC30
+
+game/model/model_callbacks.c:
+	.text       start:0x801C83B4 end:0x801C8930
+	.rodata     start:0x802C3BE4 end:0x802C3C1C align:4
+
+game/model/object_resource_helpers.c:
+	.text       start:0x801C8930 end:0x801C8B18
+	.data       start:0x802EE798 end:0x802EEDC8
+
+game/graphics/presentation.c:
+	.text       start:0x801C8B18 end:0x801CBD48
+	.sbss       start:0x803471D8 end:0x80347200 align:4
+	.sdata2     start:0x8034BC30 end:0x8034BD08
+
+game/system/fio.c:
+	.text       start:0x801CBD48 end:0x801CC6BC
+	.rodata     start:0x802C4180 end:0x802C41E0 align:4
+	.sbss       start:0x80347200 end:0x80347204 align:4
+	.sdata2     start:0x8034BD08 end:0x8034BD18 align:4
+
+game/graphics/draw_submission.c:
+	.text       start:0x801CC6BC end:0x801D1AE8
+	.data       start:0x802F64E4 end:0x802F6518
+	.sbss       start:0x80347208 end:0x80347278 align:4
+	.sdata2     start:0x8034BD18 end:0x8034BD54
+
+game/graphics/gp_check.c:
+	.text       start:0x801D1AE8 end:0x801D24D0
+	.rodata     start:0x802C41E0 end:0x802C4478 align:4
+	.data       start:0x802F6518 end:0x802F6558 align:4
+	.bss        start:0x80313550 end:0x80313590 align:4
+	.sbss       start:0x803475F8 end:0x80347608 align:4
+	.sdata2     start:0x8034BD9C end:0x8034BDB0 align:4
+
+game/collision/collision_and_sprites.c:
+	.text       start:0x801D24D0 end:0x801D6C3C
+	.sbss       start:0x80347608 end:0x80347614 align:4
+	.sdata2     start:0x8034BDB0 end:0x8034BDE8
+
+game/system/pad.c:
+	.text       start:0x801D6C3C end:0x801D7868
+	.data       start:0x802F6558 end:0x802F6590
+	.sbss       start:0x80347630 end:0x80347648
+	.sdata2     start:0x8034BDE8 end:0x8034BE10
+
+game/graphics/graphics_helpers.c:
+	.text       start:0x801D7868 end:0x801DA484
+	.sbss       start:0x80347650 end:0x80347670 align:4
+	.sdata2     start:0x8034BE50 end:0x8034BEA0
+
+game/model/mld_loader.c:
+	.text       start:0x801DA484 end:0x801DBA70
+	.rodata     start:0x802C44C0 end:0x802C4518
+	.data       start:0x802F65C0 end:0x802F6620
+
+game/system/main.c:
+	.text       start:0x801DBA70 end:0x801DCDC0
+	.rodata     start:0x802C4518 end:0x802C4698
+	.data       start:0x802F6620 end:0x802F6688
+	.sbss       start:0x80347670 end:0x803476E0
+	.sdata2     start:0x8034BEA0 end:0x8034BEE8
+	.sbss2      start:0x8034D478 end:0x8034D480
+
+game/math/math3d.c:
+	.text       start:0x801DCDC0 end:0x801DD7D8
+	.rodata     start:0x802C4698 end:0x802C46B0
+	.data       start:0x802F6688 end:0x802F66B8
+	.sdata2     start:0x8034BEE8 end:0x8034BEF8
+
+game/model/anim_frame_sequence.c:
+	.text       start:0x801DD7D8 end:0x801DD95C
+
+game/graphics/texture_animation.c:
+	.text       start:0x801DD95C end:0x801DE504
+	.sdata2     start:0x8034BEF8 end:0x8034BF10
+
+game/model/animation_frames.c:
+	.text       start:0x801DE504 end:0x801DF500
+	.rodata     start:0x802C46B0 end:0x802C46C0
+	.sdata2     start:0x8034BF10 end:0x8034BF28
+
+game/model/deform.c:
+	.text       start:0x801DF500 end:0x801E0D0C
+	.data       start:0x802F66B8 end:0x802F6748
+	.sdata2     start:0x8034BF28 end:0x8034BF60
+
+game/system/mem_string.c:
+	.text       start:0x801E0D0C end:0x801E1138
+
+game/system/mem_tracked.c:
+	.text       start:0x801E1138 end:0x801E1F3C
+	.rodata     start:0x802C46C0 end:0x802C4790
+	.data       start:0x802F6748 end:0x802F6758
+	.sbss       start:0x803476E0 end:0x80347704
+	.sdata2     start:0x8034BF60 end:0x8034BF80
+
+game/graphics/text_font.c:
+	.text       start:0x801E1F3C end:0x801E3874
+	.rodata     start:0x802C4790 end:0x802C479C
+	.data       start:0x802F6758 end:0x802F67C0
+	.bss        start:0x80313590 end:0x80313678
+	.sdata      start:0x80346830 end:0x80346838
+	.sbss       start:0x80347708 end:0x80347748 align:4
+	.sdata2     start:0x8034BF80 end:0x8034BFA8
+
+game/model/actor_node23_offset.c:
+	.text       start:0x801E3874 end:0x801E48A8
+	.bss        start:0x80313678 end:0x80313698
+	.sdata      start:0x80346838 end:0x80346848
+	.sbss       start:0x80347748 end:0x80347770
+	.sdata2     start:0x8034BFA8 end:0x8034BFF0
+
+game/system/mll_and_crew_flags.c:
+	.text       start:0x801E48A8 end:0x801E4C70
+	.data       start:0x802F67C0 end:0x802F6800
+
+game/model/actor_draw.c:
+	.text       start:0x801E4C70 end:0x801E7654
+	.sbss       start:0x80347770 end:0x80347778 align:4
+	.sdata2     start:0x8034BFF0 end:0x8034C018
+
+game/camera/motion_camera.c:
+	.text       start:0x801E7654 end:0x801E78C8
+	.sdata2     start:0x8034C018 end:0x8034C020
+
+game/model/motion_uv_and_moonfish.c:
+	.text       start:0x801E78C8 end:0x801EA974
+	.sbss       start:0x80347780 end:0x80347784 align:4
+	.sdata2     start:0x8034C060 end:0x8034C06C align:4
+
+game/field/moonfish_capture_line.c:
+	.text       start:0x801EA974 end:0x801EAA08
+
+game/field/moonfish_behavior.c:
+	.text       start:0x801EAA08 end:0x801EDF24
+	.sbss       start:0x80347788 end:0x8034778C align:4
+	.sdata2     start:0x8034C0A8 end:0x8034C114
+
+game/field/fld_actor_direction_choice.c:
+	.text       start:0x801EDF24 end:0x801EE140
+	.sdata2     start:0x8034C114 end:0x8034C118 align:4
+
+game/system/party_inventory.c:
+	.text       start:0x801EE140 end:0x801F5468
+	.sdata2     start:0x8034C118 end:0x8034C138
+
+game/script/rdt_scriptact.c:
+	.text       start:0x801F5468 end:0x801F7B14
+	.rodata     start:0x802D46A0 end:0x802D4838
+	.data       start:0x802F74C8 end:0x802F7524
+	.sbss       start:0x803477A8 end:0x803477B0
+	.sdata2     start:0x8034C160 end:0x8034C190
+
+game/script/scpt_actor_sound_effect_commands.c:
+	.text       start:0x801F7B14 end:0x801FCFF0
+	.sdata2     start:0x8034C1A0 end:0x8034C1CC
+
+game/script/scpt_commands.c:
+	.text       start:0x801FCFF0 end:0x8020AAA8
+	.sdata2     start:0x8034C1E0 end:0x8034C248
+
+game/script/scpteve.c:
+	.text       start:0x8020AAA8 end:0x80210338
+	.rodata     start:0x802D5648 end:0x802D6670
+	.data       start:0x802F7538 end:0x802F7940
+	.bss        start:0x80314698 end:0x803148C0
+	.sdata      start:0x80346850 end:0x80346858
+	.sbss       start:0x803477B0 end:0x803477B8
+	.sdata2     start:0x8034C248 end:0x8034C2C8
+
+game/script/scpt_overlay_event.c:
+	.text       start:0x80210338 end:0x802107A4
+	.sdata2     start:0x8034C2C8 end:0x8034C2DC
+
+game/script/scpt_runtime.c:
+	.text       start:0x802107A4 end:0x80212A78
+	.rodata     start:0x802D6670 end:0x802D6730
+	.data       start:0x802F7940 end:0x802F85B8
+	.sdata2     start:0x8034C2DC end:0x8034C330 align:4
+
+game/math/motion_math.c:
+	.text       start:0x80212A78 end:0x802137D0
+	.data       start:0x802F85B8 end:0x802F85C8
+	.sdata2     start:0x8034C330 end:0x8034C388
+
+game/script/scpt_ship_battle.c:
+	.text       start:0x802137D0 end:0x802159E0
+	.sdata2     start:0x8034C388 end:0x8034C390
+
+game/sound/sound.c:
+	.text       start:0x802159E0 end:0x8021A044
+	.rodata     start:0x802D6730 end:0x802D6740
+	.data       start:0x802F85C8 end:0x802F8694
+	.bss        start:0x803148C0 end:0x803154B0
+	.sbss       start:0x803477B8 end:0x803477F0
+	.sdata2     start:0x8034C390 end:0x8034C3D8
+
+game/system/game_support.c:
+	.text       start:0x8021A044 end:0x8021A0BC
+
+game/system/gameplay_utilities.c:
+	.text       start:0x8021A0BC end:0x802250E4
+	.sdata2     start:0x8034C458 end:0x8034C5A8
+
+game/collision/collision_slot_surface_contact.c:
+	.text       start:0x802250E4 end:0x80225330
+
+game/collision/collision_surface_snap.c:
+	.text       start:0x80225330 end:0x802256A0
+
+game/collision/collision_object_surface.c:
+	.text       start:0x802256A0 end:0x802258BC
+
+game/collision/collision_object_slots.c:
+	.text       start:0x802258BC end:0x80226060
+
+game/system/task_scheduler.c:
+	.text       start:0x80226060 end:0x80226BD0
+	.rodata     start:0x802D9620 end:0x802D9658
+	.bss        start:0x80315530 end:0x80316530
+	.sbss       start:0x803477F0 end:0x803477F8
+	.sdata2     start:0x8034C5B8 end:0x8034C5C8
+
+game/graphics/texture_cache.c:
+	.text       start:0x80226BD0 end:0x8022823C
+	.rodata     start:0x802D9658 end:0x802D9688
+	.bss        start:0x80316530 end:0x80316578
+	.sdata      start:0x80346858 end:0x80346860
+	.sbss       start:0x803477F8 end:0x80347808
+	.sdata2     start:0x8034C5C8 end:0x8034C5F8
+
+game/ship_battle/sb_motion.c:
+	.text       start:0x8022823C end:0x80228914
+	.sdata2     start:0x8034C5F8 end:0x8034C640
+
+game/system/main_play_time.c:
+	.text       start:0x80228914 end:0x80228A20
+	.sbss       start:0x80347808 end:0x80347818
+
+game/menu/title.c:
+	.text       start:0x80228A20 end:0x8022A7F4
+	.rodata     start:0x802D9688 end:0x802D9764
+	.data       start:0x802F8A78 end:0x802F91F8
+	.bss        start:0x803165A0 end:0x803165C8
+	.sbss       start:0x80347818 end:0x80347860 align:4
+	.sdata2     start:0x8034C640 end:0x8034C6A8
+
+game/system/aram_card_camera.c:
+	.text       start:0x8022A7F4 end:0x8022D384
+	.sdata2     start:0x8034C718 end:0x8034C720
+
+game/camera/camera_update.c:
+	.text       start:0x8022D384 end:0x8022D9C4
+	.data       start:0x802F9330 end:0x802F935C align:4
+
+game/camera/camera_request.c:
+	.text       start:0x8022D9C4 end:0x8022DFFC
+	.sdata2     start:0x8034C720 end:0x8034C738
+
+game/model/model_effect_utils.c:
+	.text       start:0x8022DFFC end:0x80230280
+	.sdata2     start:0x8034C748 end:0x8034C750
+
+game/model/model_wave_capture.c:
+	.text       start:0x80230280 end:0x80230634
+
+game/model/model_chunk_utilities.c:
+	.text       start:0x80230634 end:0x8023109C
+
+game/model/model_two_point_lit_vertices.c:
+	.text       start:0x8023109C end:0x8023114C
+
+game/model/model_two_point_lighting.c:
+	.text       start:0x8023114C end:0x802319E0
+
+dolphin/PPCArch.c:
+	.text       start:0x802319E0 end:0x80231AD0
+
+dolphin/os/OS.c:
+	.text       start:0x80231AD0 end:0x80232418
+	.data       start:0x802F93F8 end:0x802F9600
+	.bss        start:0x803171E0 end:0x80317230
+	.sdata      start:0x80346868 end:0x80346870
+	.sbss       start:0x803478E0 end:0x80347910
+
+dolphin/os/OSAlarm.c:
+	.text       start:0x80232418 end:0x80232B44
+	.sbss       start:0x80347910 end:0x80347918
+
+dolphin/os/OSArena.c:
+	.text       start:0x80232B44 end:0x80232B90
+	.sdata      start:0x80346870 end:0x80346878
+	.sbss       start:0x80347918 end:0x80347920
+
+dolphin/os/OSAudioSystem.c:
+	.text       start:0x80232B90 end:0x80232E24
+	.data       start:0x802F9600 end:0x802F9680
+
+dolphin/os/OSCache.c:
+	.text       start:0x80232E24 end:0x80233288
+	.data       start:0x802F9680 end:0x802F98B0
+
+dolphin/os/OSContext.c:
+	.text       start:0x80233288 end:0x80233A6C
+	.data       start:0x802F98B0 end:0x802F9A88
+
+dolphin/os/OSError.c:
+	.text       start:0x80233A6C end:0x80233F6C
+	.data       start:0x802F9A88 end:0x802F9DA8
+	.bss        start:0x80317230 end:0x80317278
+	.sdata      start:0x80346878 end:0x80346880
+
+dolphin/os/OSFatal.c:
+	.text       start:0x80233F6C end:0x80234B48
+	.bss        start:0x80317278 end:0x80317560
+	.sdata      start:0x80346880 end:0x80346888
+	.sdata2     start:0x8034C778 end:0x8034C7B8
+
+dolphin/os/OSFont.c:
+	.text       start:0x80234B48 end:0x80235574
+	.data       start:0x802F9DA8 end:0x802FA8B8
+	.sdata      start:0x80346888 end:0x80346890
+	.sbss       start:0x80347920 end:0x80347930
+	.sdata2     start:0x8034C7B8 end:0x8034C7C0
+
+dolphin/os/OSInterrupt.c:
+	.text       start:0x80235574 end:0x80235DE0
+	.data       start:0x802FA8B8 end:0x802FA8E8
+	.sbss       start:0x80347930 end:0x80347948
+
+dolphin/os/OSLink.c:
+	.text       start:0x80235DE0 end:0x80235DF8
+
+src/dolphin/os/OSMemory.c:
+	.text       start:0x80235DF8 end:0x802360F0
+	.data       start:0x802FA8E8 end:0x802FA8F8
+
+dolphin/os/OSMutex.c:
+	.text       start:0x802360F0 end:0x80236160
+
+dolphin/os/OSReboot.c:
+	.text       start:0x80236160 end:0x80236344
+	.bss        start:0x80317560 end:0x80317580
+	.sbss       start:0x80347948 end:0x80347958
+
+dolphin/os/OSReset.c:
+	.text       start:0x80236344 end:0x802367B4
+	.sbss       start:0x80347958 end:0x80347960
+
+dolphin/os/OSResetSW.c:
+	.text       start:0x802367B4 end:0x80236B40
+	.sbss       start:0x80347960 end:0x80347980
+
+dolphin/os/OSRtc.c:
+	.text       start:0x80236B40 end:0x8023757C
+	.bss        start:0x80317580 end:0x803175D8
+
+dolphin/os/OSSync.c:
+	.text       start:0x8023757C end:0x80237600
+
+dolphin/os/OSThread.c:
+	.text       start:0x80237600 end:0x80238504
+	.bss        start:0x803175D8 end:0x80317FD0
+	.sdata      start:0x80346890 end:0x80346898
+	.sbss       start:0x80347980 end:0x80347990
+
+dolphin/os/OSTime.c:
+	.text       start:0x80238504 end:0x80238980
+	.data       start:0x802FA8F8 end:0x802FA958
+
+dolphin/os/__start.c:
+	.init       start:0x80003100 end:0x80003354
+
+dolphin/os/__ppc_eabi_init.cpp:
+	.init       start:0x80003354 end:0x800033A8
+	.text       start:0x80238980 end:0x80238A14
+
+dolphin/db.c:
+	.text       start:0x80238A14 end:0x80238B00
+	.data       start:0x802FA958 end:0x802FA970
+	.sbss       start:0x80347990 end:0x80347998
+
+dolphin/mtx/mtx.c:
+	.text       start:0x80238B00 end:0x802390B4
+	.sdata      start:0x80346898 end:0x803468A0
+	.sdata2     start:0x8034C7C0 end:0x8034C7D0
+
+dolphin/mtx/mtxvec.c:
+	.text       start:0x802390B4 end:0x80239270
+
+dolphin/mtx/mtx44.c:
+	.text       start:0x80239270 end:0x802393A4
+	.sdata2     start:0x8034C7D0 end:0x8034C7E0
+
+dolphin/mtx/vec.c:
+	.text       start:0x802393A4 end:0x802394C4
+	.sdata2     start:0x8034C7E0 end:0x8034C7E8
+
+dolphin/mtx/quat.c:
+	.text       start:0x802394C4 end:0x80239638
+	.sdata2     start:0x8034C7E8 end:0x8034C7F8
+
+dolphin/dvd/dvdlow.c:
+	.text       start:0x80239638 end:0x8023A478
+	.bss        start:0x80317FD0 end:0x803180A0
+	.sdata      start:0x803468A0 end:0x803468A8
+	.sbss       start:0x80347998 end:0x803479E0
+
+dolphin/dvd/dvdfs.c:
+	.text       start:0x8023A478 end:0x8023ACE4
+	.data       start:0x802FA970 end:0x802FAAA8
+	.sdata      start:0x803468A8 end:0x803468B0
+	.sbss       start:0x803479E0 end:0x80347A00
+
+dolphin/dvd/dvd.c:
+	.text       start:0x8023ACE4 end:0x8023D360
+	.data       start:0x802FAAA8 end:0x802FAC28
+	.bss        start:0x803180A0 end:0x80318138
+	.sdata      start:0x803468B0 end:0x803468C8
+	.sbss       start:0x80347A00 end:0x80347A48
+
+dolphin/dvd/dvdqueue.c:
+	.text       start:0x8023D360 end:0x8023D558
+	.bss        start:0x80318138 end:0x80318158
+
+dolphin/dvd/dvderror.c:
+	.text       start:0x8023D558 end:0x8023D6F0
+	.data       start:0x802FAC28 end:0x802FAC70
+
+dolphin/dvd/dvdidutils.c:
+	.text       start:0x8023D6F0 end:0x8023D7E8
+
+dolphin/dvd/dvdfatal.c:
+	.text       start:0x8023D7E8 end:0x8023D818
+	.sbss       start:0x80347A48 end:0x80347A50
+
+dolphin/dvd/fstload.c:
+	.text       start:0x8023D818 end:0x8023DA58
+	.data       start:0x802FAC70 end:0x802FACE0
+	.bss        start:0x80318158 end:0x803181C8
+	.sdata      start:0x803468C8 end:0x803468D8
+	.sbss       start:0x80347A50 end:0x80347A60
+
+dolphin/vi.c:
+	.text       start:0x8023DA58 end:0x8023F91C
+	.data       start:0x802FACE0 end:0x802FB0B0
+	.bss        start:0x803181C8 end:0x80318310
+	.sdata      start:0x803468D8 end:0x803468E8
+	.sbss       start:0x80347A60 end:0x80347AB8
+
+dolphin/pad/PadClamp.c:
+	.text       start:0x8023F91C end:0x8023FBD0
+	.rodata     start:0x802D9FB0 end:0x802D9FC0
+	.sdata2     start:0x8034C7F8 end:0x8034C818
+
+src/dolphin/pad/Pad.c:
+	.text       start:0x8023FBD0 end:0x802416A0
+	.data       start:0x802FB0B0 end:0x802FB108
+	.bss        start:0x80318310 end:0x80318360
+	.sdata      start:0x803468E8 end:0x80346908
+	.sbss       start:0x80347AB8 end:0x80347AE0
+
+dolphin/ai.c:
+	.text       start:0x802416A0 end:0x80241F84
+	.data       start:0x802FB108 end:0x802FB150
+	.sdata      start:0x80346908 end:0x80346910
+	.sbss       start:0x80347AE0 end:0x80347B20
+
+dolphin/ar/ar.c:
+	.text       start:0x80241F84 end:0x80243A34
+	.data       start:0x802FB150 end:0x802FB198
+	.sdata      start:0x80346910 end:0x80346918
+	.sbss       start:0x80347B20 end:0x80347B40
+
+dolphin/ar/arq.c:
+	.text       start:0x80243A34 end:0x80243DF8
+	.data       start:0x802FB198 end:0x802FB1E0
+	.sdata      start:0x80346918 end:0x80346920
+	.sbss       start:0x80347B40 end:0x80347B68
+
+src/dsp/dsp.c:
+	.text       start:0x80243DF8 end:0x80244010
+	.data       start:0x802FB1E0 end:0x802FB260
+	.sdata      start:0x80346920 end:0x80346928
+	.sbss       start:0x80347B68 end:0x80347B70
+
+dolphin/dsp/dsp_debug.c:
+	.text       start:0x80244010 end:0x80244060
+
+dolphin/dsp/dsp_task.c:
+	.text       start:0x80244060 end:0x802448E4
+	.data       start:0x802FB260 end:0x802FB3A0
+	.sbss       start:0x80347B70 end:0x80347B88
+
+dolphin/card/CARDBios.c:
+	.text       start:0x802448E4 end:0x80245BC8
+	.data       start:0x802FB3A0 end:0x802FB3F8
+	.bss        start:0x80318360 end:0x803185A0
+	.sdata      start:0x80346928 end:0x80346930
+	.sbss       start:0x80347B88 end:0x80347B90
+
+dolphin/card/CARDUnlock.c:
+	.text       start:0x80245BC8 end:0x80246E28
+	.data       start:0x802FB400 end:0x802FB560
+	.sdata      start:0x80346930 end:0x80346938
+
+src/card/CARDRdwr.c:
+	.text       start:0x80246E28 end:0x802470C0
+
+dolphin/card/CARDBlock.c:
+	.text       start:0x802470C0 end:0x802474C4
+
+dolphin/card/CARDDir.c:
+	.text       start:0x802474C4 end:0x80247728
+
+dolphin/card/CARDCheck.c:
+	.text       start:0x80247728 end:0x8024863C
+
+dolphin/card/CARDMount.c:
+	.text       start:0x8024863C end:0x802490B4
+	.data       start:0x802FB560 end:0x802FB5A0
+
+dolphin/card/CARDFormat.c:
+	.text       start:0x802490B4 end:0x80249898
+
+dolphin/card/CARDOpen.c:
+	.text       start:0x80249898 end:0x80249CEC
+
+dolphin/card/CARDCreate.c:
+	.text       start:0x80249CEC end:0x8024A03C
+
+dolphin/card/CARDRead.c:
+	.text       start:0x8024A03C end:0x8024A4B4
+
+dolphin/card/CARDWrite.c:
+	.text       start:0x8024A4B4 end:0x8024A7E8
+
+dolphin/card/CARDDelete.c:
+	.text       start:0x8024A7E8 end:0x8024A99C
+
+dolphin/card/CARDStat.c:
+	.text       start:0x8024A99C end:0x8024AE7C
+
+dolphin/card/CARDStatEx.c:
+	.text       start:0x8024AE7C end:0x8024B210
+
+dolphin/gx/GXInit.c:
+	.text       start:0x8024B210 end:0x8024C3E0
+	.data       start:0x802FB5A0 end:0x802FB6D0
+	.bss        start:0x803185A0 end:0x80318B18
+	.sdata      start:0x80346940 end:0x80346948
+	.sbss       start:0x80347B90 end:0x80347BA0
+	.sdata2     start:0x8034C818 end:0x8034C840
+
+dolphin/gx/GXFifo.c:
+	.text       start:0x8024C3E0 end:0x8024CC3C
+	.sbss       start:0x80347BA0 end:0x80347BC0
+
+dolphin/gx/GXAttr.c:
+	.text       start:0x8024CC3C end:0x8024DDAC
+	.data       start:0x802FB6D0 end:0x802FB830
+	.sdata      start:0x80346948 end:0x80346958
+
+dolphin/gx/GXMisc.c:
+	.text       start:0x8024DDAC end:0x8024E3D8
+	.sbss       start:0x80347BC0 end:0x80347BD8
+
+dolphin/gx/GXGeometry.c:
+	.text       start:0x8024E3D8 end:0x8024E788
+
+dolphin/gx/GXFrameBuf.c:
+	.text       start:0x8024E788 end:0x8024F4A4
+	.data       start:0x802FB830 end:0x802FB920
+	.sdata2     start:0x8034C840 end:0x8034C850
+
+dolphin/gx/GXLight.c:
+	.text       start:0x8024F4A4 end:0x8024FBAC
+	.data       start:0x802FB920 end:0x802FB940
+	.sdata2     start:0x8034C850 end:0x8034C898
+
+dolphin/gx/GXTexture.c:
+	.text       start:0x8024FBAC end:0x80250D34
+	.data       start:0x802FB940 end:0x802FBB68
+	.sdata      start:0x80346958 end:0x803469A0
+	.sdata2     start:0x8034C898 end:0x8034C8D0
+
+dolphin/gx/GXBump.c:
+	.text       start:0x80250D34 end:0x802510AC
+
+dolphin/gx/GXTev.c:
+	.text       start:0x802510AC end:0x802517A8
+	.data       start:0x802FBB68 end:0x802FBBE0
+
+dolphin/gx/GXPixel.c:
+	.text       start:0x802517A8 end:0x80251D7C
+	.data       start:0x802FBBE0 end:0x802FBC00
+	.sdata2     start:0x8034C8D0 end:0x8034C900
+
+dolphin/gx/GXStubs.c:
+	.text       start:0x80251D7C end:0x80251D80
+
+src/gx/GXDisplayList.c:
+	.text       start:0x80251D80 end:0x80251F8C
+	.bss        start:0x80318B18 end:0x80319038
+	.sbss       start:0x80347BD8 end:0x80347BE0
+
+src/gx/GXTransform.c:
+	.text       start:0x80251F8C end:0x80252530
+	.sdata2     start:0x8034C900 end:0x8034C910
+
+dolphin/gx/GXPerf.c:
+	.text       start:0x80252530 end:0x80252E4C
+	.data       start:0x802FBC00 end:0x802FBCF0
+
+dolphin/tpl/tpl.c:
+	.text       start:0x80252E4C end:0x8025334C
+	.bss        start:0x80319038 end:0x80319048
+	.sbss       start:0x80347BE0 end:0x80347BE8
+
+MetroTRK/mainloop.c:
+	.text       start:0x8025334C end:0x80253444
+
+MetroTRK/nubevent.c:
+	.text       start:0x80253444 end:0x8025366C
+	.bss        start:0x80319048 end:0x80319070
+
+MetroTRK/nubinit.c:
+	.text       start:0x8025366C end:0x802537EC
+	.rodata     start:0x802D9FC0 end:0x802D9FE0
+	.bss        start:0x80319070 end:0x80319078
+
+MetroTRK/msg.c:
+	.text       start:0x802537EC end:0x802539C8
+
+MetroTRK/msgbuf.c:
+	.text       start:0x802539C8 end:0x802543F4
+	.rodata     start:0x802D9FE0 end:0x802DA000
+	.bss        start:0x80319078 end:0x8031AA28
+
+MetroTRK/serpoll.c:
+	.text       start:0x802543F4 end:0x802547C0
+	.bss        start:0x8031AA28 end:0x8031AA40
+
+MetroTRK/usr_put.c:
+	.text       start:0x802547C0 end:0x8025484C
+
+MetroTRK/dispatch.c:
+	.text       start:0x8025484C end:0x802548E8
+	.data       start:0x802FBCF0 end:0x802FBD70
+	.bss        start:0x8031AA40 end:0x8031AA48
+
+MetroTRK/msghndlr.c:
+	.text       start:0x802548E8 end:0x80257148
+	.data       start:0x802FBD78 end:0x802FBDB0
+	.bss        start:0x8031AA48 end:0x8031AA50
+
+MetroTRK/support.c:
+	.text       start:0x80257148 end:0x80257A08
+
+MetroTRK/mutex_TRK.c:
+	.text       start:0x80257A08 end:0x80257A20
+
+MetroTRK/notify.c:
+	.text       start:0x80257A20 end:0x80257AF8
+
+MetroTRK/flush_cache.c:
+	.text       start:0x80257AF8 end:0x80257B30
+
+MetroTRK/mem_TRK.c:
+	.init       start:0x800033A8 end:0x800033FC
+	.text       start:0x80257B30 end:0x80257BEC
+
+MetroTRK/targimpl.c:
+	.text       start:0x80257BEC end:0x80259480
+	.rodata     start:0x802DA000 end:0x802DA088
+	.data       start:0x802FBDB0 end:0x802FBDE0
+	.bss        start:0x8031AA50 end:0x8031AFD0
+
+MetroTRK/targsupp.s:
+	.text       start:0x80259480 end:0x802594A0
+
+MetroTRK/__exception.s:
+	.init       start:0x800033FC end:0x80005330
+
+MetroTRK/dolphin_trk.c:
+	.init       start:0x80005330 end:0x80005434
+	.text       start:0x802594A0 end:0x802595E0
+	.data       start:0x802FBDE0 end:0x802FBE20
+	.bss        start:0x8031AFD0 end:0x8031AFD8
+
+MetroTRK/mpc_7xx_603e.c:
+	.text       start:0x802595E0 end:0x80259950
+
+MetroTRK/main_TRK.c:
+	.text       start:0x80259950 end:0x8025999C
+	.bss        start:0x8031AFD8 end:0x8031AFE0
+
+MetroTRK/dolphin_trk_glue.c:
+	.text       start:0x8025999C end:0x80259E48
+	.rodata     start:0x802DA088 end:0x802DA0D0
+	.data       start:0x802FBE20 end:0x802FBE40
+	.bss        start:0x8031AFE0 end:0x8031D208
+
+MetroTRK/targcont.c:
+	.text       start:0x80259E48 end:0x80259E7C
+
+MetroTRK/target_options.c:
+	.text       start:0x80259E7C end:0x80259E98
+	.bss        start:0x8031D208 end:0x8031D210
+
+MetroTRK/mslsupp.c:
+	.text       start:0x80259E98 end:0x8025A094
+
+runtime/__va_arg.c:
+	.text       start:0x8025A094 end:0x8025A15C
+
+runtime/global_destructor_chain.c:
+	.text       start:0x8025A15C end:0x8025A1A4
+	.dtors      start:0x802AC800 end:0x802AC804
+	.sbss       start:0x80347BE8 end:0x80347BF0
+
+runtime/runtime.c:
+	.text       start:0x8025A1A4 end:0x8025A880
+	.rodata     start:0x802DA0D0 end:0x802DA0E8
+
+runtime/sys_alloc.c:
+	.text       start:0x8025A880 end:0x8025A920
+	.sbss       start:0x80347BF0 end:0x80347BF8
+
+runtime/abort_exit.c:
+	.text       start:0x8025A920 end:0x8025A9EC
+	.bss        start:0x8031D210 end:0x8031D310
+	.sbss       start:0x80347BF8 end:0x80347C08
+
+runtime/alloc.c:
+	.text       start:0x8025A9EC end:0x8025AF54
+	.rodata     start:0x802DA0E8 end:0x802DA100
+	.bss        start:0x8031D310 end:0x8031D348
+	.sbss       start:0x80347C08 end:0x80347C10
+
+runtime/errno.c:
+	.sbss       start:0x80347C10 end:0x80347C18
+
+runtime/ansi_files.c:
+	.text       start:0x8025AF54 end:0x8025B05C
+	.data       start:0x802FBE40 end:0x802FBF80
+	.bss        start:0x8031D348 end:0x8031D648
+
+runtime/ansi_fp.c:
+	.text       start:0x8025B05C end:0x8025BC74
+	.rodata     start:0x802DA100 end:0x802DA1E0
+	.data       start:0x802FBF80 end:0x802FC0A8
+	.sdata2     start:0x8034C910 end:0x8034C918
+
+runtime/buffer_io.c:
+	.text       start:0x8025BC74 end:0x8025BD6C
+
+runtime/ctype.c:
+	.text       start:0x8025BD6C end:0x8025BD90
+	.data       start:0x802FC0A8 end:0x802FC3A8
+
+src/MSL_C/PPCEABI/bare/H/direct_io.c:
+	.text       start:0x8025BD90 end:0x8025C0BC
+
+src/MSL_C/PPCEABI/bare/H/file_io.c:
+	.text       start:0x8025C0BC end:0x8025C2B4
+
+runtime/FILE_POS.c:
+	.text       start:0x8025C2B4 end:0x8025C580
+
+runtime/mbstring.c:
+	.text       start:0x8025C580 end:0x8025C6C4
+	.sdata2     start:0x8034C918 end:0x8034C920
+
+runtime/mem.c:
+	.text       start:0x8025C6C4 end:0x8025C834
+
+runtime/mem_funcs.c:
+	.text       start:0x8025C834 end:0x8025CB14
+
+runtime/misc_io.c:
+	.text       start:0x8025CB14 end:0x8025CB24
+
+runtime/printf.c:
+	.text       start:0x8025CB24 end:0x8025EB4C
+	.rodata     start:0x802DA1E0 end:0x802DA208
+	.data       start:0x802FC3A8 end:0x802FC5D8
+	.sdata      start:0x803469A0 end:0x803469A8
+	.sdata2     start:0x8034C920 end:0x8034C928
+
+runtime/qsort.c:
+	.text       start:0x8025EB4C end:0x8025ECBC
+
+runtime/rand.c:
+	.text       start:0x8025ECBC end:0x8025ECE4
+	.sdata      start:0x803469A8 end:0x803469B0
+
+runtime/sscanf.c:
+	.text       start:0x8025ECE4 end:0x8025ED74
+
+runtime/string.c:
+	.text       start:0x8025ED74 end:0x8025F1F4
+	.rodata     start:0x802DA208 end:0x802DA598
+	.sdata      start:0x803469B0 end:0x803469B8
+
+runtime/strtoul.c:
+	.text       start:0x8025F1F4 end:0x8025F71C
+	.data       start:0x802FC5D8 end:0x802FC620
+
+runtime/uart_console_io.c:
+	.text       start:0x8025F71C end:0x8025F7E0
+	.sbss       start:0x80347C18 end:0x80347C20
+
+runtime/wchar_io.c:
+	.text       start:0x8025F7E0 end:0x8025F868
+
+runtime/e_acos.c:
+	.text       start:0x8025F868 end:0x8025FB78
+	.sdata2     start:0x8034C928 end:0x8034C9B8
+
+runtime/e_atan2.c:
+	.text       start:0x8025FB78 end:0x8025FE08
+	.sdata2     start:0x8034C9B8 end:0x8034CA10
+
+runtime/e_fmod.c:
+	.text       start:0x8025FE08 end:0x80260144
+	.rodata     start:0x802DA598 end:0x802DA5A8
+
+runtime/e_pow.c:
+	.text       start:0x80260144 end:0x802609D0
+	.rodata     start:0x802DA5A8 end:0x802DA5D8
+	.sdata2     start:0x8034CA10 end:0x8034CB20
+
+runtime/e_rem_pio2.c:
+	.text       start:0x802609D0 end:0x80260D70
+	.rodata     start:0x802DA5D8 end:0x802DA760
+	.sdata2     start:0x8034CB20 end:0x8034CB78
+
+runtime/k_cos.c:
+	.text       start:0x80260D70 end:0x80260E64
+	.sdata2     start:0x8034CB78 end:0x8034CBC0
+
+runtime/k_rem_pio2.c:
+	.text       start:0x80260E64 end:0x80261CB8
+	.rodata     start:0x802DA760 end:0x802DA7B0
+	.sdata2     start:0x8034CBC0 end:0x8034CC00
+
+runtime/k_sin.c:
+	.text       start:0x80261CB8 end:0x80261D58
+	.sdata2     start:0x8034CC00 end:0x8034CC38
+
+runtime/k_tan.c:
+	.text       start:0x80261D58 end:0x80261F6C
+	.rodata     start:0x802DA7B0 end:0x802DA818
+	.sdata2     start:0x8034CC38 end:0x8034CC70
+
+runtime/s_atan.c:
+	.text       start:0x80261F6C end:0x8026216C
+	.rodata     start:0x802DA818 end:0x802DA8B0
+	.sdata2     start:0x8034CC70 end:0x8034CC98
+
+runtime/s_ceil.c:
+	.text       start:0x8026216C end:0x802622B0
+	.sdata2     start:0x8034CC98 end:0x8034CCA8
+
+runtime/s_copysign.c:
+	.text       start:0x802622B0 end:0x802622D8
+
+runtime/s_cos.c:
+	.text       start:0x802622D8 end:0x802623AC
+	.sdata2     start:0x8034CCA8 end:0x8034CCB0
+
+runtime/s_floor.c:
+	.text       start:0x802623AC end:0x802624F4
+	.sdata2     start:0x8034CCB0 end:0x8034CCC0
+
+runtime/s_frexp.c:
+	.text       start:0x802624F4 end:0x80262580
+	.sdata2     start:0x8034CCC0 end:0x8034CCC8
+
+runtime/s_ldexp.c:
+	.text       start:0x80262580 end:0x80262744
+	.sdata2     start:0x8034CCC8 end:0x8034CCF0
+
+runtime/s_modf.c:
+	.text       start:0x80262744 end:0x80262840
+
+runtime/s_sin.c:
+	.text       start:0x80262840 end:0x80262918
+	.sdata2     start:0x8034CCF0 end:0x8034CCF8
+
+runtime/s_tan.c:
+	.text       start:0x80262918 end:0x80262990
+	.sdata2     start:0x8034CCF8 end:0x8034CD00
+
+runtime/w_acos.c:
+	.text       start:0x80262990 end:0x802629B0
+
+runtime/w_atan2.c:
+	.text       start:0x802629B0 end:0x802629D0
+
+runtime/w_fmod.c:
+	.text       start:0x802629D0 end:0x802629F0
+
+runtime/w_pow.c:
+	.text       start:0x802629F0 end:0x80262A10
+
+runtime/mathf.c:
+	.text       start:0x80262A10 end:0x80262A7C
+
+dolphin/amcstubs/AmcExi2Stubs.c:
+	.text       start:0x80262A7C end:0x80262AAC
+
+dolphin/odenotstub/odenotstub.c:
+	.text       start:0x80262AAC end:0x80262AB4
+
+dolphin/odemuexi2/DebuggerDriver.c:
+	.text       start:0x80262AB4 end:0x80263534
+	.sdata      start:0x803469C0 end:0x803469C8
+	.sbss       start:0x80347C20 end:0x80347C38
+
+dolphin/exi/EXIBios.c:
+	.text       start:0x80263534 end:0x80264E10
+	.data       start:0x802FC620 end:0x802FC6F0
+	.bss        start:0x8031D648 end:0x8031D708
+	.sdata      start:0x803469C8 end:0x803469D0
+
+dolphin/exi/EXIUart.c:
+	.text       start:0x80264E10 end:0x80265080
+	.sbss       start:0x80347C38 end:0x80347C48
+
+dolphin/si/SIBios.c:
+	.text       start:0x80265080 end:0x80266770
+	.data       start:0x802FC6F0 end:0x802FC808
+	.bss        start:0x8031D708 end:0x8031D908
+	.sdata      start:0x803469D0 end:0x803469D8
+	.sbss       start:0x80347C48 end:0x80347C58
+
+dolphin/si/SISamplingRate.c:
+	.text       start:0x80266770 end:0x80266878
+	.data       start:0x802FC808 end:0x802FC8A0
+	.sbss       start:0x80347C58 end:0x80347C60
+
+musyx/runtime/seq.c:
+	.text       start:0x80266878 end:0x8026A844
+	.data       start:0x802FC8A0 end:0x802FC8F0
+	.bss        start:0x8031D908 end:0x8032B148
+	.sbss       start:0x80347C60 end:0x80347C80
+	.sdata2     start:0x8034CD00 end:0x8034CD20
+
+musyx/runtime/synth.c:
+	.text       start:0x8026A844 end:0x8026DB6C
+	.bss        start:0x8032B148 end:0x8032C730
+	.sbss       start:0x80347C80 end:0x80347CC8
+	.sdata2     start:0x8034CD20 end:0x8034CD60
+
+musyx/runtime/seq_api.c:
+	.text       start:0x8026DB6C end:0x8026DDE4
+
+musyx/runtime/snd_synthapi.c:
+	.text       start:0x8026DDE4 end:0x8026E2D4
+
+musyx/runtime/stream.c:
+	.text       start:0x8026E2D4 end:0x80271ED8
+	.bss        start:0x8032C730 end:0x8032E030
+	.sbss       start:0x80347CC8 end:0x80347CD0
+	.sdata2     start:0x8034CD60 end:0x8034CD78
+
+musyx/runtime/synthdata.c:
+	.text       start:0x80271ED8 end:0x80273C68
+	.bss        start:0x8032E030 end:0x80338668
+	.sbss       start:0x80347CD0 end:0x80347D18
+
+musyx/runtime/synthmacros.c:
+	.text       start:0x80273C68 end:0x80278904
+	.data       start:0x802FC8F0 end:0x802FCD38
+	.bss        start:0x80338668 end:0x80338688
+	.sbss       start:0x80347D18 end:0x80347D38
+	.sdata2     start:0x8034CD78 end:0x8034CDA0
+
+musyx/runtime/synthvoice.c:
+	.text       start:0x80278904 end:0x8027A43C
+	.bss        start:0x80338688 end:0x80339648
+	.sbss       start:0x80347D38 end:0x80347D50
+
+musyx/runtime/synth_ac.c:
+	.text       start:0x8027A43C end:0x8027A55C
+	.data       start:0x802FCD38 end:0x802FD138
+	.sdata2     start:0x8034CDA0 end:0x8034CDB8
+
+musyx/runtime/synth_dbtab.c:
+	.data       start:0x802FD138 end:0x802FD8C0
+
+musyx/runtime/synth_adsr.c:
+	.text       start:0x8027A55C end:0x8027AD1C
+	.sdata2     start:0x8034CDB8 end:0x8034CDE0
+
+musyx/runtime/synth_vsamples.c:
+	.text       start:0x8027AD1C end:0x8027B4D0
+	.bss        start:0x80339648 end:0x80339F98
+
+musyx/runtime/s_data.c:
+	.text       start:0x8027B4D0 end:0x8027C028
+	.bss        start:0x80339F98 end:0x8033A598
+	.sbss       start:0x80347D50 end:0x80347D58
+
+musyx/runtime/hw_dspctrl.c:
+	.text       start:0x8027C028 end:0x8027F374
+	.rodata     start:0x802DA8B0 end:0x802DA908
+	.data       start:0x802FD8C0 end:0x802FD8D8
+	.bss        start:0x8033A598 end:0x8033AC78
+	.sbss       start:0x80347D58 end:0x80347D98
+
+musyx/runtime/hw_volconv.c:
+	.text       start:0x8027F374 end:0x8027FA64
+	.data       start:0x802FD8D8 end:0x802FDB00
+	.sdata2     start:0x8034CDE0 end:0x8034CE18
+
+musyx/runtime/snd3d.c:
+	.text       start:0x8027FA64 end:0x8028134C
+	.bss        start:0x8033AC78 end:0x8033BA78
+	.sbss       start:0x80347D98 end:0x80347DB8
+	.sdata2     start:0x8034CE18 end:0x8034CE60
+
+musyx/runtime/snd_init.c:
+	.text       start:0x8028134C end:0x80281498
+
+musyx/runtime/snd_math.c:
+	.text       start:0x80281498 end:0x802815F8
+	.sdata2     start:0x8034CE60 end:0x8034CE78
+
+musyx/runtime/snd_midictrl.c:
+	.text       start:0x802815F8 end:0x802832CC
+	.rodata     start:0x802DA908 end:0x802DAA18
+	.data       start:0x802FDB00 end:0x802FDB90
+	.bss        start:0x8033BA78 end:0x80342278
+
+musyx/runtime/snd_service.c:
+	.text       start:0x802832CC end:0x80283478
+	.data       start:0x802FDB90 end:0x802FE390
+	.sdata      start:0x803469D8 end:0x803469E0
+
+musyx/runtime/hardware.c:
+	.text       start:0x80283478 end:0x80284450
+	.rodata     start:0x802DAA18 end:0x802DAB18
+	.sdata      start:0x803469E0 end:0x803469F0
+	.sbss       start:0x80347DB8 end:0x80347DC8
+	.sdata2     start:0x8034CE78 end:0x8034CE90
+
+musyx/runtime/hw_aramdma.c:
+	.text       start:0x80284450 end:0x802850C4
+	.bss        start:0x80342278 end:0x80342B80
+	.sbss       start:0x80347DC8 end:0x80347DE8
+
+musyx/runtime/hw_dolphin.c:
+	.text       start:0x802850C4 end:0x802855BC
+	.bss        start:0x80342B80 end:0x80344BE0
+	.sbss       start:0x80347DE8 end:0x80347E18
+
+musyx/runtime/hw_memory.c:
+	.text       start:0x802855BC end:0x80285610
+
+musyx/runtime/StdReverb/reverb_fx.c:
+	.text       start:0x80285610 end:0x80285728
+
+musyx/runtime/StdReverb/reverb.c:
+	.text       start:0x80285728 end:0x80286680
+	.data       start:0x802FFD80 end:0x802FFDA0
+	.sdata2     start:0x8034CE90 end:0x8034CEE0
+
+musyx/runtime/Chorus/chorus_fx.c:
+	.text       start:0x80286680 end:0x80286EE8
+	.data       start:0x802FFDA0 end:0x803005A0
+	.sdata2     start:0x8034CEE0 end:0x8034CEE8
+
+ninja/ninja.c:
+	.text       start:0x80286EE8 end:0x8029D010
+	.sdata2     start:0x8034CEE8 end:0x8034D300
+	.sbss2      start:0x8034D488 end:0x8034D4A8
+
+ninja/ninja_8029D010.c:
+	.text       start:0x8029D010 end:0x8029DCD0
+	.rodata     start:0x802DAD78 end:0x802DADA8
+	.data       start:0x803007F8 end:0x80300848
+	.sdata2     start:0x8034D300 end:0x8034D328
+
+ninja/ninja_8029DCD0.c:
+	.text       start:0x8029DCD0 end:0x8029DEDC
+	.sdata2     start:0x8034D328 end:0x8034D330
+
+ninja/ninja_8029DEDC.c:
+	.text       start:0x8029DEDC end:0x8029E40C
+	.sdata2     start:0x8034D330 end:0x8034D338
+
+ninja/ninja_8029E40C.c:
+	.text       start:0x8029E40C end:0x8029E5CC
+	.sdata2     start:0x8034D338 end:0x8034D340
+
+ninja/ninja_8029E5CC.c:
+	.text       start:0x8029E5CC end:0x8029EA5C
+	.sdata2     start:0x8034D340 end:0x8034D348
+
+ninja/ninja_8029EA5C.c:
+	.text       start:0x8029EA5C end:0x8029EC1C
+	.sdata2     start:0x8034D348 end:0x8034D350
+
+ninja/ninja_8029EC1C.c:
+	.text       start:0x8029EC1C end:0x8029EE28
+	.sdata2     start:0x8034D350 end:0x8034D358
+
+ninja/ninja_8029EE28.c:
+	.text       start:0x8029EE28 end:0x802A1160
+
+ninja/ninja_802A1160.c:
+	.text       start:0x802A1160 end:0x802A20DC
+	.sdata2     start:0x8034D358 end:0x8034D380
+	.sbss2      start:0x8034D4A8 end:0x8034D4B0
+
+ninja/ninja_802A20DC.c:
+	.text       start:0x802A20DC end:0x802A21C4
+	.sdata2     start:0x8034D380 end:0x8034D388
+
+ninja/ninja_802A21C4.c:
+	.text       start:0x802A21C4 end:0x802A3D08
+	.sdata2     start:0x8034D388 end:0x8034D390
+
+ninja/ninja_802A3D08.c:
+	.text       start:0x802A3D08 end:0x802A3EDC
+	.sdata2     start:0x8034D390 end:0x8034D398
+
+ninja/ninja_802A3EDC.c:
+	.text       start:0x802A3EDC end:0x802A44F0
+	.sdata2     start:0x8034D398 end:0x8034D3A0
+
+ninja/ninja_802A44F0.c:
+	.text       start:0x802A44F0 end:0x802A4C20
+	.sdata2     start:0x8034D3A0 end:0x8034D3A8
+
+ninja/ninja_802A4C20.c:
+	.text       start:0x802A4C20 end:0x802A4E4C
+	.sdata2     start:0x8034D3A8 end:0x8034D3B0
+
+ninja/ninja_802A4E4C.c:
+	.text       start:0x802A4E4C end:0x802A5530
+	.sdata2     start:0x8034D3B0 end:0x8034D3B8
+
+ninja/ninja_802A5530.c:
+	.text       start:0x802A5530 end:0x802A5A58
+
+ninja/ninja_802A5A58.c:
+	.text       start:0x802A5A58 end:0x802A6184
+	.sdata2     start:0x8034D3B8 end:0x8034D3C0
+
+ninja/ninja_802A6184.c:
+	.text       start:0x802A6184 end:0x802A7598
+	.sdata2     start:0x8034D3C0 end:0x8034D3E8
+	.sbss2      start:0x8034D4B0 end:0x8034D4B8
+
+ninja/ninja_802A7598.c:
+	.text       start:0x802A7598 end:0x802A7680
+	.sdata2     start:0x8034D3E8 end:0x8034D3F0
+
+ninja/ninja_802A7680.c:
+	.text       start:0x802A7680 end:0x802AC75C
+	.sdata2     start:0x8034D3F0 end:0x8034D44C
+	.sbss2      start:0x8034D4B8 end:0x8034D4C4
+
+ninja/osreport.c:
+	.text       start:0x802AC75C end:0x802AC7DC
+
+runtime/__mem.c:
+	.init       start:0x80005434 end:0x80005570

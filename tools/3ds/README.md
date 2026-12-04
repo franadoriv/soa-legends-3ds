@@ -1,0 +1,114 @@
+# The port on a New 3DS
+
+Runs the PC port's own program on a New 3DS: headless through compare.sh's scripted new game, reporting
+how long every retrace took, or live, drawn by the console's GPU, with sound and buttons, and driven from
+the PC with `remote.py`. Results and limits: docs/port.md, "The port itself on a
+New 3DS".
+
+## Needs
+- What `../README.md` needs (WSL, clang-18, lld-18, llvm-18), the extracted disc in
+  `build/disc-extract/`, and one run of `bash tools/profile/compare.sh` (its disc trace,
+  `build/arm-probe/runs/x86/dvd.txt`, says which files go on the console; `cpi.py` reads its counts).
+- devkitARM, unpacked from devkitPro's container (the image `cpi/build_3ds.py` pins) into WSL's
+  `~/devkitpro-20260610` (`DEVKITPRO_DIR` for another folder). From Windows, in the repository:
+  ```
+  docker run --rm --mount "type=bind,source=$PWD\build\arm-probe\3ds,target=/out" --entrypoint /bin/sh devkitpro/devkitarm@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5 -c "tar czf /out/devkitpro.tgz -C /opt devkitpro"
+  ```
+  then in WSL: `mkdir -p ~/devkitpro-20260610 && tar xzf build/arm-probe/3ds/devkitpro.tgz -C ~/devkitpro-20260610 --strip-components=1`.
+- A New 3DS with the Homebrew Launcher waiting for 3dslink (Y), on the same network.
+
+## Run
+```
+python3 tools/build/build_arm.py --3ds                    # WSL: build/arm-probe/3ds/soal
+python tools/3ds/run.py - --ftp CONSOLE_IP:5000   # once, with ftpd open on the console
+python tools/3ds/run.py CONSOLE_IP [--frames N] [--trace dvd,rand]   # pack, send, wait, read the report
+python tools/3ds/cpi.py                           # cycles per instruction by window
+```
+`--ftp` puts the user's DOL and the disc files of compare.sh's run (31.7 MB) in `sdmc:/3ds/soal/disc`
+through the console's FTP server (ftpd), skipping files already there with their size; the 3dsx then holds
+only the program and its settings. `--disc romfs` packs the files into the 3dsx instead (sent every time;
+it stays in the ignored `build/` and on the user's SD card, where 3dslink saves it). `run.py --no-send`
+reads the report of a run already sent: the program serves it on TCP port 5000 until START is pressed. The
+program's log is `sdmc:/3ds/soal/log.txt`, its memory card `sdmc:/3ds/soal/card.raw`: every run starts
+from a copy of the empty card the PC's runs use (`build/arm-probe/empty.raw`, in the RomFS), because a card
+the port formats itself reads the clock once more and the first room's random numbers come out otherwise.
+`--trace` sets `SOAL_TRACE` (default `dvd`; `rand` logs the state of `rand`, to compare with the PC's).
+
+## Play on the console
+```
+python tools/3ds/run.py - --ftp CONSOLE_IP:5000 --all   # once: the whole disc (1.4 GB)
+python tools/3ds/run.py CONSOLE_IP --live [--set NAME=VALUE]
+```
+`--live` runs no script: the picture is drawn on the top screen by the GPU (`gfx_pica.c`, citro3d), the
+sound goes through the DSP (`live_3ds.c`; it needs `sdmc:/3ds/dspfirm.cdc`), the console's buttons are the
+controller's, and the retraces keep the console's pace when the game keeps up. Its card is
+`sdmc:/3ds/soal/play.raw`, kept between runs. SELECT and START together end the run. `--set` adds a
+setting to the RomFS's: `SOAL_PICA_TEX=0` draws without textures, `SOAL_PICA_CULL=0` culls nothing and
+`-1` the other side, `SOAL_PICA_FLIP` turns the picture (1 upside down, 2 mirrored), `SOAL_PICA_TEXFLIP`
+the textures' rows (1) or columns (2), `SOAL_PICA_TRANSFORM=0` transforms and lights every vertex on the CPU
+(by default the GPU's vertex shader does it where it can, "How" below). Touching the bottom screen's left, middle or right third toggles
+the picture, the textures or the culled side while the game runs, for trials; the bottom screen and the
+log say what is set.
+
+## From the PC: remote.py
+The program runs a server on TCP port 5001 (`remote_3ds.c`, a thread of its own; `SOAL_REMOTE=0` leaves
+it out). The bottom screen shows its address.
+```
+python tools/3ds/remote.py CONSOLE_IP status              # retrace, ms a retrace, time by kind, build
+python tools/3ds/remote.py CONSOLE_IP shot [--bottom]     # PNG in build/arm-probe/3ds/shots/
+python tools/3ds/remote.py CONSOLE_IP press A+UP 30       # held for 30 retraces, with the console's own
+python tools/3ds/remote.py CONSOLE_IP log --follow
+python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE]   # pack, save, restart into it
+python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE...]
+```
+`send` packs the build as `--live` does, saves it as `sdmc:/3ds/soal/soal-NNNNNNNN.3dsx`, a name not used
+before, and restarts the program from that file through Luma3DS's loader (`hb:ldr`, as the Homebrew
+Launcher starts a program). **[V]** The loader started a file of a name it had loaded before as that file
+was then (the old program ran), and the arguments given to it did not reach the program: hence the new
+name each time, and `restart`'s settings go through `sdmc:/3ds/soal/restart.txt`, which the program reads
+after the RomFS's settings and deletes, so they hold for that start only. The program deletes the older
+`soal-*.3dsx` files when it starts. The Homebrew Launcher lists the saved file, so after the first `send`
+the program can be started from its menu without 3dslink. `status` ends with the time `remote_3ds.c` was
+compiled, which says which build runs only when that file was rebuilt; the `PICA:` lines of the log say
+more. `status` also gives the milliseconds a retrace by kind since the status before: the game, drawing
+(decoding and sending vertices), state (the GX state turned into the GPU's), texture, waiting for the GPU,
+presenting, sound and pacing (`port_time_push` in the host code). Each `status` starts the counts again, so a
+script that polls it measures only its last interval: read one at the start and one at the end. A screenshot is the top screen's buffer as
+libctru keeps it, a frame behind the one shown; it holds the game's picture and stays in the ignored
+`build/`. `status` also gives the C heap and the linear memory left, to follow memory while the game runs.
+After the game ends or stops on an error the server keeps answering while the report is served on port
+5000, so `send` still works. A program that hangs in the game's thread still answers `shot`, `status` and
+`log`, but cannot restart: the console is reset by hand. All of it was tried on the user's New 3DS on
+2026-12-03: status, log, both screens, START pressed from the PC (the attract demo gave way to the title)
+and `send` with its restart.
+
+`build_arm.py --fz` (with `--low` or alone, for QEMU) starts the program with the VFP's flush-to-zero and
+default-NaN modes on, as a 3DS runs it (`fz.c`), into a folder of its own.
+
+## How
+- `build_arm.py --3ds` sets `PORT_LOW_MEMORY=1` (the console's memory at `0x08000000`), compiles with
+  `clang_arm.py` for `arm-none-eabi` against newlib and libctru, and links with devkitARM's gcc
+  (`3dsx.specs`). It patches copies of three host files: `main.c`'s `main` becomes `port_main`, `vi.c` calls
+  `port_console_retrace` every retrace, and `sys_posix.c` is left out.
+- `sys_3ds.c` replaces libctru's `__system_allocateHeaps`: the RAM at `0x08000000`, the C library's heap
+  after it up to `0x0C000000`, the hardware area at `0x0C000000`, a 32 MB linear heap (screens, the GPU's
+  commands, vertices, textures, sound). It reads `romfs:/settings.txt` (the port's `SOAL_*` settings) and
+  `NAME=VALUE` arguments, times retraces with the system tick, catches faults (`threadOnException`), starts
+  the remote server and serves the report when the program exits.
+- `live_3ds.c` and `gfx_pica.c` take the place of `live.c` and `gfx_gl.c`: `gfx_pica.c` turns the port's
+  GX state into citro3d's (the TEV stages into up to six PICA combiner stages, the textures into 8×8 tiles,
+  the vertices through `pica.v.pica`), into a 480×800 target shown halved on the top screen.
+- The drawing thread: `gfx_fifo.c` executes the graphics commands on a thread on the third core
+  (`port_sys_thread` in `sys_3ds.c`, `SOAL_GX_THREAD`, on by default here), the game's thread only framing
+  them; `status` then adds the drawing thread's time after `drawing thread:` (parsing, draw, state, GPU
+  wait, present, idle), and the game's `gx-wait` is its waiting for that thread. Without a third core (an
+  original 3DS) the commands run on the game's thread as before. The game builds the next frame while
+  that thread draws one (`SOAL_GX_AHEAD`, on; 0 makes it wait for each frame).
+- The transform on the GPU: `gfx_draw.c` asks `gfx_gl_gpu_draw` before a draw's vertices. For triangles
+  and quads whose state the shader can do, the CPU only decodes them (and makes the texture coordinates
+  the units read) and sends them untransformed, with their matrix index; `pica.v.pica` does the position
+  and normal matrices, the console's projection and the lighting of the one colour channel the combiners
+  read, with up to six lights. The matrices go into a palette of eight slots of uniforms, each kept while
+  the transform unit's memory rows it came from are unchanged (`xf_row_stamp` in `gfx.h`); a full palette
+  ends the batch. Lines and points, more than six lights, coordinates made from a lit colour, and an alpha
+  lit with other lights than the colour stay on the CPU. The log's `PICA:` lines count the draws of each.

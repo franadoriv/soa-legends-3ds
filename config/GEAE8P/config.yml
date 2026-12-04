@@ -1,0 +1,23 @@
+# All paths are repository-relative, including dtk's output directory.
+object_base: orig/GEAE8P
+object: sys/main.dol
+hash: 8c0e278126fa3b0173400fdb632038172743cc13
+extract_objects: true
+symbols: config/GEAE8P/symbols.txt
+splits: config/GEAE8P/splits.txt
+# [V] The template documents version 10 for the selected GC/1.3.2 linker.
+mw_comment_version: 10
+ldscript_template: config/GEAE8P/ldscript.lcf
+# [V] 0x80004000 is a mask in game code and tables, not a pointer into .init: the address is inside
+# MetroTRK's exception vectors, which now build from source without a label there.
+block_relocations:
+- target: .init:0x80004000
+# DSP microcode stays out of the repository (it is game content). dtk writes these headers under
+# build/GEAE8P/include from the original DOL; extern/sdk's two arrays include them.
+extract:
+- symbol: CardData
+  header: sdk/CardData.inc
+  header_type: raw
+- symbol: DSPInitCode
+  header: sdk/DSPInitCode.inc
+  header_type: raw

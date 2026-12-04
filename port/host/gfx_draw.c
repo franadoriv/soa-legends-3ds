@@ -1,0 +1,764 @@
+/* Vertices: decoding the game's vertex formats, the transform unit (matrices, lighting, texture
+ * coordinate generation) and primitive assembly. Host code; see gfx.h.
+ *
+ * Layouts: the vertex descriptor and formats are assembled in GXAttr.c (GXSetVtxDesc,
+ * GXSetVtxAttrFmt), the channel controls and lights in GXLight.c, the texture coordinate generators in
+ * GXAttr.c (GXSetTexCoordGen2), projection and matrices in GXTransform.c. */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gfx.h"
+
+enum { ABSENT, DIRECT, INDEX8, INDEX16 };
+
+typedef struct Layout {
+    uint8_t matrix[9];            /* position matrix index, then one per texture coordinate */
+    uint8_t pos, nrm, col[2], tex[8];
+    uint8_t pos_count, pos_type, pos_shift;
+    uint8_t nrm_count, nrm_type, nrm_index3;
+    uint8_t col_type[2];
+    uint8_t tex_count[8], tex_type[8], tex_shift[8];
+    unsigned size;
+    float pos_scale, nrm_scale, tex_scale[8]; /* 1 / 2^shift, for number() */
+} Layout;
+
+typedef struct Raw {
+    float pos[3], nrm[3], tex[8][2];
+    float col[2][4];
+    uint8_t has_col[2];
+    uint8_t matrix[9];
+} Raw;
+
+static const uint8_t number_size[8] = {1, 1, 2, 2, 4, 1, 1, 1};
+static const uint8_t color_size[8] = {2, 3, 4, 2, 3, 4, 4, 4};
+
+static unsigned reference_size(unsigned how, unsigned direct)
+{
+    return how == DIRECT ? direct : how == INDEX8 ? 1 : how == INDEX16 ? 2 : 0;
+}
+
+/* A vertex's layout from the descriptor (lo, hi) and the format's three words. */
+static void make_layout(Layout *out, uint32_t lo, uint32_t hi, uint32_t a, uint32_t b, uint32_t c)
+{
+    unsigned i, size = 0;
+
+    memset(out, 0, sizeof *out);
+    for (i = 0; i < 9; i++) {
+        out->matrix[i] = lo >> i & 1;
+        size += out->matrix[i];
+    }
+    out->pos = lo >> 9 & 3;
+    out->nrm = lo >> 11 & 3;
+    out->col[0] = lo >> 13 & 3;
+    out->col[1] = lo >> 15 & 3;
+    for (i = 0; i < 8; i++) out->tex[i] = hi >> (2 * i) & 3;
+
+    out->pos_count = (a & 1) ? 3 : 2;
+    out->pos_type = a >> 1 & 7;
+    out->pos_shift = a >> 4 & 31;
+    out->nrm_count = (a >> 9 & 1) ? 9 : 3;
+    out->nrm_type = a >> 10 & 7;
+    out->nrm_index3 = a >> 31 & 1;
+    out->col_type[0] = a >> 14 & 7;
+    out->col_type[1] = a >> 18 & 7;
+    out->tex_count[0] = (a >> 21 & 1) ? 2 : 1;
+    out->tex_type[0] = a >> 22 & 7;
+    out->tex_shift[0] = a >> 25 & 31;
+    for (i = 1; i < 4; i++) {
+        unsigned at = 9 * (i - 1);
+        out->tex_count[i] = (b >> at & 1) ? 2 : 1;
+        out->tex_type[i] = b >> (at + 1) & 7;
+        out->tex_shift[i] = b >> (at + 4) & 31;
+    }
+    out->tex_count[4] = (b >> 27 & 1) ? 2 : 1;
+    out->tex_type[4] = b >> 28 & 7;
+    out->tex_shift[4] = c & 31;
+    for (i = 5; i < 8; i++) {
+        unsigned at = 5 + 9 * (i - 5);
+        out->tex_count[i] = (c >> at & 1) ? 2 : 1;
+        out->tex_type[i] = c >> (at + 1) & 7;
+        out->tex_shift[i] = c >> (at + 4) & 31;
+    }
+
+    size += reference_size(out->pos, out->pos_count * number_size[out->pos_type]);
+    if (out->nrm == DIRECT) size += out->nrm_count * number_size[out->nrm_type];
+    else if (out->nrm) size += (out->nrm_count == 9 && out->nrm_index3 ? 3 : 1) * (out->nrm == INDEX8 ? 1 : 2);
+    for (i = 0; i < 2; i++) size += reference_size(out->col[i], color_size[out->col_type[i]]);
+    for (i = 0; i < 8; i++) size += reference_size(out->tex[i], out->tex_count[i] * number_size[out->tex_type[i]]);
+    out->size = size;
+    out->pos_scale = 1.0f / (float)(1u << out->pos_shift);
+    out->nrm_scale = 1.0f / (float)(1u << (out->nrm_type == 1 ? 6 : out->nrm_type == 3 ? 14 : 0));
+    for (i = 0; i < 8; i++) out->tex_scale[i] = 1.0f / (float)(1u << out->tex_shift[i]);
+}
+
+/* The layout of a vertex in `format`, kept per format and worked out again only when the descriptor or
+ * the format changed: asked for every primitive, it cost about 315 instructions a time. */
+static const Layout *layout_of(unsigned format)
+{
+    static Layout layouts[8];
+    static uint32_t keys[8][5], known;
+    uint32_t lo = gfx.vcd_lo, hi = gfx.vcd_hi;
+    uint32_t a = gfx.vat_a[format], b = gfx.vat_b[format], c = gfx.vat_c[format];
+    uint32_t *key = keys[format];
+
+    if (!(known >> format & 1 && key[0] == lo && key[1] == hi && key[2] == a && key[3] == b && key[4] == c)) {
+        known |= 1u << format;
+        key[0] = lo, key[1] = hi, key[2] = a, key[3] = b, key[4] = c;
+        make_layout(&layouts[format], lo, hi, a, b, c);
+    }
+    return &layouts[format];
+}
+
+unsigned gfx_vertex_size(unsigned format)
+{
+    return layout_of(format)->size;
+}
+
+/* A fixed-point number is scaled by 1 / 2^shift (`scale`, from the layout). */
+static float number(const uint8_t *p, unsigned type, float scale)
+{
+    switch (type) {
+    case 0: return (float)p[0] * scale;
+    case 1: return (float)(int8_t)p[0] * scale;
+    case 2: return (float)be16(p) * scale;
+    case 3: return (float)(int16_t)be16(p) * scale;
+    default: return gfx_float(be32(p));
+    }
+}
+
+static void color(const uint8_t *p, unsigned type, float out[4])
+{
+    unsigned r, g, b, a = 255, v;
+
+    switch (type) {
+    case 0: /* RGB565 */
+        v = be16(p);
+        r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
+        r = r << 3 | r >> 2, g = g << 2 | g >> 4, b = b << 3 | b >> 2;
+        break;
+    case 1: /* RGB8 */
+    case 2: /* RGBX8 */
+        r = p[0], g = p[1], b = p[2];
+        break;
+    case 3: /* RGBA4 */
+        v = be16(p);
+        r = (v >> 12 & 15) * 17, g = (v >> 8 & 15) * 17, b = (v >> 4 & 15) * 17, a = (v & 15) * 17;
+        break;
+    case 4: /* RGBA6 */
+        v = (unsigned)p[0] << 16 | (unsigned)p[1] << 8 | p[2];
+        r = v >> 18 & 63, g = v >> 12 & 63, b = v >> 6 & 63, a = v & 63;
+        r = r << 2 | r >> 4, g = g << 2 | g >> 4, b = b << 2 | b >> 4, a = a << 2 | a >> 4;
+        break;
+    default: /* RGBA8 */
+        r = p[0], g = p[1], b = p[2], a = p[3];
+        break;
+    }
+    out[0] = (float)r, out[1] = (float)g, out[2] = (float)b, out[3] = (float)a;
+}
+
+/* The data a draw reads by index can be collected when the draw arrives and handed back when it is
+ * drawn, for a frame that is drawn late (gfx_fifo.c, "frames that are not drawn"): the game computes
+ * some arrays anew for every model. `references` is that data, one piece per indexed attribute of
+ * every vertex, in the order decode() asks for them. */
+static uint8_t *references;
+static uint32_t reference_count, reference_room;
+static const uint8_t *given;
+static enum { FROM_MEMORY, COLLECT, GIVEN } reference_mode;
+
+/* Where the data of one attribute of this vertex is: in the stream, or in the attribute's array. */
+static const uint8_t *locate(const uint8_t **stream, unsigned how, unsigned direct, unsigned array, unsigned bytes)
+{
+    static const uint8_t zero[64];
+    const uint8_t *p = *stream, *source;
+    unsigned index;
+
+    if (how == DIRECT) {
+        *stream += direct;
+        return p;
+    }
+    if (how == INDEX8) {
+        index = p[0];
+        *stream += 1;
+    } else {
+        index = be16(p);
+        *stream += 2;
+    }
+    if (reference_mode == GIVEN) {
+        given += bytes;
+        return given - bytes;
+    }
+    source = gfx_ram(gfx.array_base[array] + index * gfx.array_stride[array], bytes);
+    if (reference_mode == COLLECT) {
+        if (reference_count + bytes > reference_room) {
+            reference_room = (reference_count + bytes) * 2 + 0x1000;
+            references = realloc(references, reference_room);
+            if (!references) port_fatal("GX: no memory for a draw's indexed data");
+        }
+        memcpy(references + reference_count, source ? source : zero, bytes);
+        reference_count += bytes;
+    }
+    return source;
+}
+
+static const uint8_t *decode(const uint8_t *p, const Layout *layout, Raw *raw)
+{
+    static const uint8_t zero[64];
+    const uint8_t *at;
+    unsigned i, k, size;
+
+    /* The default matrix indices (GXSetCurrentMtx and the texture matrices of the generators). */
+    raw->matrix[0] = gfx.matrix_index_a & 63;
+    for (i = 0; i < 4; i++) raw->matrix[1 + i] = gfx.matrix_index_a >> (6 + 6 * i) & 63;
+    for (i = 0; i < 4; i++) raw->matrix[5 + i] = gfx.matrix_index_b >> (6 * i) & 63;
+    for (i = 0; i < 9; i++) {
+        if (layout->matrix[i]) raw->matrix[i] = *p++ & 63;
+    }
+    if (layout->pos) {
+        size = number_size[layout->pos_type];
+        at = locate(&p, layout->pos, layout->pos_count * size, 0, layout->pos_count * size);
+        if (!at) at = zero;
+        for (k = 0; k < layout->pos_count; k++) raw->pos[k] = number(at + k * size, layout->pos_type, layout->pos_scale);
+        if (layout->pos_count == 2) raw->pos[2] = 0.0f;
+    } else {
+        raw->pos[0] = raw->pos[1] = raw->pos[2] = 0.0f;
+    }
+    if (layout->nrm) {
+        size = number_size[layout->nrm_type];
+        at = locate(&p, layout->nrm, layout->nrm_count * size, 1, 3 * size);
+        if (layout->nrm != DIRECT && layout->nrm_count == 9 && layout->nrm_index3) {
+            p += 2 * (layout->nrm == INDEX8 ? 1 : 2); /* the binormal's and tangent's own indices */
+        }
+        if (!at) at = zero;
+        for (k = 0; k < 3; k++) raw->nrm[k] = number(at + k * size, layout->nrm_type, layout->nrm_scale);
+    } else {
+        raw->nrm[0] = raw->nrm[1] = raw->nrm[2] = 0.0f;
+    }
+    for (i = 0; i < 2; i++) {
+        raw->col[i][0] = raw->col[i][1] = raw->col[i][2] = raw->col[i][3] = 255.0f;
+        raw->has_col[i] = 0;
+        if (!layout->col[i]) continue;
+        size = color_size[layout->col_type[i]];
+        at = locate(&p, layout->col[i], size, 2 + i, size);
+        if (at) color(at, layout->col_type[i], raw->col[i]);
+        raw->has_col[i] = 1;
+    }
+    for (i = 0; i < 8; i++) {
+        raw->tex[i][0] = raw->tex[i][1] = 0.0f;
+        if (!layout->tex[i]) continue;
+        size = number_size[layout->tex_type[i]];
+        at = locate(&p, layout->tex[i], layout->tex_count[i] * size, 4 + i, layout->tex_count[i] * size);
+        if (!at) at = zero;
+        for (k = 0; k < layout->tex_count[i]; k++) {
+            raw->tex[i][k] = number(at + k * size, layout->tex_type[i], layout->tex_scale[i]);
+        }
+    }
+    return p;
+}
+
+static float dot3(const float a[3], const float b[3])
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+static void unpack_color(uint32_t value, float out[4])
+{
+    out[0] = (float)(value >> 24), out[1] = (float)(value >> 16 & 0xFF);
+    out[2] = (float)(value >> 8 & 0xFF), out[3] = (float)(value & 0xFF);
+}
+
+/* What the lighting reads from the transform unit, unpacked once a draw (the registers and the lights
+ * cannot change inside one): the same numbers the per-vertex code made before, so the same results. */
+typedef struct Light {
+    float color[4], position[3], direction[3], a[3], k[3];
+} Light;
+
+static struct {
+    unsigned channels, generators;
+    float material[2][4], ambient[2][4];
+    Light light[8];
+    int normal; /* a lit channel has lights: the vertex's normal is needed */
+} lit;
+
+/* Per vertex, the direction and distance to each light, worked out when a channel first needs them and
+ * shared by the colour and the alpha control. */
+typedef struct Toward {
+    float to_light[3], distance2, distance;
+} Toward;
+
+static unsigned light_mask(uint32_t control)
+{
+    return (control >> 2 & 0xF) | (control >> 11 & 0xF) << 4;
+}
+
+static void prepare_lighting(void)
+{
+    unsigned i, light, mask = 0, k;
+
+    lit.channels = gfx.xf_register[0x09] & 3;
+    lit.generators = gfx.xf_register[0x3F] & 15;
+    lit.normal = 0;
+    for (i = 0; i < 2 && i < lit.channels; i++) {
+        uint32_t color_control = gfx.xf_register[0x0E + i], alpha_control = gfx.xf_register[0x10 + i];
+        unpack_color(gfx.xf_register[0x0C + i], lit.material[i]);
+        unpack_color(gfx.xf_register[0x0A + i], lit.ambient[i]);
+        if (color_control & 2) mask |= light_mask(color_control);
+        if (alpha_control & 2) mask |= light_mask(alpha_control);
+    }
+    lit.normal = mask != 0;
+    for (light = 0; light < 8; light++) {
+        const uint32_t *words = &gfx.xf_memory[0x600 + 16 * light];
+        Light *l = &lit.light[light];
+        if (!(mask >> light & 1)) continue;
+        unpack_color(words[3], l->color);
+        for (k = 0; k < 3; k++) {
+            l->position[k] = gfx_float(words[10 + k]);
+            l->direction[k] = gfx_float(words[13 + k]);
+            l->a[k] = gfx_float(words[4 + k]);
+            l->k[k] = gfx_float(words[7 + k]);
+        }
+    }
+}
+
+/* One channel control (colour or alpha) applied to components first..last-1 of `out`. */
+static void light_channel(uint32_t control, const float material[4], const float ambient[4],
+                          const float view[3], const float normal[3], Toward toward[8], unsigned *known,
+                          float out[4], int first, int last)
+{
+    float sum[4];
+    unsigned mask = light_mask(control), light;
+    unsigned diffuse_function = control >> 7 & 3;
+    int attenuate = (int)(control >> 9 & 1), spot = (int)(control >> 10 & 1), k;
+
+    if (!(control & 2)) { /* lighting off: the material colour */
+        for (k = first; k < last; k++) out[k] = material[k];
+        return;
+    }
+    for (k = first; k < last; k++) sum[k] = ambient[k];
+    for (light = 0; light < 8; light++) {
+        const Light *l = &lit.light[light];
+        Toward *t = &toward[light];
+        float attenuation = 1.0f, diffuse = 1.0f;
+
+        if (!(mask >> light & 1)) continue;
+        if (!(*known >> light & 1)) {
+            *known |= 1u << light;
+            for (k = 0; k < 3; k++) t->to_light[k] = l->position[k] - view[k];
+            t->distance2 = dot3(t->to_light, t->to_light);
+            t->distance = sqrtf(t->distance2);
+            if (t->distance > 0.0f) {
+                for (k = 0; k < 3; k++) t->to_light[k] /= t->distance;
+            }
+        }
+        if (attenuate) {
+            float cosine, numerator, denominator;
+            if (spot) { /* angle to the light's axis, and distance */
+                cosine = dot3(t->to_light, l->direction);
+                if (cosine < 0.0f) cosine = 0.0f;
+                numerator = l->a[0] + l->a[1] * cosine + l->a[2] * cosine * cosine;
+                denominator = l->k[0] + l->k[1] * t->distance + l->k[2] * t->distance2;
+            } else { /* specular: the half angle is stored where the direction is */
+                cosine = dot3(normal, t->to_light) >= 0.0f ? dot3(normal, l->direction) : 0.0f;
+                if (cosine < 0.0f) cosine = 0.0f;
+                numerator = l->a[0] + l->a[1] * cosine + l->a[2] * cosine * cosine;
+                denominator = l->k[0] + l->k[1] * cosine + l->k[2] * cosine * cosine;
+            }
+            if (numerator < 0.0f) numerator = 0.0f;
+            attenuation = denominator != 0.0f ? numerator / denominator : 0.0f;
+        }
+        if (diffuse_function) {
+            diffuse = dot3(normal, t->to_light);
+            if (diffuse_function == 2 && diffuse < 0.0f) diffuse = 0.0f;
+        }
+        for (k = first; k < last; k++) sum[k] += attenuation * diffuse * l->color[k];
+    }
+    for (k = first; k < last; k++) {
+        float value = sum[k] < 0.0f ? 0.0f : sum[k] > 255.0f ? 255.0f : sum[k];
+        out[k] = material[k] * value / 255.0f;
+    }
+}
+
+/* The texture coordinates of the generators in `wanted` (a bit each), from the vertex and, for those
+ * made from a lit colour, out->color. */
+static void generate(const Raw *raw, GfxVertex *out, unsigned generators, unsigned wanted)
+{
+    float length;
+    unsigned i, k;
+
+    for (i = 0; i < generators; i++) {
+        if (!(wanted >> i & 1)) continue;
+        uint32_t info = gfx.xf_register[0x40 + i];
+        unsigned type = info >> 4 & 7, row = info >> 7 & 31;
+        float *tex = out->tex[i], in[3] = {0.0f, 0.0f, 1.0f};
+
+        if (type == 2 || type == 3) { /* from a lit colour: red and green */
+            tex[0] = out->color[type - 2][0] / 255.0f;
+            tex[1] = out->color[type - 2][1] / 255.0f;
+            tex[2] = 1.0f;
+        } else {
+            const uint32_t *m = &gfx.xf_memory[raw->matrix[1 + i] * 4];
+            if (row == 0) memcpy(in, raw->pos, sizeof in);
+            else if (row == 1) memcpy(in, raw->nrm, sizeof in);
+            else if (row >= 5 && row <= 12) in[0] = raw->tex[row - 5][0], in[1] = raw->tex[row - 5][1];
+            if (!(info >> 2 & 1)) in[2] = 1.0f; /* input form (s, t, 1, 1) */
+            for (k = 0; k < 3; k++) {
+                tex[k] = gfx_float(m[4 * k]) * in[0] + gfx_float(m[4 * k + 1]) * in[1] +
+                         gfx_float(m[4 * k + 2]) * in[2] + gfx_float(m[4 * k + 3]);
+            }
+            if (!(info >> 1 & 1)) tex[2] = 1.0f; /* two rows: s and t only */
+        }
+        if (gfx.xf_register[0x12] & 1) { /* the second (post-transform) matrix */
+            uint32_t post = gfx.xf_register[0x50 + i];
+            const uint32_t *m = &gfx.xf_memory[0x500 + (post & 63) * 4];
+            float t[3];
+            memcpy(t, tex, sizeof t);
+            if (post >> 8 & 1) {
+                length = sqrtf(dot3(t, t));
+                if (length > 0.0f) t[0] /= length, t[1] /= length, t[2] /= length;
+            }
+            for (k = 0; k < 3; k++) {
+                tex[k] = gfx_float(m[4 * k]) * t[0] + gfx_float(m[4 * k + 1]) * t[1] +
+                         gfx_float(m[4 * k + 2]) * t[2] + gfx_float(m[4 * k + 3]);
+            }
+        }
+    }
+}
+
+static void transform(const Raw *raw, GfxVertex *out)
+{
+    const uint32_t *matrix = &gfx.xf_memory[raw->matrix[0] * 4];
+    const uint32_t *normal_matrix = &gfx.xf_memory[0x400 + 3 * (raw->matrix[0] & 31)];
+    const uint32_t *projection = &gfx.xf_register[0x20];
+    float view[3], normal[3] = {0.0f, 0.0f, 0.0f}, length;
+    unsigned channels = lit.channels, generators = lit.generators, i, k, known = 0;
+    Toward toward[8];
+
+    for (k = 0; k < 3; k++) {
+        view[k] = gfx_float(matrix[4 * k]) * raw->pos[0] + gfx_float(matrix[4 * k + 1]) * raw->pos[1] +
+                  gfx_float(matrix[4 * k + 2]) * raw->pos[2] + gfx_float(matrix[4 * k + 3]);
+    }
+    if (lit.normal) { /* only lighting reads it */
+        for (k = 0; k < 3; k++) {
+            normal[k] = gfx_float(normal_matrix[3 * k]) * raw->nrm[0] +
+                        gfx_float(normal_matrix[3 * k + 1]) * raw->nrm[1] +
+                        gfx_float(normal_matrix[3 * k + 2]) * raw->nrm[2];
+        }
+        length = sqrtf(dot3(normal, normal));
+        if (length > 0.0f) {
+            for (k = 0; k < 3; k++) normal[k] /= length;
+        }
+    }
+    /* GXSetProjection: six numbers and the type (0 perspective, 1 orthographic). */
+    if (projection[6] & 1) {
+        out->x = gfx_float(projection[0]) * view[0] + gfx_float(projection[1]);
+        out->y = gfx_float(projection[2]) * view[1] + gfx_float(projection[3]);
+        out->z = gfx_float(projection[4]) * view[2] + gfx_float(projection[5]);
+        out->w = 1.0f;
+    } else {
+        out->x = gfx_float(projection[0]) * view[0] + gfx_float(projection[1]) * view[2];
+        out->y = gfx_float(projection[2]) * view[1] + gfx_float(projection[3]) * view[2];
+        out->z = gfx_float(projection[4]) * view[2] + gfx_float(projection[5]);
+        out->w = -view[2];
+    }
+
+    for (i = 0; i < 2; i++) {
+        float material[4], ambient[4];
+        if (i >= channels) { /* no lit channel: the vertex colour passes through */
+            memcpy(out->color[i], raw->col[i], sizeof out->color[i]);
+            continue;
+        }
+        memcpy(material, lit.material[i], sizeof material);
+        memcpy(ambient, lit.ambient[i], sizeof ambient);
+        if (gfx.xf_register[0x0E + i] & 1) memcpy(material, raw->col[i], 3 * sizeof(float));
+        if (gfx.xf_register[0x0E + i] & 0x40) memcpy(ambient, raw->col[i], 3 * sizeof(float));
+        if (gfx.xf_register[0x10 + i] & 1) material[3] = raw->col[i][3];
+        if (gfx.xf_register[0x10 + i] & 0x40) ambient[3] = raw->col[i][3];
+        light_channel(gfx.xf_register[0x0E + i], material, ambient, view, normal, toward, &known, out->color[i], 0, 3);
+        light_channel(gfx.xf_register[0x10 + i], material, ambient, view, normal, toward, &known, out->color[i], 3, 4);
+    }
+
+    out->untransformed = 0;
+    generate(raw, out, generators, ~0u);
+}
+
+/* The vertex for a back end that transforms and lights it on the graphics card (gfx.h): `gpu` is what
+ * gfx_gl_gpu_draw answered, the texture coordinates it reads in its low bits. */
+static void untransformed(const Raw *raw, GfxVertex *out, unsigned gpu)
+{
+    out->x = raw->pos[0], out->y = raw->pos[1], out->z = raw->pos[2], out->w = 1.0f;
+    memcpy(out->color, raw->col, sizeof out->color);
+    memcpy(out->normal, raw->nrm, sizeof out->normal);
+    out->matrix = raw->matrix[0];
+    out->untransformed = 1;
+    generate(raw, out, lit.generators, gpu & 0xFF);
+}
+
+void (*gfx_check_vertex)(const GfxVertex *untransformed, const GfxVertex *transformed);
+
+static void vertex(const Raw *raw, GfxVertex *out, unsigned gpu)
+{
+    if (gpu) {
+        untransformed(raw, out, gpu);
+        if (gfx_check_vertex) {
+            GfxVertex cpu;
+            transform(raw, &cpu);
+            gfx_check_vertex(out, &cpu);
+        }
+    } else {
+        transform(raw, out);
+    }
+}
+
+/* decode() without the decoding: asks for a vertex's attributes in the same order. */
+static const uint8_t *walk(const uint8_t *p, const Layout *layout)
+{
+    unsigned i, size;
+
+    for (i = 0; i < 9; i++) p += layout->matrix[i];
+    if (layout->pos) {
+        size = layout->pos_count * number_size[layout->pos_type];
+        locate(&p, layout->pos, size, 0, size);
+    }
+    if (layout->nrm) {
+        size = number_size[layout->nrm_type];
+        locate(&p, layout->nrm, layout->nrm_count * size, 1, 3 * size);
+        if (layout->nrm != DIRECT && layout->nrm_count == 9 && layout->nrm_index3) {
+            p += 2 * (layout->nrm == INDEX8 ? 1 : 2);
+        }
+    }
+    for (i = 0; i < 2; i++) {
+        if (!layout->col[i]) continue;
+        size = color_size[layout->col_type[i]];
+        locate(&p, layout->col[i], size, 2 + i, size);
+    }
+    for (i = 0; i < 8; i++) {
+        if (!layout->tex[i]) continue;
+        size = layout->tex_count[i] * number_size[layout->tex_type[i]];
+        locate(&p, layout->tex[i], size, 4 + i, size);
+    }
+    return p;
+}
+
+/* The data that the draw at `data` reads by index, and its size; NULL for a draw that reads none. */
+const uint8_t *gfx_draw_references(unsigned format, unsigned count, const uint8_t *data, uint32_t *size)
+{
+    const Layout *layout;
+    unsigned i;
+
+    *size = 0;
+    if (!((gfx.vcd_lo >> 9 & 0xAA) || (gfx.vcd_hi & 0xAAAA))) return NULL; /* no attribute is an index */
+    layout = layout_of(format);
+    reference_count = 0;
+    reference_mode = COLLECT;
+    for (i = 0; i < count; i++) data = walk(data, layout);
+    reference_mode = FROM_MEMORY;
+    *size = reference_count;
+    return references;
+}
+
+/* The next draw reads its indexed data from `data`, as gfx_draw_references collected it. */
+void gfx_draw_with(const uint8_t *data)
+{
+    given = data;
+}
+
+/* -- for a thread that frames the stream ahead of the one that draws it (gfx_fifo.c) ------------------ */
+
+/* The same as layout_of, gfx_vertex_size and gfx_draw_references, from that thread's own copy of the
+ * command processor's registers (`cp`) and into its own buffer: nothing here touches what the drawing
+ * thread uses. */
+static const Layout *frame_layout(const GfxCp *cp, unsigned format)
+{
+    static Layout layouts[8];
+    static uint32_t keys[8][5], known;
+    uint32_t *key = keys[format];
+    uint32_t lo = cp->vcd_lo, hi = cp->vcd_hi, a = cp->vat_a[format], b = cp->vat_b[format], c = cp->vat_c[format];
+
+    if (!(known >> format & 1 && key[0] == lo && key[1] == hi && key[2] == a && key[3] == b && key[4] == c)) {
+        known |= 1u << format;
+        key[0] = lo, key[1] = hi, key[2] = a, key[3] = b, key[4] = c;
+        make_layout(&layouts[format], lo, hi, a, b, c);
+    }
+    return &layouts[format];
+}
+
+unsigned gfx_frame_vertex_size(const GfxCp *cp, unsigned format)
+{
+    return frame_layout(cp, format)->size;
+}
+
+static uint8_t *frame_data;
+static uint32_t frame_count, frame_room;
+
+/* locate() collecting, with `cp`'s arrays. */
+static void frame_locate(const GfxCp *cp, const uint8_t **stream, unsigned how, unsigned direct, unsigned array,
+                         unsigned bytes)
+{
+    static const uint8_t zero[64];
+    const uint8_t *p = *stream, *source;
+    unsigned index;
+
+    if (how == DIRECT) {
+        *stream += direct;
+        return;
+    }
+    if (how == INDEX8) {
+        index = p[0];
+        *stream += 1;
+    } else {
+        index = be16(p);
+        *stream += 2;
+    }
+    source = gfx_ram(cp->array_base[array] + index * cp->array_stride[array], bytes);
+    if (frame_count + bytes > frame_room) {
+        frame_room = (frame_count + bytes) * 2 + 0x1000;
+        frame_data = realloc(frame_data, frame_room);
+        if (!frame_data) port_fatal("GX: no memory for a draw's indexed data");
+    }
+    memcpy(frame_data + frame_count, source ? source : zero, bytes);
+    frame_count += bytes;
+}
+
+/* walk(), the same order. */
+static const uint8_t *frame_walk(const GfxCp *cp, const uint8_t *p, const Layout *layout)
+{
+    unsigned i, size;
+
+    for (i = 0; i < 9; i++) p += layout->matrix[i];
+    if (layout->pos) {
+        size = layout->pos_count * number_size[layout->pos_type];
+        frame_locate(cp, &p, layout->pos, size, 0, size);
+    }
+    if (layout->nrm) {
+        size = number_size[layout->nrm_type];
+        frame_locate(cp, &p, layout->nrm, layout->nrm_count * size, 1, 3 * size);
+        if (layout->nrm != DIRECT && layout->nrm_count == 9 && layout->nrm_index3) {
+            p += 2 * (layout->nrm == INDEX8 ? 1 : 2);
+        }
+    }
+    for (i = 0; i < 2; i++) {
+        if (!layout->col[i]) continue;
+        size = color_size[layout->col_type[i]];
+        frame_locate(cp, &p, layout->col[i], size, 2 + i, size);
+    }
+    for (i = 0; i < 8; i++) {
+        if (!layout->tex[i]) continue;
+        size = layout->tex_count[i] * number_size[layout->tex_type[i]];
+        frame_locate(cp, &p, layout->tex[i], size, 4 + i, size);
+    }
+    return p;
+}
+
+const uint8_t *gfx_frame_references(const GfxCp *cp, unsigned format, unsigned count, const uint8_t *data,
+                                    uint32_t *size)
+{
+    const Layout *layout;
+    unsigned i;
+
+    *size = 0;
+    if (!((cp->vcd_lo >> 9 & 0xAA) || (cp->vcd_hi & 0xAAAA))) return NULL;
+    layout = frame_layout(cp, format);
+    frame_count = 0;
+    for (i = 0; i < count; i++) data = frame_walk(cp, data, layout);
+    *size = frame_count;
+    return frame_data;
+}
+
+/* GXGeometry.c, GXBegin: the primitive is the opcode's bits 3-5. */
+void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t *data)
+{
+    const Layout *layout;
+    GfxVertex ring[4], *r[4] = {&ring[0], &ring[1], &ring[2], &ring[3]}, *spare;
+    Raw raw;
+    unsigned i, gpu;
+
+    gfx.draws++;
+    layout = layout_of(format);
+    if (gfx.skip_drawing) return;
+    prepare_lighting();
+    gpu = gfx.gl && !port_trace("vertex") ? gfx_gl_gpu_draw(primitive) : 0;
+    reference_mode = given ? GIVEN : FROM_MEMORY;
+    if (port_trace("draw")) {
+        port_log("GX: draw %u: primitive %u, format %u, %u vertices of %u bytes; descriptor %05X %04X, format %08X %08X %08X",
+                 gfx.draws, primitive, format, count, layout->size, gfx.vcd_lo, gfx.vcd_hi, gfx.vat_a[format],
+                 gfx.vat_b[format], gfx.vat_c[format]);
+    }
+    if (port_trace("vertex")) {
+        const uint32_t *m = &gfx.xf_memory[(gfx.matrix_index_a & 63) * 4], *p = &gfx.xf_register[0x20];
+        port_log("GX:   matrix %u: %g %g %g %g / %g %g %g %g / %g %g %g %g; projection %g %g %g %g %g %g type %u",
+                 gfx.matrix_index_a & 63, gfx_float(m[0]), gfx_float(m[1]), gfx_float(m[2]), gfx_float(m[3]),
+                 gfx_float(m[4]), gfx_float(m[5]), gfx_float(m[6]), gfx_float(m[7]), gfx_float(m[8]), gfx_float(m[9]),
+                 gfx_float(m[10]), gfx_float(m[11]), gfx_float(p[0]), gfx_float(p[1]), gfx_float(p[2]), gfx_float(p[3]),
+                 gfx_float(p[4]), gfx_float(p[5]), p[6]);
+    }
+    if (port_trace("draw")) gfx_trace_state();
+    if (port_trace("caller")) port_sys_backtrace(); /* who sent it: tools/build/callers.py names the addresses */
+    for (i = 0; i < count; i++) {
+        GfxVertex *v;
+        data = decode(data, layout, &raw);
+        if (port_trace("vertex")) {
+            GfxVertex t;
+            transform(&raw, &t);
+            port_log("GX:   vertex %u: matrix %u, position %g %g %g, clip %g %g %g %g, colour %g %g %g %g, tex %g %g",
+                     i, raw.matrix[0], raw.pos[0], raw.pos[1], raw.pos[2], t.x, t.y, t.z, t.w, t.color[0][0],
+                     t.color[0][1], t.color[0][2], t.color[0][3], t.tex[0][0], t.tex[0][1]);
+        }
+        switch (primitive) {
+        case 0: /* quads */
+        case 1:
+            v = &ring[i & 3];
+            vertex(&raw, v, gpu);
+            if ((i & 3) == 3) {
+                gfx_triangle(&ring[0], &ring[1], &ring[2]);
+                gfx_triangle(&ring[0], &ring[2], &ring[3]);
+            }
+            break;
+        case 2: /* triangles */
+            v = &ring[i % 3];
+            vertex(&raw, v, gpu);
+            if (i % 3 == 2) gfx_triangle(&ring[0], &ring[1], &ring[2]);
+            break;
+        case 3: /* triangle strip: every second triangle is wound the other way */
+            if (i < 3) {
+                vertex(&raw, r[i], gpu);
+            } else {
+                spare = r[0], r[0] = r[1], r[1] = r[2], r[2] = spare;
+                vertex(&raw, r[2], gpu);
+            }
+            if (i >= 2) {
+                if (i & 1) gfx_triangle(r[1], r[0], r[2]);
+                else gfx_triangle(r[0], r[1], r[2]);
+            }
+            break;
+        case 4: /* triangle fan */
+            if (i < 3) {
+                vertex(&raw, r[i], gpu);
+            } else {
+                spare = r[1], r[1] = r[2], r[2] = spare;
+                vertex(&raw, r[2], gpu);
+            }
+            if (i >= 2) gfx_triangle(r[0], r[1], r[2]);
+            break;
+        case 5: /* lines */
+            vertex(&raw, &ring[i & 1], gpu);
+            if (i & 1) gfx_line(&ring[0], &ring[1]);
+            break;
+        case 6: /* line strip */
+            if (i == 0) {
+                vertex(&raw, r[1], gpu);
+            } else {
+                spare = r[0], r[0] = r[1], r[1] = spare;
+                vertex(&raw, r[1], gpu);
+                gfx_line(r[0], r[1]);
+            }
+            break;
+        default: /* points */
+            vertex(&raw, &ring[0], gpu);
+            gfx_point(&ring[0]);
+            break;
+        }
+    }
+    if (port_trace("draw")) gfx_trace_pixels();
+    reference_mode = FROM_MEMORY;
+    given = NULL;
+}

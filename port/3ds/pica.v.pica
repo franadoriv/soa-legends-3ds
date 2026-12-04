@@ -1,0 +1,151 @@
+; The port's vertex shader on a New 3DS (gfx_pica.c). Two kinds of vertex, told apart by the normal's w:
+;
+; - transformed (w 0): the CPU has transformed and lit it into the console's clip space
+;   (port/host/gfx_draw.c); a matrix made from the console's viewport takes it to the PICA200's clip space
+;   and the colour goes from 0..255 to 0..1.
+; - untransformed (w 1): the vertex as the game gave it, with the slot of its position matrix in the
+;   palette below (inpos.w); here the matrix, the console's projection and the lighting of the one colour
+;   channel the combiners read, as gfx_draw.c's transform() and light_channel() do them, with at most six
+;   lights that share the colour's and the alpha's channel controls (gfx_pica.c decides which draws can).
+;
+; The texture coordinates of the three units go through as the CPU made them.
+
+.fvec projection[4]                       ; the console's clip space to the PICA's
+.fvec final[4]                            ; view space to the PICA's clip space: projection x the console's
+.fvec m0[8], m1[8], m2[8]                 ; the palette: the rows of each slot's position matrix
+.fvec n0[8], n1[8], n2[8]                 ; and of its normal matrix
+.fvec lpos[6], ldir[6], lcol[6], latt[6]  ; each light: position and k0, direction and k1, colour, a0 a1 a2 k2
+.fvec matreg, ambreg                      ; the channel's material and ambient registers, 0..255
+.fvec matsel, ambsel                      ; 1 where the material or the ambient is the vertex's colour
+.fvec litmask                             ; 1 for the components whose control has lighting on
+.fvec dsel                                ; the diffuse function: N.L, max(N.L, 0), 1 (one of them is 1)
+.fvec spot                                ; x: 1 attenuation by the angle to the axis and the distance, 0 specular
+.ivec lights                              ; the lights: count - 1, 0, 1
+.bool anylight
+
+.constf k(0.0, 1.0, 0.003921569, 0.0000153787)  ; 0, 1, 1/255, 1/65025
+.constf k2(1e18, 255.0, 0.5, 0.0)
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+.out outtc1 texcoord1
+.out outtc2 texcoord2
+
+.alias inpos v0
+.alias inclr v1
+.alias intc0 v2
+.alias intc12 v3
+.alias innrm v4
+
+.proc main
+	cmp k2.zz, lt, lt, innrm.ww
+	ifc cmp.x
+		call untransformed
+	.else
+		dp4 outpos.x, projection[0], inpos
+		dp4 outpos.y, projection[1], inpos
+		dp4 outpos.z, projection[2], inpos
+		dp4 outpos.w, projection[3], inpos
+		mul outclr, k.zzzz, inclr
+	.end
+	mov outtc0, intc0
+	mov outtc1, intc12
+	mov outtc2, intc12.zwzw
+	end
+.end
+
+.proc untransformed
+	; the position and normal matrices of the vertex's slot
+	mova a0.x, inpos.w
+	mov r0, inpos
+	mov r0.w, k.y
+	dp4 r1.x, m0[a0.x], r0
+	dp4 r1.y, m1[a0.x], r0
+	dp4 r1.z, m2[a0.x], r0
+	mov r1.w, k.y
+	dp4 outpos.x, final[0], r1
+	dp4 outpos.y, final[1], r1
+	dp4 outpos.z, final[2], r1
+	dp4 outpos.w, final[3], r1
+	dp3 r2.x, n0[a0.x], innrm
+	dp3 r2.y, n1[a0.x], innrm
+	dp3 r2.z, n2[a0.x], innrm
+	dp3 r3.x, r2, r2
+	rsq r3.x, r3.x
+	min r3.x, k2.x, r3.x                  ; a zero normal stays zero
+	mul r2.xyz, r2.xyz, r3.xxx
+	; material (r4) and the sum of the lights, from the ambient (r5)
+	mov r3, matsel
+	add r4, -matreg, inclr
+	mul r4, r3, r4
+	add r4, matreg, r4
+	mov r3, ambsel
+	add r5, -ambreg, inclr
+	mul r5, r3, r5
+	add r5, ambreg, r5
+	ifu anylight
+		for lights
+			mov r6, lpos[aL]
+			mov r7, ldir[aL]
+			mov r8, latt[aL]
+			mov r15, lcol[aL]
+			add r9.xyz, r6.xyz, -r1.xyz       ; to the light
+			; scaled to a largest component of 1 before it is squared: a light far away, as the
+			; console's directional lights are, has a square past the PICA's 24-bit floats (2^64)
+			max r10.xyz, r9.xyz, -r9.xyz
+			max r10.w, r10.x, r10.y
+			max r10.w, r10.w, r10.z           ; the largest component, m
+			rcp r12.w, r10.w
+			mul r9.xyz, r9.xyz, r12.www       ; (0 x infinity is 0 on the PICA: at the light, all 0)
+			dp3 r10.x, r9, r9                 ; its length squared, 1 to 3
+			rsq r10.y, r10.x
+			mul r9.xyz, r9.xyz, r10.yyy       ; the direction L
+			mul r10.z, r10.x, r10.y
+			mul r10.z, r10.z, r10.w           ; the distance
+			dp3 r11.x, r2, r9                 ; N.L
+			dp3 r11.y, r9, r7                 ; L.axis
+			dp3 r11.z, r2, r7                 ; N.half angle
+			max r11.yz, k.xx, r11.yz
+			sge r11.w, r11.x, k.xxxx          ; N.L >= 0
+			mul r11.z, r11.z, r11.w           ; the specular cosine
+			add r12.x, r11.y, -r11.z
+			mov r3, spot
+			mul r12.x, r3.x, r12.x
+			add r12.x, r11.z, r12.x           ; the cosine: spot or specular
+			add r12.y, r10.z, -r12.x
+			mul r12.y, r3.x, r12.y
+			add r12.y, r12.x, r12.y           ; the distance (spot) or the cosine (specular)
+			mul r13.x, r8.z, r12.x
+			add r13.x, r8.y, r13.x
+			mul r13.x, r13.x, r12.x
+			add r13.x, r8.x, r13.x            ; a0 + a1 c + a2 c^2
+			max r13.x, k.x, r13.x
+			mul r13.y, r8.w, r12.y
+			add r13.y, r7.w, r13.y
+			mul r13.y, r13.y, r12.y
+			add r13.y, r6.w, r13.y            ; k0 + k1 x + k2 x^2
+			rcp r13.z, r13.y
+			mul r13.x, r13.x, r13.z           ; the attenuation
+			max r13.w, k.x, r11.x
+			mov r3, dsel
+			mul r14.x, r3.x, r11.x
+			mul r14.y, r3.y, r13.w
+			add r14.x, r14.x, r14.y
+			add r14.x, r3.z, r14.x            ; the diffuse factor
+			mul r14.x, r14.x, r13.x
+			mul r14, r14.xxxx, r15
+			add r5, r5, r14
+		.end
+	.end
+	; material x clamped sum / 255 where lit, the material elsewhere; then 0..1
+	max r5, k.xxxx, r5
+	min r5, k2.yyyy, r5
+	mul r5, r5, r4
+	mul r5, k.wwww, r5
+	mul r6, k.zzzz, r4
+	add r5, r5, -r6
+	mov r3, litmask
+	mul r5, r3, r5
+	add outclr, r6, r5
+.end

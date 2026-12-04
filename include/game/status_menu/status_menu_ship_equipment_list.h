@@ -1,0 +1,4 @@
+#ifndef GAME_STATUS_MENU_STATUS_MENU_SHIP_EQUIPMENT_LIST_H
+#define GAME_STATUS_MENU_STATUS_MENU_SHIP_EQUIPMENT_LIST_H
+#include "game/status_menu/status_menu_options_journal.h"
+#endif

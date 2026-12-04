@@ -1,0 +1,8 @@
+* text=auto
+*.bat text eol=crlf
+*.py text
+*.sh text eol=lf
+*.sha1 text eol=lf
+config/**/*.txt text eol=lf
+*.cmd text eol=crlf
+Makefile text eol=lf
