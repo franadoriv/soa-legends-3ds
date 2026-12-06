@@ -3,6 +3,15 @@
 
 #include "ninja_lib.h"
 
+#ifdef PORT_GUEST
+/* A model's untextured strip chunk from its mesh (port/host/ninja_native.c), as fn_802A49F4's textured ones; the
+ * slots it reads made first when it is drawn the faithful way after a model drawn natively skipped them. */
+extern s32 port_nm_active(void);
+extern s16* port_nm_strips(u32 format, u32 strips, s16* p, u32 skip, s32 flip);
+extern u32 port_nm_strip_result(void);
+extern void port_nm_make_records(s16* p, u32 strips, u32 shorts);
+#endif
+
 /* Strip drawer files keep a single-use vertex load in source order where the rest of Ninja lets IRO
  * expression propagation forward it and drop the assignment (docs/ninja.md, "Strip drawer files").
  * `opt_propagation off` fits equally well. */
@@ -525,6 +534,23 @@ void fn_802A2F84(s16* p, NjPosNrm* v, u32 hdr, s32 side) {
     f32 x, y, z;
     f32 nx, ny, nz;
 
+#ifdef PORT_GUEST
+    {
+        u32 front = lbl_803008C0[side][lbl_80347E20], back = lbl_80300898[side][lbl_80347E20];
+        s32 flip = front != back;
+        if (port_nm_active() && (!flip || ((front ^ back) == 3 && front != 0 && back != 0))) {
+            u32 drawn;
+            GXSetCullMode(front);
+            if (port_nm_strips(0, hdr & 0x3fff, p, (hdr >> 14) & 3, flip)) {
+                drawn = port_nm_strip_result();
+                if ((drawn >> 31) && flip) GXSetCullMode(back);
+                lbl_80347EF0 += drawn & 0x7FFFFFFF;
+                return;
+            }
+        }
+        port_nm_make_records(p, hdr & 0x3fff, 1 + ((hdr >> 14) & 3));
+    }
+#endif
     fn_8029B058(1, 1);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);

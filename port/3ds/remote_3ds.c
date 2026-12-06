@@ -59,6 +59,7 @@ int port_3ds_sockets(void);                         /* sys_3ds.c */
 void port_3ds_timing(uint32_t *retraces, double *ms); /* sys_3ds.c */
 void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS]);
 extern uint32_t gfx_pica_frames_shown;              /* gfx_pica.c */
+extern uint32_t gfx_pica_gaps[4];                  /* gfx_pica.c */
 
 static Thread thread;
 static volatile int stopping, restart_wanted;
@@ -188,8 +189,64 @@ static void shot(int client, const char *which)
     free(copy);
 }
 
+/* A measuring aid (SOAL_PMU=E0,E1: two of the ARM11's event numbers, PerfCounterEvent; none or "off": off): the core's
+ * performance counters through the kernel (svcControlPerformanceCounter), read by this thread, which runs on the
+ * game's core (core 0: the game's thread, the disc's reads, this one, the kernel's work for them); in the status, per
+ * retrace since the last status: cycles and the two events, in thousands. */
+static int pmu_on = -1;
+static unsigned pmu_events[2];
+
+static int pmu_read(u64 out[3])
+{
+    static const PerfCounterRegister regs[3] = {PERFCOUNTERREG_CORE_CYCLE_COUNTER, PERFCOUNTERREG_CORE_COUNT_REG_0,
+                                                PERFCOUNTERREG_CORE_COUNT_REG_1};
+    int i;
+    for (i = 0; i < 3; i++) {
+        if (R_FAILED(svcControlPerformanceCounter(&out[i], PERFCOUNTEROP_GET_VALUE, regs[i], 0))) return 0;
+    }
+    return 1;
+}
+
+static Result pmu_configure(void)
+{
+    u64 out;
+    Result r;
+    if (R_FAILED(r = svcControlPerformanceCounter(&out, PERFCOUNTEROP_ENABLE, 0, 0)) ||
+        R_FAILED(r = svcControlPerformanceCounter(&out, PERFCOUNTEROP_SET_VIRTUAL_COUNTER_ENABLED, 1, 0)) ||
+        R_FAILED(r = svcControlPerformanceCounter(&out, PERFCOUNTEROP_SET_EVENT, PERFCOUNTERREG_CORE_COUNT_REG_0,
+                                                  pmu_events[0])) ||
+        R_FAILED(r = svcControlPerformanceCounter(&out, PERFCOUNTEROP_SET_EVENT, PERFCOUNTERREG_CORE_COUNT_REG_1,
+                                                  pmu_events[1])) ||
+        R_FAILED(r = svcControlPerformanceCounter(&out, PERFCOUNTEROP_SET_EVENT, PERFCOUNTERREG_CORE_CYCLE_COUNTER,
+                                                  PERFCOUNTEREVT_CORE_CYCLE_COUNT))) {
+        return r;
+    }
+    return 0;
+}
+
+static void pmu_start(void)
+{
+    const char *wanted = port_setting("SOAL_PMU", "");
+    Result r;
+    char *end;
+
+    pmu_on = 0;
+    pmu_events[0] = (unsigned)strtoul(wanted, &end, 0);
+    pmu_events[1] = *end == ',' ? (unsigned)strtoul(end + 1, NULL, 0) : PERFCOUNTEREVT_CORE_DATA_CACHE_READ_MISS;
+    if (end == wanted || !strcmp(wanted, "off")) return;
+    if (R_FAILED(r = pmu_configure())) {
+        port_log("remote: no performance counters (svcControlPerformanceCounter: %08lX)", (unsigned long)r);
+        return;
+    }
+    port_log("remote: performance counters of core %d: cycles, events %u and %u", (int)svcGetProcessorID(),
+             pmu_events[0], pmu_events[1]);
+    pmu_on = 1;
+}
+
 static void status(int client)
 {
+    static u64 last_pmu[3];
+    u64 pmu[3] = {0, 0, 0};
     static uint32_t last_retrace;
     static u64 last_tick;
     uint32_t retrace;
@@ -199,23 +256,35 @@ static void status(int client)
 
     struct mallinfo heap = mallinfo(); /* newlib's: not under the heap's lock, so a close reading */
 
-    static const char *const kinds[2][PORT_TIME_KINDS] = {
-        {"game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list"},
-        {"parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list"}};
-    enum { PIPE_BYTES = PORT_COUNT_KINDS, TYPED, COUNTS }; /* the game thread's, in port_wg_quick */
-    static uint64_t last_spent[2][PORT_TIME_KINDS];
+    static const char *const kinds[3][PORT_TIME_KINDS] = {
+        {"game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
+         "model", "vertices", "strips", "material", "texture-state", "motion", "lists", "io-wait"},
+        {"parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list",
+         "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18"}, /* the last: gfx_pica.c, SOAL_PICA_TIMES */
+        {"idle", "draw", "work", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
+         "kind11", "kind12", "kind13", "kind14", "kind15", "kind16", "kind17", "kind18"}};
+    static const char *const names[3] = {"", "; drawing thread:", "; sound thread:"};
+    enum { PIPE_BYTES = PORT_COUNT_KINDS, TYPED, DROPPED, COUNTS }; /* the game thread's, in port_wg_quick */
+    static uint64_t last_spent[3][PORT_TIME_KINDS];
     static uint32_t last_counts[COUNTS], last_frames;
-    uint64_t spent[2][PORT_TIME_KINDS];
+    static uint32_t last_gaps[4];
+    uint32_t gaps[4];
+    uint64_t spent[3][PORT_TIME_KINDS];
     uint32_t counts[COUNTS], frames = __atomic_load_n(&gfx_pica_frames_shown, __ATOMIC_RELAXED);
     size_t used;
     int k, thread;
 
+    if (pmu_on < 0) pmu_start();
+    if (pmu_on > 0 && !pmu_read(pmu)) pmu_on = 0;
     port_3ds_timing(&retrace, &ms);
     port_3ds_time_spent(0, spent[0]);
     port_3ds_time_spent(1, spent[1]);
+    port_3ds_time_spent(2, spent[2]);
     for (k = 0; k < PORT_COUNT_KINDS; k++) counts[k] = __atomic_load_n(&port_counts[k], __ATOMIC_RELAXED);
+    for (k = 0; k < 4; k++) gaps[k] = __atomic_load_n(&gfx_pica_gaps[k], __ATOMIC_RELAXED);
     counts[PIPE_BYTES] = __atomic_load_n(&port_wg_quick.pipe_bytes, __ATOMIC_RELAXED);
     counts[TYPED] = __atomic_load_n(&port_wg_quick.typed_commands, __ATOMIC_RELAXED);
+    counts[DROPPED] = __atomic_load_n(&port_wg_quick.dropped, __ATOMIC_RELAXED);
     if (last_tick && now > last_tick) rate = (retrace - last_retrace) / ((now - last_tick) / 268111856.0);
     used = (size_t)snprintf(text, sizeof text, "retrace %lu; %.1f ms a retrace over the last 60; %.1f retraces a second since the "
              "last status; heap %lu KB in use, %lu KB free in %lu pieces, %lu KB taken; linear %lu KB free; built %s %s\n",
@@ -223,13 +292,13 @@ static void status(int client)
              (unsigned long)heap.ordblks, (unsigned long)heap.arena / 1024, (unsigned long)linearSpaceFree() / 1024, __DATE__, __TIME__);
     if (last_tick && retrace > last_retrace && used < sizeof text) { /* ms a retrace since the last status, by kind */
         used += (size_t)snprintf(text + used - 1, sizeof text - used + 1, "; ms a retrace by kind:") - 1;
-        for (thread = 0; thread < 2; thread++) {
+        for (thread = 0; thread < 3; thread++) {
             uint64_t sum = 0;
             for (k = 0; k < PORT_TIME_KINDS; k++) sum += spent[thread][k] - last_spent[thread][k];
-            if (thread && !sum) break; /* no drawing thread */
-            if (thread && used < sizeof text) used += (size_t)snprintf(text + used, sizeof text - used, "; drawing thread:");
+            if (thread && !sum) continue; /* no such thread */
+            if (thread && used < sizeof text) used += (size_t)snprintf(text + used, sizeof text - used, "%s", names[thread]);
             for (k = 0; k < PORT_TIME_KINDS && used < sizeof text; k++) {
-                if (spent[thread][k] == last_spent[thread][k] && (k == PORT_TIME_GX_WAIT || thread)) continue;
+                if (spent[thread][k] == last_spent[thread][k] && (k == PORT_TIME_GX_WAIT || k > PORT_TIME_STATE_LIST || thread)) continue;
                 used += (size_t)snprintf(text + used, sizeof text - used, " %s %.1f", kinds[thread][k],
                                          (spent[thread][k] - last_spent[thread][k]) / 268111.856 / (retrace - last_retrace));
             }
@@ -239,14 +308,25 @@ static void status(int client)
             for (k = 0; k < COUNTS; k++) c[k] = (counts[k] - last_counts[k]) / n;
             used += (size_t)snprintf(text + used, sizeof text - used, "; a PICA frame (%lu): states %.0f, draws %.0f, "
                                      "vertices %.0f, GPU %.2f ms, command buffer %.1f%%, splits %.0f, pipe bytes %.0f, "
-                                     "commands %.0f, typed %.0f", (unsigned long)(frames - last_frames), c[PORT_COUNT_STATES],
+                                     "commands %.0f, typed %.0f, dropped %.0f", (unsigned long)(frames - last_frames), c[PORT_COUNT_STATES],
                                      c[PORT_COUNT_DRAWS], c[PORT_COUNT_VERTICES], c[PORT_COUNT_GPU_US] / 1000.0,
                                      c[PORT_COUNT_CMDBUF] / 10.0, c[PORT_COUNT_SPLITS], c[PIPE_BYTES],
-                                     c[PORT_COUNT_COMMANDS], c[TYPED]);
+                                     c[PORT_COUNT_COMMANDS], c[TYPED], c[DROPPED]);
+            used += (size_t)snprintf(text + used, sizeof text - used, "; frames apart: to 35 ms %lu, to 51 %lu, to 68 %lu, "
+                                     "more %lu", (unsigned long)(gaps[0] - last_gaps[0]), (unsigned long)(gaps[1] - last_gaps[1]),
+                                     (unsigned long)(gaps[2] - last_gaps[2]), (unsigned long)(gaps[3] - last_gaps[3]));
+        }
+        if (pmu_on > 0 && last_pmu[0] && used < sizeof text) {
+            double n = (double)(retrace - last_retrace) * 1000.0;
+            used += (size_t)snprintf(text + used, sizeof text - used, "; core %d a retrace: cycles %.0f k, event %u %.0f k, "
+                                     "event %u %.0f k", (int)svcGetProcessorID(), (pmu[0] - last_pmu[0]) / n, pmu_events[0],
+                                     (pmu[1] - last_pmu[1]) / n, pmu_events[1], (pmu[2] - last_pmu[2]) / n);
         }
         if (used < sizeof text - 1) text[used++] = '\n', text[used] = '\0';
     }
     memcpy(last_spent, spent, sizeof spent);
+    memcpy(last_gaps, gaps, sizeof gaps);
+    memcpy(last_pmu, pmu, sizeof pmu);
     memcpy(last_counts, counts, sizeof counts);
     last_frames = frames;
     last_retrace = retrace, last_tick = now;

@@ -59,17 +59,43 @@ static void EnableWriteGatherPipe(void) {
   PPCMthid2(hid2);
 }
 
+#ifdef PORT_GX_HOST
+/* The port's choice (SOAL_GX_REGION_BY_MAP, default 1): each texture map a region of its own, so that a texture loaded
+ * again on the same map writes the same registers and the pipe drops them. The console's round robin changed them at
+ * every load. Nothing here reads TMEM by region: the drawing side takes a texture by its address. */
+long port_setting_number(const char *name, long fallback);
+
+int port_gx_region_by_map(void) {
+  static int on = -1;
+  if (on < 0) on = port_setting_number("SOAL_GX_REGION_BY_MAP", 1) != 0;
+  return on;
+}
+#endif
+
 static GXTexRegion *__GXDefaultTexRegionCallback(const GXTexObj *obj, GXTexMapID id) {
   GXTexFmt format;
 
   format = GXGetTexObjFmt(obj);
 
+#ifdef PORT_GX_HOST
+  if (port_gx_region_by_map()) {
+    return format != GX_TF_C4 && format != GX_TF_C8 && format != GX_TF_C14X2 ? &__GXData->TexRegions[id & 7]
+                                                                           : &__GXData->TexRegionsCI[id & 3];
+  }
+#endif
   if (format != GX_TF_C4 && format != GX_TF_C8 && format != GX_TF_C14X2) {
     return &__GXData->TexRegions[__GXData->nextTexRgn++ & 7];
   } else {
     return &__GXData->TexRegionsCI[__GXData->nextTexRgnCI++ & 3];
   }
 }
+
+#ifdef PORT_GX_HOST
+/* Whether GXLoadTexObj takes its regions as port_gx_region_registers (GXTexture.c) does. */
+int port_gx_default_regions(void) {
+  return __GXData->texRegionCallback == __GXDefaultTexRegionCallback;
+}
+#endif
 
 static GXTlutRegion *__GXDefaultTlutRegionCallback(u32 tlut) {
   if (tlut >= 20) {
@@ -90,6 +116,9 @@ GXFifoObj *GXInit(void *base, u32 size) {
   __GXData->dlSaveContext = GX_TRUE;
   __GXData->tcsManEnab = 0;
   __GXData->tevTcEnab = 0;
+#ifdef PORT_GX_HOST
+  port_gx_setters_counted = 1;
+#endif
 
   GXSetMisc(GX_MT_XF_FLUSH, 0);
 
@@ -151,7 +180,11 @@ GXFifoObj *GXInit(void *base, u32 size) {
   __GXData->dirtyState = 0;
   __GXData->dirtyVAT = 0;
 
+#ifdef PORT_GX_HOST
+  freqBase = PORT_GX_BUS_CLOCK / 500;
+#else
   freqBase = OS_BUS_CLOCK / 500;
+#endif
 
   __GXFlushTextureState();
   texRefresh = (freqBase / 2048) | 0x400 | 0x69000000;
@@ -326,6 +359,16 @@ void __GXInitGX(void) {
   ident[2][1] = 0.0f;
   ident[2][2] = 1.0f;
   ident[2][3] = 0.0f;
+#ifdef PORT_GX_HOST
+  { /* the matrix loads read the caller's (guest) byte order */
+    int r, c;
+    for (r = 0; r < 3; r++) {
+      for (c = 0; c < 4; c++) {
+        port_gx_put_guestf(&ident[r][c], ident[r][c]);
+      }
+    }
+  }
+#endif
 
   GXLoadPosMtxImm(ident, GX_PNMTX0);
   GXLoadNrmMtxImm(ident, GX_PNMTX0);

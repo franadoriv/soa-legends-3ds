@@ -469,96 +469,93 @@ BOOL akFioReadCompressedByte(akFioFile *file, u8 *value)
  * A final reference is copied in full, including overlap and ring wrap. */
 void akFioDecodeLzssAsync(akFioFile *file)
 {
-    s32 byteAvailable;
+    /* The port: the decoder's state in locals while it runs, stored back where it stops (each field was a load and a
+     * store of the guest's memory, byte-swapped, for every byte). The same steps and stops as before. */
+    u8 *output = file->outputBuffer;
+    u8 *input = file->inputBuffer;
+    u8 *window = file->window;
+    s32 inputSize = file->inputSize;
+    s32 inputOffset = file->inputOffset;
+    u32 inputBufferOffset = file->inputBufferOffset;
+    u32 outputOffset = file->outputOffset;
+    u32 windowWriteIndex = file->windowWriteIndex;
+    u32 tokenFlags = file->tokenFlags;
+    u8 state = file->decodeState;
+    u8 low = file->referenceOffsetLow;
+    u8 high = file->referenceLengthAndOffsetHigh;
     u8 value;
     s32 copyIndex;
     s32 windowReadIndex;
     s32 copyLengthMinusOne;
-    u8 *output = file->outputBuffer;
+
+/* AKFIO_BYTE on the locals: at the input's end, the file is done (status 4). */
+#define AKFIO_LOCAL_BYTE(v)     if (inputOffset >= inputSize) {         goto exhausted;     }     inputBufferOffset &= 0x1FFFF;     (v) = input[inputBufferOffset++];     inputOffset++
     for (;;) {
-        switch (file->decodeState) {
+        switch (state) {
         case 0:
-            goto end;
+            goto stop;
         case 1:
-            if (((file->tokenFlags >>= 1) & 0x100) == 0) {
-                AKFIO_BYTE(file, value, byteAvailable);
-                if (byteAvailable == 0) {
-                    file->status = 4;
-                    file->decodeState = 0;
-                    return;
-                }
-                file->tokenFlags = value | 0xFF00;
-                if (file->tokenFlags & 1) {
-                    file->decodeState = 2;
-                } else {
-                    file->decodeState = 3;
-                }
-                if (file->inputBufferOffset >= 0x20000) {
-                    file->readState = 6;
-                    return;
+            if (((tokenFlags >>= 1) & 0x100) == 0) {
+                AKFIO_LOCAL_BYTE(value);
+                tokenFlags = value | 0xFF00;
+                state = (tokenFlags & 1) ? 2 : 3;
+                if (inputBufferOffset >= 0x20000) {
+                    goto yield;
                 }
             } else {
-                if (file->tokenFlags & 1) {
-                    file->decodeState = 2;
-                } else {
-                    file->decodeState = 3;
-                }
+                state = (tokenFlags & 1) ? 2 : 3;
             }
             break;
         case 2:
-            AKFIO_BYTE(file, value, byteAvailable);
-            if (byteAvailable == 0) {
-                file->status = 4;
-                file->decodeState = 0;
-                return;
-            }
-            output[file->outputOffset++] = value;
-            file->window[file->windowWriteIndex++] = value;
-            file->windowWriteIndex &= 0xFFF;
-            file->decodeState = 1;
-            if (file->inputBufferOffset >= 0x20000) {
-                file->readState = 6;
-                return;
+            AKFIO_LOCAL_BYTE(value);
+            output[outputOffset++] = value;
+            window[windowWriteIndex++] = value;
+            windowWriteIndex &= 0xFFF;
+            state = 1;
+            if (inputBufferOffset >= 0x20000) {
+                goto yield;
             }
             break;
         case 3:
-            AKFIO_BYTE(file, file->referenceOffsetLow, byteAvailable);
-            if (byteAvailable == 0) {
-                file->status = 4;
-                file->decodeState = 0;
-                return;
-            }
-            file->decodeState = 4;
-            if (file->inputBufferOffset >= 0x20000) {
-                file->readState = 6;
-                return;
+            AKFIO_LOCAL_BYTE(low);
+            state = 4;
+            if (inputBufferOffset >= 0x20000) {
+                goto yield;
             }
             /* fall through */
         case 4:
-            AKFIO_BYTE(file, file->referenceLengthAndOffsetHigh, byteAvailable);
-            if (byteAvailable == 0) {
-                file->status = 4;
-                file->decodeState = 0;
-                return;
-            }
-            windowReadIndex = file->referenceOffsetLow | ((file->referenceLengthAndOffsetHigh & 0xF0) << 4);
-            copyLengthMinusOne = (file->referenceLengthAndOffsetHigh & 0xF) + 2;
+            AKFIO_LOCAL_BYTE(high);
+            windowReadIndex = low | ((high & 0xF0) << 4);
+            copyLengthMinusOne = (high & 0xF) + 2;
             for (copyIndex = 0; copyIndex <= copyLengthMinusOne; copyIndex++) {
-                value = file->window[(windowReadIndex + copyIndex) & 0xFFF];
-                output[file->outputOffset++] = value;
-                file->window[file->windowWriteIndex++] = value;
-                file->windowWriteIndex &= 0xFFF;
+                value = window[(windowReadIndex + copyIndex) & 0xFFF];
+                output[outputOffset++] = value;
+                window[windowWriteIndex++] = value;
+                windowWriteIndex &= 0xFFF;
             }
-            file->decodeState = 1;
-            if (file->inputBufferOffset >= 0x20000) {
-                file->readState = 6;
-                return;
+            state = 1;
+            if (inputBufferOffset >= 0x20000) {
+                goto yield;
             }
             break;
         }
     }
-end:
-    return;
+#undef AKFIO_LOCAL_BYTE
+exhausted:
+    file->status = 4;
+    state = 0;
+    goto stop;
+yield:
+    file->readState = 6;
+stop:
+    file->inputOffset = inputOffset;
+    file->inputBufferOffset = inputBufferOffset;
+    file->outputOffset = outputOffset;
+    file->windowWriteIndex = windowWriteIndex;
+    file->tokenFlags = tokenFlags;
+    file->decodeState = state;
+    file->referenceOffsetLow = low;
+    file->referenceLengthAndOffsetHigh = high;
 }
 
 void akFioDecompressLzss(akFioFile *file)

@@ -20,6 +20,20 @@ static int cache_count;
  * them (gfx_texture_done), instead of being kept beside its copy. The software rasterizer reads
  * t->pixels directly and needs them kept (0, the default). */
 int gfx_texture_transient;
+GfxTextureCounts gfx_texture_counts;
+
+/* The clock of the cache's uses, for the least recently used choices: it advances with each draw. Not
+ * gfx.draws itself, which starts again at every frame (gfx_fifo.c): with it, the entries the first draws of
+ * a frame used looked the oldest of all, and a full cache gave them up for every new texture while entries
+ * of scenes long gone stayed (in the attract demo's night scene five textures were made again every frame,
+ * 55 ms a retrace of uploads). */
+static uint32_t use_clock, use_draws = UINT32_MAX;
+
+static uint32_t use_now(void)
+{
+    if (gfx.draws != use_draws) use_draws = gfx.draws, use_clock++;
+    return use_clock;
+}
 
 /* When memory runs short (a 3DS has far less than a PC): the decoded copy that went longest unused, not
  * one the draw being prepared uses, is freed and its slot left empty (all zero; it matches no texture,
@@ -30,7 +44,7 @@ static int give_up_oldest(const GfxTexture *keep)
 
     for (i = 0; i < cache_count; i++) {
         const GfxTexture *t = &cache[i];
-        if (t == keep || !t->pixels || t->used == gfx.draws) continue;
+        if (t == keep || !t->pixels || t->used == use_now()) continue;
         if (oldest < 0 || t->used < cache[oldest].used) oldest = i;
     }
     if (oldest < 0) return 0;
@@ -91,6 +105,50 @@ static uint32_t sum_of(const uint8_t *bytes, uint32_t count, uint32_t sum)
     for (; i < count; i++) a += bytes[i], b += a;
     return a ^ (b << 16 | b >> 16);
 }
+
+/* A quick look for a change: 64 words spread over the source, and its last. */
+static uint32_t sample_of(const uint8_t *bytes, uint32_t count)
+{
+    uint32_t a = 0, b = 0, step = (count / 64) & ~3u, k, w;
+
+    for (k = 0; k < 64; k++) {
+        memcpy(&w, bytes + k * step, 4);
+        a += w, b += a;
+    }
+    memcpy(&w, bytes + count - 4, 4);
+    a += w, b += a;
+    return a ^ (b << 16 | b >> 16);
+}
+
+/* The sum of the palette an indexed texture reads: 16 entries for CI4, 256 for CI8, up to 16384 otherwise. */
+static uint32_t palette_sum(unsigned format, unsigned tlut_offset, uint32_t sum)
+{
+    uint32_t entries = format == 8 ? 16 : format == 9 ? 256 : 16384, start = (tlut_offset << 9) % GFX_TLUT_BYTES;
+
+    if (start + entries * 2 > GFX_TLUT_BYTES) entries = (GFX_TLUT_BYTES - start) / 2;
+    return sum_of(gfx.tlut + start, entries * 2, sum);
+}
+
+void gfx_texture_tile(unsigned format, unsigned *tw, unsigned *th, unsigned *bytes)
+{
+    tile_of(format, tw, th, bytes);
+}
+
+uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format)
+{
+    return source_size(width, height, format);
+}
+
+/* SOAL_TEX_FULL: a texture compared with its source again (each frame: the game invalidates them all at
+ * a frame's start) is summed whole one time in this many, and otherwise only sampled, with its palette
+ * whole. A change the samples miss (a few texels written by the CPU) shows that many comparisons late at
+ * worst. 16 on a 3DS, where summing some 400 textures a frame took about a fifth of the drawing thread;
+ * 1 (always whole) elsewhere. */
+#ifdef __3DS__
+#define FULL_DEFAULT 16
+#else
+#define FULL_DEFAULT 1
+#endif
 
 static uint32_t rgb565(unsigned v)
 {
@@ -244,9 +302,10 @@ int gfx_texture_overlaps(uint32_t address, uint32_t bytes)
 GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsigned format,
                         unsigned tlut_offset, unsigned tlut_format)
 {
-    uint32_t size = source_size(width, height, format), sum;
+    static long full_every = -1;
+    uint32_t size = source_size(width, height, format), sum, sample;
     const uint8_t *source = gfx_ram(address, size);
-    int indexed = format >= 8 && format <= 10, i, oldest = 0;
+    int indexed = format >= 8 && format <= 10, i, oldest = 0, created = 0;
     unsigned slot;
     GfxTexture *t;
 
@@ -261,17 +320,26 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
         if (i < cache_count) hint[slot] = (uint16_t)(i + 1);
     }
     if (i < cache_count && cache[i].epoch == gfx.texture_epoch) { /* already compared with its source */
-        cache[i].used = gfx.draws;
+        cache[i].used = use_now();
+        return &cache[i];
+    }
+    if (full_every < 0) {
+        full_every = port_setting_number("SOAL_TEX_FULL", FULL_DEFAULT);
+        if (full_every < 1) full_every = 1;
+    }
+    sample = size >= 1024 ? sample_of(source, size) : 0;
+    if (indexed) sample = palette_sum(format, tlut_offset, sample);
+    if (i < cache_count && size >= 1024 && (++cache[i].checks + (uint32_t)i) % (uint32_t)full_every != 0 &&
+        cache[i].sample == sample) {
+        cache[i].used = use_now();
+        cache[i].epoch = gfx.texture_epoch;
         return &cache[i];
     }
     sum = sum_of(source, size, 0);
-    if (indexed) {
-        /* The palette's entries: 16 for CI4, 256 for CI8, up to 16384 otherwise. */
-        uint32_t entries = format == 8 ? 16 : format == 9 ? 256 : 16384, start = (tlut_offset << 9) % GFX_TLUT_BYTES;
-        if (start + entries * 2 > GFX_TLUT_BYTES) entries = (GFX_TLUT_BYTES - start) / 2;
-        sum = sum_of(gfx.tlut + start, entries * 2, sum);
-    }
+    if (indexed) sum = palette_sum(format, tlut_offset, sum);
     if (i == cache_count) {
+        created = 1;
+        gfx_texture_counts.created++;
         for (i = 0; i < cache_count && cache[i].width; i++) {
         } /* a slot given up for memory */
         if (i < cache_count) {
@@ -282,6 +350,8 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
                 if (cache[i].used < cache[oldest].used) oldest = i;
             }
             i = oldest;
+            gfx_texture_counts.evicted++;
+            if (cache[i].epoch + 2 > gfx.texture_epoch) gfx_texture_counts.evicted_hot++;
             free(cache[i].pixels);
         }
         hint[slot] = (uint16_t)(i + 1);
@@ -298,6 +368,10 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
     }
     t = &cache[i];
     if (t->sum != sum) {
+        if (!created) {
+            gfx_texture_counts.changed++;
+            if (indexed) gfx_texture_counts.changed_indexed++;
+        }
         if (gfx_texture_transient) {
             free(t->pixels); /* stale: decoded again when the back end asks */
             t->pixels = NULL;
@@ -307,7 +381,8 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
         t->sum = sum;
         t->version++;
     }
-    t->used = gfx.draws;
+    t->sample = sample;
+    t->used = use_now();
     t->epoch = gfx.texture_epoch;
     return t;
 }
@@ -400,6 +475,14 @@ void gfx_copy_to_texture(uint32_t address, int left, int top, int width, int hei
     for (ty = 0; ty < (unsigned)h; ty += th) {
         out = base + ty / th * row_bytes;
         for (tx = 0; tx < (unsigned)w; tx += tw, out += bytes) {
+            /* With the graphics card drawing (gfx.gl) nothing draws into gfx.color or gfx.depth: every
+             * pixel a copy reads is the same, and so is every tile it writes. The first is made as below,
+             * the others copied from it: on the 3DS the pixel by pixel way took 21 ms a retrace in a scene
+             * that copies the screen twice a frame (attract demo, 4100 to 4700). */
+            if (gfx.gl && (tx || ty)) {
+                memcpy(out, base, bytes);
+                continue;
+            }
             memset(out, 0, bytes);
             for (y = 0; y < th; y++) {
                 for (x = 0; x < tw; x++) {

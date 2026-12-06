@@ -28,8 +28,16 @@ python tools/3ds/cpi.py                           # cycles per instruction by wi
 through the console's FTP server (ftpd), skipping files already there with their size; the 3dsx then holds
 only the program and its settings. `--disc romfs` packs the files into the 3dsx instead (sent every time;
 it stays in the ignored `build/` and on the user's SD card, where 3dslink saves it). `run.py --no-send`
-reads the report of a run already sent: the program serves it on TCP port 5000 until START is pressed. The
-program's log is `sdmc:/3ds/soal/log.txt`, its memory card `sdmc:/3ds/soal/card.raw`: every run starts
+reads the report of a run already sent: the program serves it on TCP port 5000 until START is pressed.
+
+The files of the disc's large folders (more than 128 entries: battle, bchara, beff, field, sound) go into
+`sdmc:/3ds/soal/disc/files-split/FOLDER/NN/` (NN one of 64 buckets, from a hash of the name: `sys_3ds.c`
+split_bucket, `run.py` split_bucket). The console's file service reads a folder from its start up to the file
+at every open, about 0.18 ms an entry: up to 340 ms an open in a folder of 1,900 files, a few ms in a bucket.
+A disc put there the flat way before is moved into that layout on the console by one start with
+`--set SOAL_DISC_SPLIT=1` (`remote.py send`; the moves come before the game, the log follows them; 30
+minutes for the whole disc on 2026-12-06, then send again with `SOAL_DISC_SPLIT=0`); `-1` moves the files back. The
+program reads either layout, and both at once after a move stopped half way. The program's log is `sdmc:/3ds/soal/log.txt`, its memory card `sdmc:/3ds/soal/card.raw`: every run starts
 from a copy of the empty card the PC's runs use (`build/arm-probe/empty.raw`, in the RomFS), because a card
 the port formats itself reads the clock once more and the first room's random numbers come out otherwise.
 `--trace` sets `SOAL_TRACE` (default `dvd`; `rand` logs the state of `rand`, to compare with the PC's).
@@ -48,6 +56,10 @@ setting to the RomFS's: `SOAL_PICA_TEX=0` draws without textures, `SOAL_PICA_CUL
 the textures' rows (1) or columns (2), `SOAL_PICA_TRANSFORM=0` transforms and lights every vertex on the CPU
 (by default the GPU's vertex shader does it where it can, "How" below). `SOAL_PICA_SPLIT` sets the number
 of command-list bytes between submissions (32768 by default, 0 submits at the end of the frame).
+`SOAL_PICA_GROUPS` and `SOAL_PICA_FASTDRAW` are on by default. Set them to zero to rebuild the whole
+state or use the generic vertex path, respectively. `SOAL_NINJA_STRIPS=0` has the game's code write the
+models' triangle strips to the pipe store by store, as it does on the PC, instead of host code writing
+each strip whole straight into the drawing thread's ring (on by default).
 `SOAL_PICA_HEAPFLUSH=1` flushes the whole linear heap at the end of the frame (default 0, forced to 1
 when splitting is off). Touching the bottom screen's left, middle or right third toggles
 the picture, the textures or the culled side while the game runs, for trials; the bottom screen and the
@@ -85,7 +97,10 @@ polls it measures only its last interval: `measure FROM TO` takes one status at 
 and in between asks only `retrace`, which leaves the counts alone (the attract demo's 3D scene: 2510 to
 3068); `--shots` takes screenshots at those retraces, after the measured interval when they are past it.
 `send --set` puts its settings in the RomFS, so they hold for later restarts too; `restart`'s hold for one
-start. A screenshot is the top screen's buffer as
+start. `--set SOAL_PMU=E0,E1` (a measuring aid) adds to each status the ARM11's performance counters of core 0
+(the game's thread, the disc's reads, the remote server): cycles and two events a retrace, in thousands
+(libctru's PerfCounterEvent numbers: 0 instruction cache misses, 1 cycles waiting for instructions, 2 cycles
+stalled on a data dependency, 8 instructions, 10 and 11 data cache reads and read misses...); `SOAL_PMU=off` stops them. A screenshot is the top screen's buffer as
 libctru keeps it, a frame behind the one shown; it holds the game's picture and stays in the ignored
 `build/`. `status` also gives the C heap and the linear memory left, to follow memory while the game runs.
 After the game ends or stops on an error the server keeps answering while the report is served on port
@@ -111,13 +126,21 @@ default-NaN modes on, as a 3DS runs it (`fz.c`), into a folder of its own.
   GX state into citro3d's (the TEV stages into up to six PICA combiner stages, the textures into 8×8 tiles,
   the vertices through `pica.v.pica`), into a 480×800 target shown halved on the top screen.
   The GX queue starts with the target clear, and completed batches go to the GPU in command lists while
-  the drawing thread builds the rest of the frame. Each submission flushes the vertices it adds.
+  the drawing thread builds the rest of the frame. Each submission flushes the vertices and indices it adds.
+  State is compared by group before ending a batch. The `states` counter counts preparations that emit
+  state, excluding palette allocation. Supported triangle draws fill the PICA vertex buffer directly
+  and use indices to share vertices.
   Measured on 2026-12-04 in the attract demo (retraces 2510 to 3068, same build): 23.3 retraces a second
   with the default (12 lists a frame), 19.9 with `SOAL_PICA_SPLIT=0`, 23.1 with 131072 bytes (2 lists).
   The drawing thread's wait for the GPU went from 12.6 ms a retrace to 1.6, and presenting from 1.0 to
   0.1 without the flush of the whole linear heap; drawing and state took about 3 ms a retrace more, and
   the game's thread about 2 ms more, while the GPU runs beside them. The screenshots at 3080 and 3200
   were the same as before, pixel for pixel.
+  With the state by groups and the direct vertices (same window, -O2 build): 25.3 retraces a second;
+  the drawing thread's draw 9.1 ms a retrace (17.7 before), state 6.6 (9.5), display lists 4.2 (7.1),
+  idle 12.8 (2.8); a frame 15,159 vertices (31,219), 395 draw calls (454), command buffer 8.7% (37%). The
+  game's thread is then the limit (38.4 ms a retrace, no wait). The screenshots differ from the same
+  frames before by at most 2 levels in about 1% of the pixels (rounding); none is visible.
 - The drawing thread: `gfx_fifo.c` executes the graphics commands on a thread on the third core
   (`port_sys_thread` in `sys_3ds.c`, `SOAL_GX_THREAD`, on by default here), the game's thread only framing
   them; `status` then adds the drawing thread's time after `drawing thread:` (parsing, draw, state, GPU

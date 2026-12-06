@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include <dolphin/gx.h>
 #include <dolphin/mtx.h>
 #include <dolphin/os.h>
@@ -48,16 +50,16 @@ void GXSetProjection(const Mtx44 mtx, GXProjectionType type) {
     CHECK_GXBEGIN(295, "GXSetProjection");
 
     gx->projType = type;
-    gx->projMtx[0] = mtx[0][0];
-    gx->projMtx[2] = mtx[1][1];
-    gx->projMtx[4] = mtx[2][2];
-    gx->projMtx[5] = mtx[2][3];
+    gx->projMtx[0] = GX_GUEST_F32(mtx[0][0]);
+    gx->projMtx[2] = GX_GUEST_F32(mtx[1][1]);
+    gx->projMtx[4] = GX_GUEST_F32(mtx[2][2]);
+    gx->projMtx[5] = GX_GUEST_F32(mtx[2][3]);
     if (type == GX_ORTHOGRAPHIC) {
-        gx->projMtx[1] = mtx[0][3];
-        gx->projMtx[3] = mtx[1][3];
+        gx->projMtx[1] = GX_GUEST_F32(mtx[0][3]);
+        gx->projMtx[3] = GX_GUEST_F32(mtx[1][3]);
     } else {
-        gx->projMtx[1] = mtx[0][2];
-        gx->projMtx[3] = mtx[1][2];
+        gx->projMtx[1] = GX_GUEST_F32(mtx[0][2]);
+        gx->projMtx[3] = GX_GUEST_F32(mtx[1][2]);
     }
 
     GX_WRITE_U8(0x10);
@@ -107,6 +109,34 @@ void GXGetProjectionv(f32* ptr) {
     ptr[6] = gx->projMtx[5];
 }
 
+#ifdef PORT_GX_HOST
+/* The library as host code: the matrix is in guest memory, big-endian floats as the pipe wants them. */
+static inline void WriteMTXPS4x3(const f32 mtx[3][4], volatile f32* dest) {
+    port_gx_put_guest_words(mtx, 12);
+}
+
+static inline void WriteMTXPS3x3from3x4(const f32 mtx[3][4], volatile f32* dest) {
+    port_gx_put_guest_words(mtx[0], 3);
+    port_gx_put_guest_words(mtx[1], 3);
+    port_gx_put_guest_words(mtx[2], 3);
+}
+
+static inline void WriteMTXPS4x2(const f32 mtx[2][4], volatile f32* dest) {
+    port_gx_put_guest_words(mtx, 8);
+}
+
+/* A load of what the transform unit already holds is not written (gfx_fifo.c port_gx_xf_same): Ninja loads the
+ * same matrices again before most models. */
+int port_gx_xf_same(u32 address, const void* words, u32 count);
+#define MTX_KEPT(test) do { if (test) { port_wg_quick.dropped++; return; } } while (0)
+/* Matrix memory or the matrix indices written, or a display list begun, ended or called (GXDisplayList.c): counted,
+ * for port_gx_matrices_kept's look at the display list being recorded. */
+u32 port_gx_matrix_loads;
+#define MTX_LOAD() (port_gx_matrix_loads++)
+long port_setting_number(const char* name, long fallback);
+#else
+#define MTX_KEPT(test) do { } while (0)
+#define MTX_LOAD() ((void)0)
 #define qr0 0
 
 static inline void WriteMTXPS4x3(register const f32 mtx[3][4], register volatile f32* dest) {
@@ -175,6 +205,8 @@ static inline void WriteMTXPS4x2(register const f32 mtx[2][4], register volatile
     }
 }
 
+#endif
+
 #define GX_WRITE_MTX_ELEM(addr, value) \
 do { \
     f32 xfData = (value); \
@@ -188,8 +220,10 @@ void GXLoadPosMtxImm(const Mtx mtx, u32 id) {
 
     CHECK_GXBEGIN(507, "GXLoadPosMtxImm");
 
+    MTX_LOAD();
     addr = id * 4;
     reg = addr | 0xB0000;
+    MTX_KEPT(port_gx_xf_same(addr, mtx, 12));
 
     GX_WRITE_U8(0x10);
     GX_WRITE_U32(reg);
@@ -217,8 +251,11 @@ void GXLoadNrmMtxImm(const Mtx mtx, u32 id) {
 
     CHECK_GXBEGIN(588, "GXLoadNrmMtxImm");
 
+    MTX_LOAD();
     addr = id * 3 + 0x400;
     reg = addr | 0x80000;
+    MTX_KEPT(port_gx_xf_same(addr, mtx[0], 3) && port_gx_xf_same(addr + 3, mtx[1], 3) &&
+             port_gx_xf_same(addr + 6, mtx[2], 3));
 
     GX_WRITE_U8(0x10);
     GX_WRITE_U32(reg);
@@ -243,6 +280,57 @@ void GXSetCurrentMtx(u32 id) {
     __GXSetMatrixIndex(0);
 }
 
+#ifdef PORT_GX_HOST
+int port_gx_matrix_index_same(u32 value);
+
+/* The loads port_gx_matrices_loaded saw last, in the display list being recorded: until another matrix load or
+ * the list's end (port_gx_matrix_loads), every node of a model recorded into it after the first would only load
+ * them again. SOAL_GX_LIST_MATRICES=0: not looked at. */
+static struct {
+    int on;
+    u32 loads, id, tex_id;
+    u8 pos[48], tex[48];
+} list_matrices = {-1, ~0u};
+
+/* For Ninja's fn_8029C8A0, which loads the same matrices before most models (every matrix operation of Ninja's marks
+ * them to be loaded again): GXLoadPosMtxImm(pos, id), GXLoadNrmMtxImm(pos, id), GXLoadTexMtxImm(tex, tex_id,
+ * GX_MTX3x4) and GXSetCurrentMtx(id) would all change nothing (port_gx_xf_same; while a display list is recorded:
+ * the list already loads them, and nothing since). Then the GX state is left as they would leave it and 1 is
+ * returned: the caller makes none of them. */
+int port_gx_matrices_kept(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 tex_id) {
+    u32 nrm = id * 3 + 0x400;
+
+    if (gx->inDispList) {
+        if (list_matrices.on < 0) list_matrices.on = port_setting_number("SOAL_GX_LIST_MATRICES", 1) != 0;
+        if (!list_matrices.on || list_matrices.loads != port_gx_matrix_loads || list_matrices.id != id ||
+            list_matrices.tex_id != tex_id || (gx->matIdxA & 0x3F) != id || memcmp(list_matrices.pos, pos, 48) ||
+            memcmp(list_matrices.tex, tex, 48)) {
+            return 0;
+        }
+        gx->bpSentNot = 1; /* __GXSetMatrixIndex's */
+        port_wg_quick.dropped += 5;
+        return 1;
+    }
+    if ((gx->matIdxA & 0x3F) != id || !port_gx_matrix_index_same(gx->matIdxA) || !port_gx_xf_same(id * 4, pos, 12) ||
+        !port_gx_xf_same(nrm, pos[0], 3) || !port_gx_xf_same(nrm + 3, pos[1], 3) || !port_gx_xf_same(nrm + 6, pos[2], 3) ||
+        !port_gx_xf_same(tex_id * 4, tex, 12)) {
+        return 0;
+    }
+    gx->bpSentNot = 1; /* __GXSetMatrixIndex's */
+    port_wg_quick.dropped += 5;
+    return 1;
+}
+
+/* fn_8029C8A0 has made the four calls: while a list is recorded, what they loaded. */
+void port_gx_matrices_loaded(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 tex_id) {
+    if (!gx->inDispList) return;
+    list_matrices.loads = port_gx_matrix_loads;
+    list_matrices.id = id, list_matrices.tex_id = tex_id;
+    memcpy(list_matrices.pos, pos, 48);
+    memcpy(list_matrices.tex, tex, 48);
+}
+#endif
+
 void GXLoadTexMtxImm(const f32 mtx[][4], u32 id, GXTexMtxType type) {
     u32 reg;
     u32 addr;
@@ -250,6 +338,7 @@ void GXLoadTexMtxImm(const f32 mtx[][4], u32 id, GXTexMtxType type) {
 
     CHECK_GXBEGIN(741, "GXLoadTexMtxImm");
 
+    MTX_LOAD();
     if (id >= GX_PTTEXMTX0) {
         addr = (id - GX_PTTEXMTX0) * 4 + 0x500;
         ASSERTMSGLINE(751, type == GX_MTX3x4, "GXLoadTexMtx: Invalid matrix type");
@@ -258,6 +347,7 @@ void GXLoadTexMtxImm(const f32 mtx[][4], u32 id, GXTexMtxType type) {
     }
     count = (type == GX_MTX2x4) ? 8 : 12;
     reg = addr | ((count - 1) << 16);
+    MTX_KEPT(port_gx_xf_same(addr, mtx, count));
 
     GX_WRITE_U8(0x10);
     GX_WRITE_U32(reg);
@@ -292,6 +382,7 @@ void GXLoadTexMtxIndx(u16 mtx_indx, u32 id, GXTexMtxType type) {
     u32 addr;
     u32 count;
 
+    MTX_LOAD();
     if (id >= GX_PTTEXMTX0) {
         addr = (id - GX_PTTEXMTX0) * 4 + 0x500;
     } else {
@@ -442,6 +533,7 @@ void GXSetClipMode(GXClipMode mode) {
 }
 
 void __GXSetMatrixIndex(GXAttr matIdxAttr) {
+    MTX_LOAD();
     if (matIdxAttr < GX_VA_TEX4MTXIDX) {
         GX_WRITE_SOME_REG4(8, 0x30, gx->matIdxA, -12);
         GX_WRITE_XF_REG(24, gx->matIdxA);

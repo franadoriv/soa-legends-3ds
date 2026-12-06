@@ -171,10 +171,102 @@ static inline void VtxChunksR1a(u32* v, u8* base) {
     aramSize = flags;
 }
 
+#ifdef PORT_GUEST
+/* A model drawn from meshes the port keeps (port/host/ninja_native.c): its vertex chunks are not
+ * transformed, but their effects on Ninja's globals are the same. */
+extern s32 port_nm_model(u32* vlist, s16* plist, f32* matrix, void* base, f32* scale, u32 type);
+extern void port_nm_model_end(void);
+/* A measuring aid (ninja_native.c, SOAL_NJ_PROBE): parts of the model drawing left out. */
+extern s32 port_nj_probe(void);
+#define NJ_PROBE(n) (port_nj_probe() == (n))
+/* A census of fn_80287C14's models (ninja_native.c, SOAL_NJ_CENSUS=2). */
+extern void port_nj_census_tree(u32* vlist, s16* plist);
+#define NJ_CENSUS_TREE(v, p) port_nj_census_tree((v), (p))
+/* A census (ninja_native.c, SOAL_NJ_CENSUS): how often a texture chunk or a strip chunk's material repeats the one
+ * before it. */
+extern void port_nj_census(s32 what, u32 a, u32 b, u32 c);
+/* The strip material memo (ninja_native.c, SOAL_NJ_MATERIAL_MEMO): a strip chunk's material whose GX state is already
+ * set is skipped. */
+extern s32 port_nj_material_same(u32 key0, u32 key1, u8* chan, u8* amb);
+extern void port_nj_material_set(void);
+extern void port_nj_material_forget(void);
+#define NJ_MATERIAL_SAME(key0, key1) port_nj_material_same((key0), (key1), (u8*)lbl_80344DE0.chan, (u8*)&lbl_80344DE0.amb)
+#define NJ_MATERIAL_SET() port_nj_material_set()
+#define NJ_MATERIAL_FORGET() port_nj_material_forget()
+/* The check of the register writes host code computes for a material or a blend chunk (port/host/nm_state.c,
+ * SOAL_NJ_STATE_CHECK): before the GX calls they stand for, and after them. */
+extern s32 port_nj_state_before(void);
+extern void port_nj_state_after(s32 what, u32 a, u32 b);
+#define NJ_STATE_BEFORE() port_nj_state_before()
+#define NJ_STATE_AFTER(what, a, b) port_nj_state_after((what), (a), (b))
+/* A model's poly list walked in host code (port/host/nm_state.c, SOAL_NM_WALK), else the faithful way. */
+extern s32 port_nm_walk(s16* p, s32 n, void* data);
+#define NJ_WALK(p, n, data) (port_nm_walk((p), (n), (data)) || (fn_80287610((p), (n), (data)), 1))
+/* Matrix loads that would change nothing, not made (the host GX library, GXTransform.c port_gx_matrices_kept). */
+extern s32 port_gx_matrices_kept(f32 (*pos)[4], u32 id, f32 (*tex)[4], u32 tex_id);
+extern void port_gx_matrices_loaded(f32 (*pos)[4], u32 id, f32 (*tex)[4], u32 tex_id);
+#define NJ_MATRICES_KEPT(pos, id, tex, tex_id) port_gx_matrices_kept((pos), (id), (tex), (tex_id))
+#define NJ_MATRICES_LOADED(pos, id, tex, tex_id) port_gx_matrices_loaded((pos), (id), (tex), (tex_id))
+static inline void VtxChunksSkipped(u32* v, u8* base) {
+    u32 w;
+    u32 h;
+    u32 cnt;
+    u32 flags = 0;
+
+    while (((w = *v) & 0xff) != 0xff) {
+        h = v[1];
+        v += 2;
+        cnt = h >> 16;
+        lbl_80346620.n = cnt;
+        lbl_80346620.data = v;
+        lbl_80347EF4 += cnt;
+        lbl_80347EF8 += cnt;
+        flags = w & 0x7fff;
+        if ((w & 0xff) == 0x29) {
+            lbl_80346620.dst = base + (h & 0xffff) * 0x18;
+        } else if ((w & 0xff) == 0x2c) {
+            lbl_80346620.dst = base + (h & 0xffff) * 0x18;
+            flags = 0x29;
+        }
+        v += (w >> 16) - 1;
+    }
+    aramSize = flags;
+}
+
+/* Timed on the console (port_time.h): the model, and in it its parts. */
+#define NJ_TIME(kind) port_time_guest_push(kind)
+#define NJ_TIME_END() port_time_guest_pop()
+static s32 draw_model(NjModel* m);
+s32 fn_802873BC(NjModel* m) {
+    s32 result;
+    port_time_guest_push(PORT_TIME_MODEL);
+    result = draw_model(m);
+    port_time_guest_pop();
+    return result;
+}
+#define fn_802873BC draw_model
+static
+#else
+#define NJ_TIME(kind)
+#define NJ_TIME_END()
+#define NJ_PROBE(n) 0
+#define NJ_CENSUS_TREE(v, p)
+#define NJ_MATERIAL_SAME(key0, key1) 0
+#define NJ_MATERIAL_SET()
+#define NJ_MATERIAL_FORGET()
+#define NJ_STATE_BEFORE() 0
+#define NJ_STATE_AFTER(what, a, b)
+#define NJ_WALK(p, n, data) fn_80287610((p), (n), (data))
+#define NJ_MATRICES_KEPT(pos, id, tex, tex_id) 0
+#define NJ_MATRICES_LOADED(pos, id, tex, tex_id) ((void)0)
+#endif
 s32 fn_802873BC(NjModel* m) {
     u32* v;
     s16* p;
     void* base;
+#ifdef PORT_GUEST
+    s32 native;
+#endif
 
     if ((_nj_control_3d_flag_ & 0x100) && m->r > 0.0f) {
         if (fn_80288C68(m)) {
@@ -183,43 +275,63 @@ s32 fn_802873BC(NjModel* m) {
     }
     v = m->vlist;
     base = lbl_80347EFC;
+#ifdef PORT_GUEST
+    if (NJ_PROBE(1)) return 0;
+    if (NJ_PROBE(2) && v) VtxChunksSkipped(v, base);
+    if (NJ_PROBE(2)) return 0;
+    native = (v || m->plist) && port_nm_model(v, m->plist, lbl_80347EB4, base, &lbl_80347ED8, aramSize);
+    if (native) {
+        if (v) VtxChunksSkipped(v, base);
+    } else
+#endif
     if (v) {
+        NJ_TIME(PORT_TIME_VERTICES);
         VtxChunksR1a(v, base);
+        NJ_TIME_END();
     }
     p = m->plist;
+#ifdef PORT_GUEST
+    if (NJ_PROBE(3)) p = 0;
+#endif
     if (p) {
         fn_8029C8A0();
         switch (lbl_80346A50) {
         case 1:
             lbl_80347E20 = 0;
-            fn_80287610(p, aramSize, base);
+            NJ_WALK(p, aramSize, base);
             break;
         case 2:
             lbl_80347E20 = 1;
-            fn_80287610(p, aramSize, base);
+            NJ_WALK(p, aramSize, base);
             break;
         case 3:
             lbl_80347E20 = 2;
-            fn_80287610(p, aramSize, base);
+            NJ_WALK(p, aramSize, base);
             break;
         case 4:
             lbl_80347E20 = 3;
-            fn_80287610(p, aramSize, base);
+            NJ_WALK(p, aramSize, base);
             lbl_80347E20 = 4;
-            fn_80287610(p, aramSize, base);
+            NJ_WALK(p, aramSize, base);
             break;
         case 5:
             lbl_80347E20 = 3;
-            fn_80287610(p, aramSize, base);
+            NJ_WALK(p, aramSize, base);
             break;
         case 6:
             lbl_80347E20 = 4;
-            fn_80287610(p, aramSize, base);
+            NJ_WALK(p, aramSize, base);
             break;
         }
     }
+#ifdef PORT_GUEST
+    if (v || m->plist) port_nm_model_end(); /* native or not: what port_nm_model set up ends with the model */
+#endif
     return 0;
 }
+#ifdef PORT_GUEST
+#undef fn_802873BC
+#endif
 
 void fn_80287610(s16* p, s32 n, void* data) {
     u8 type = n;
@@ -236,13 +348,17 @@ void fn_80287610(s16* p, s32 n, void* data) {
     s32 tex;
     s16 kind;
     u32 ambf;
+    s32 same;
+    s32 checking;
 
     while ((c = *p++) != 0xff) {
         kind = c & 0xff;
         if (kind < 8) {
             switch (kind) {
             case 1:
+                checking = NJ_STATE_BEFORE();
                 fn_8029D010(c);
+                if (checking) NJ_STATE_AFTER(2, c, 0);
                 break;
             case 4:
                 lbl_803458A8[(s16)((c >> 8) & 0xff)] = p;
@@ -254,13 +370,22 @@ void fn_80287610(s16* p, s32 n, void* data) {
                 break;
             }
         } else if (kind < 0x10) {
+            NJ_TIME(PORT_TIME_TEXTURE_STATE);
+            port_nj_census(0, (u16)c, (u16)*p, (u32)lbl_803457A8.texlist);
+            checking = NJ_PROBE(4) || NJ_PROBE(7) || NJ_PROBE(9) ? 0 : NJ_STATE_BEFORE();
+            if (NJ_PROBE(9)) fn_8029D0F4(c, *p);
+            if (NJ_PROBE(4) || NJ_PROBE(7)) p++; else
             fn_8029D0F4(c, *p++);
+            if (checking) NJ_STATE_AFTER(3, c, (u16)p[-1]);
+            NJ_TIME_END();
             if (*p & 0x18) {
                 p += 8;
             }
         } else if (kind < 0x40) {
             len = *p++;
+            checking = NJ_STATE_BEFORE();
             fn_8029D698(c, p, dif, amb, spc);
+            if (checking) NJ_STATE_AFTER(2, c, 0);
             p += len;
         } else {
             cnt = p[1];
@@ -299,13 +424,38 @@ void fn_80287610(s16* p, s32 n, void* data) {
                 ambf = 0x300;
             }
             fn_802A8F40(1);
+            NJ_TIME(PORT_TIME_MATERIAL);
             switch (kind) {
             case 0x41:
             case 0x42:
+                /* The material below (with the texture coordinate generation) is skipped if its state is set. */
+                same = 0;
+                if ((u8)type == 0x29 && !NJ_PROBE(5) && !NJ_PROBE(7)) {
+                    same = NJ_MATERIAL_SAME((u32)amb[0] << 24 | (u32)amb[1] << 16 | (u32)amb[2] << 8 | dif[3],
+                                            (tex ? 1 : 0) | (alpha && lbl_803457A8.mode != 1 ? 2 : 0) | (ambf ? 4 : 0) |
+                                                (lbl_80344DE0.dirty ? 0x80000000u : 0));
+                }
+                checking = (u8)type == 0x29 && !same && !NJ_PROBE(5) && !NJ_PROBE(7) ? NJ_STATE_BEFORE() : 0;
+                if (!same && !NJ_PROBE(5) && !NJ_PROBE(7)) {
                 GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 0x3c, 0, 0x7d);
                 GXSetNumTexGens(1);
+                }
                 switch (type) {
                 case 0x29:
+                    port_nj_census(1, (u32)kind << 16 | (u32)tex << 8 | (u32)alpha << 4 | ambf >> 8 | (u32)lbl_803457A8.mode << 12,
+                                   (u32)amb[0] << 24 | (u32)amb[1] << 16 | (u32)amb[2] << 8 | dif[3],
+                                   lbl_80344DE0.dirty);
+                    if (NJ_PROBE(15)) { /* 20 GX calls that change nothing */
+                        s32 k;
+                        for (k = 0; k < 20; k++) GXSetNumTexGens(1);
+                    }
+                    if (NJ_PROBE(16)) { /* 20 calls of a host function that does nothing */
+                        s32 k;
+                        for (k = 0; k < 20; k++) port_nj_census(-1, 0, 0, 0);
+                    }
+                    if (!same && !NJ_PROBE(5) && !NJ_PROBE(7)) {
+                    s32 times;
+                    for (times = NJ_PROBE(8) ? 2 : 1; times > 0; times--) {
                     fn_8029D8B0(&lbl_80344DE0, kind, n, enable);
                     if (tex) {
                         fn_8029AA14(alpha);
@@ -313,7 +463,19 @@ void fn_80287610(s16* p, s32 n, void* data) {
                         fn_80299BD8(alpha);
                     }
                     fn_802A7D74(ambf | 2, 0, amb, 0, dif);
+                    }
+                    if (checking) {
+                        NJ_STATE_AFTER(1, (tex ? 1 : 0) | (alpha ? 2 : 0) | (ambf ? 4 : 0),
+                                       (u32)amb[0] << 24 | (u32)amb[1] << 16 | (u32)amb[2] << 8 | dif[3]);
+                    }
+                    NJ_MATERIAL_SET();
+                    }
+                    NJ_TIME(PORT_TIME_STRIPS);
+                    if (NJ_PROBE(10))
                     fn_802A49F4(p, data, cnt, 1, kind);
+                    if (!NJ_PROBE(6))
+                    fn_802A49F4(p, data, cnt, 1, kind);
+                    NJ_TIME_END();
                     break;
                 case 0x2a:
                     if (fn_8029CFF0()) {
@@ -362,6 +524,7 @@ void fn_80287610(s16* p, s32 n, void* data) {
                 }
                 break;
             }
+            NJ_TIME_END();
             p += size - 1;
         }
     }
@@ -407,10 +570,13 @@ s32 fn_80287C14(NjModel* m) {
     }
     base = lbl_80347EFC;
     v = m->vlist;
+    if (NJ_PROBE(20)) return 0; /* measuring aids: the model left out, or only its poly list */
+    NJ_CENSUS_TREE(v, m->plist);
     if (v) {
         lbl_80347E18 = fn_80287D98(v, base);
     }
     p = m->plist;
+    if (NJ_PROBE(21)) p = 0;
     if (p) {
         fn_8029C8A0();
         switch (lbl_80346A50) {
@@ -2379,6 +2545,21 @@ f32 fn_80291A5C(f64 x) {
 }
 
 #pragma optimization_level 1
+#ifdef PORT_GUEST
+/* The current matrix times a rotation, a translation or a scale, in place, in host code
+ * (port/host/mtx_native.c): the arithmetic of the matrix built and concatenated otherwise. */
+void port_mtx_rotate(void* m, int axis, f32 radians);
+void port_mtx_translate(void* m, f32 x, f32 y, f32 z);
+void port_mtx_scale_by(void* m, f32 x, f32 y, f32 z);
+#define NJ_ROTATE(p, axis, radians) port_mtx_rotate(p, axis, radians)
+#define NJ_TRANSLATE(p, x, y, z) port_mtx_translate(p, x, y, z)
+#define NJ_SCALE(p, x, y, z) port_mtx_scale_by(p, x, y, z)
+#else
+#define NJ_ROTATE(p, axis, radians) (PSMTXRotRad(t, axis, radians), PSMTXConcat(p, t, p))
+#define NJ_TRANSLATE(p, x, y, z) (PSMTXTrans(t, x, y, z), PSMTXConcat(p, t, p))
+#define NJ_SCALE(p, x, y, z) (PSMTXScale(t, x, y, z), PSMTXConcat(p, t, p))
+#endif
+
 f32 njTan(Angle a) {
     return tan(a * ANG_RAD);
 }
@@ -2504,63 +2685,53 @@ void njRotate(NJS_MATRIX m, NJS_POINT3* axis, Angle a) {
 void njRotateX(NJS_MATRIX m, Angle a) {
     f32 t[12];
     f32* p = CURM(m);
-    PSMTXRotRad(t, 'X', a * ANG_RAD);
-    PSMTXConcat(p, t, p);
+    NJ_ROTATE(p, 'X', a * ANG_RAD);
 }
 
 void njRotateXYZ(NJS_MATRIX m, Angle x, Angle y, Angle z) {
     f32 t[12];
     f32* p = CURM(m);
     if (z) {
-        PSMTXRotRad(t, 'Z', z * ANG_RAD);
-        PSMTXConcat(p, t, p);
+        NJ_ROTATE(p, 'Z', z * ANG_RAD);
     }
     if (y) {
-        PSMTXRotRad(t, 'Y', y * ANG_RAD);
-        PSMTXConcat(p, t, p);
+        NJ_ROTATE(p, 'Y', y * ANG_RAD);
     }
     if (x) {
-        PSMTXRotRad(t, 'X', x * ANG_RAD);
-        PSMTXConcat(p, t, p);
+        NJ_ROTATE(p, 'X', x * ANG_RAD);
     }
 }
 
 void njRotateY(NJS_MATRIX m, Angle a) {
     f32 t[12];
     f32* p = CURM(m);
-    PSMTXRotRad(t, 'Y', a * ANG_RAD);
-    PSMTXConcat(p, t, p);
+    NJ_ROTATE(p, 'Y', a * ANG_RAD);
 }
 
 void njRotateZ(NJS_MATRIX m, Angle a) {
     f32 t[12];
     f32* p = CURM(m);
-    PSMTXRotRad(t, 'Z', a * ANG_RAD);
-    PSMTXConcat(p, t, p);
+    NJ_ROTATE(p, 'Z', a * ANG_RAD);
 }
 
 void njRotateZXY(NJS_MATRIX m, Angle x, Angle y, Angle z) {
     f32 t[12];
     f32* p = CURM(m);
     if (y) {
-        PSMTXRotRad(t, 'Y', y * ANG_RAD);
-        PSMTXConcat(p, t, p);
+        NJ_ROTATE(p, 'Y', y * ANG_RAD);
     }
     if (x) {
-        PSMTXRotRad(t, 'X', x * ANG_RAD);
-        PSMTXConcat(p, t, p);
+        NJ_ROTATE(p, 'X', x * ANG_RAD);
     }
     if (z) {
-        PSMTXRotRad(t, 'Z', z * ANG_RAD);
-        PSMTXConcat(p, t, p);
+        NJ_ROTATE(p, 'Z', z * ANG_RAD);
     }
 }
 
 void njScale(NJS_MATRIX m, f32 x, f32 y, f32 z) {
     f32 t[12];
     f32* p = CURM(m);
-    PSMTXScale(t, x, y, z);
-    PSMTXConcat(p, t, p);
+    NJ_SCALE(p, x, y, z);
 }
 
 f32 njScalor(NJS_POINT3* v) {
@@ -2583,15 +2754,13 @@ void njSubVector(NJS_POINT3* a, NJS_POINT3* b) {
 void njTranslate(NJS_MATRIX m, f32 x, f32 y, f32 z) {
     f32 t[12];
     f32* p = CURM(m);
-    PSMTXTrans(t, x, y, z);
-    PSMTXConcat(p, t, p);
+    NJ_TRANSLATE(p, x, y, z);
 }
 
 void njTranslateV(NJS_MATRIX m, NJS_POINT3* v) {
     f32 t[12];
     f32* p = CURM(m);
-    PSMTXTrans(t, v->x, v->y, v->z);
-    PSMTXConcat(p, t, p);
+    NJ_TRANSLATE(p, v->x, v->y, v->z);
 }
 
 void njUnitMatrix(NJS_MATRIX m) {
@@ -2700,34 +2869,28 @@ void njRotateEx(Angle* ang, s32 lv) {
     y = ang[1];
     z = ang[2];
     if (lv == 0 && z != 0.0f) {
-        PSMTXRotRad(t, 'Z', ANG_RAD * z);
-        PSMTXConcat(lbl_80347EB4, t, lbl_80347EB4);
+        NJ_ROTATE(lbl_80347EB4, 'Z', ANG_RAD * z);
     }
     if (y != 0.0f) {
-        PSMTXRotRad(t, 'Y', ANG_RAD * y);
-        PSMTXConcat(lbl_80347EB4, t, lbl_80347EB4);
+        NJ_ROTATE(lbl_80347EB4, 'Y', ANG_RAD * y);
     }
     if (x != 0.0f) {
-        PSMTXRotRad(t, 'X', ANG_RAD * x);
-        PSMTXConcat(lbl_80347EB4, t, lbl_80347EB4);
+        NJ_ROTATE(lbl_80347EB4, 'X', ANG_RAD * x);
     }
     if (lv != 0 && z != 0.0f) {
-        PSMTXRotRad(t, 'Z', ANG_RAD * z);
-        PSMTXConcat(lbl_80347EB4, t, lbl_80347EB4);
+        NJ_ROTATE(lbl_80347EB4, 'Z', ANG_RAD * z);
     }
 }
 
 void njScaleEx(NJS_POINT3* v) {
     f32 t[12];
-    PSMTXScale(t, v->x, v->y, v->z);
-    PSMTXConcat(lbl_80347EB4, t, lbl_80347EB4);
+    NJ_SCALE(lbl_80347EB4, v->x, v->y, v->z);
     lbl_80347F70 = 5;
 }
 
 void njTranslateEx(NJS_POINT3* v) {
     f32 t[12];
-    PSMTXTrans(t, v->x, v->y, v->z);
-    PSMTXConcat(lbl_80347EB4, t, lbl_80347EB4);
+    NJ_TRANSLATE(lbl_80347EB4, v->x, v->y, v->z);
     lbl_80347F70 = 5;
 }
 
@@ -3503,7 +3666,9 @@ void fn_802954EC(NjObj* obj) {
     NJS_POINT3 scale;
     Angle rot[3];
     f32 quat[4];
-    s32 r = fn_802951D4(obj, &pos.x, rot, &scale.x, quat);
+    s32 r;
+    NJ_TIME(PORT_TIME_MOTION);
+    r = fn_802951D4(obj, &pos.x, rot, &scale.x, quat);
     njTranslateEx(&pos);
     switch (r) {
     case 0:
@@ -3517,6 +3682,7 @@ void fn_802954EC(NjObj* obj) {
         break;
     }
     njScaleEx(&scale);
+    NJ_TIME_END();
 }
 #pragma optimization_level reset
 
@@ -5073,10 +5239,13 @@ void fn_8029C8A0(void) {
         lbl_80347F6C = 1;
     }
     if (lbl_80347F70 != 4) {
-        GXLoadPosMtxImm(lbl_803007C8, 3);
-        GXLoadNrmMtxImm(lbl_803007C8, 3);
-        GXLoadTexMtxImm(lbl_803464A0, 30, 0);
-        GXSetCurrentMtx(3);
+        if (!NJ_MATRICES_KEPT(lbl_803007C8, 3, lbl_803464A0, 30)) {
+            GXLoadPosMtxImm(lbl_803007C8, 3);
+            GXLoadNrmMtxImm(lbl_803007C8, 3);
+            GXLoadTexMtxImm(lbl_803464A0, 30, 0);
+            GXSetCurrentMtx(3);
+            NJ_MATRICES_LOADED(lbl_803007C8, 3, lbl_803464A0, 30);
+        }
         lbl_80347F70 = 4;
     }
 }
@@ -5155,6 +5324,7 @@ void fn_8029CBD0(void) {
 }
 
 void fn_8029CE6C(s32 a, u8 b, s32 c, s32 d, u8 e, s32 flag) {
+    NJ_MATERIAL_FORGET();
     if (flag != 0) {
         lbl_80346A38 = a;
         lbl_80347F54 = b;
@@ -5171,6 +5341,7 @@ void fn_8029CE6C(s32 a, u8 b, s32 c, s32 d, u8 e, s32 flag) {
 }
 
 void fn_8029CEA4(s32 v, s32 flag) {
+    NJ_MATERIAL_FORGET();
     if (flag != 0) {
         lbl_80347F50 = v;
     }

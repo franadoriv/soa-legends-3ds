@@ -126,12 +126,55 @@ void fn_802AA2F0(NJS_POINT3COL* pc, s32 n, u32 attr) {
     }
 }
 
+#ifdef PORT_GUEST
+/* The shadow of a round counted in the 3DS's stencil (fn_802AB608): the colour fn_802ABB9C and fn_802AB8FC
+ * give where the count went below their threshold (the volumes entered more often than left), with their
+ * blending, drawn where the stencil is past 0x80. The frame's red was never touched: nothing to put back. */
+static void nj07StencilShadow(void) {
+    GXColor c = lbl_80347FDC;
+    f32 w;
+
+    if (lbl_80346A5C) {
+        c.r = 0xff - c.r;
+        c.g = 0xff - c.g;
+        c.b = 0xff - c.b;
+    }
+    if (port_nj_shadow(NJ_STENCIL_SHADOW)) {
+        FlatColor(c);
+        GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+        if (lbl_80346A5C) {
+            GXSetBlendMode(GX_BM_BLEND, GX_BL_ZERO, GX_BL_INVSRCCLR, GX_LO_CLEAR);
+        } else {
+            GXSetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_ONE, GX_LO_CLEAR);
+        }
+        GXSetCullMode(GX_CULL_NONE);
+        GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+        P3(0.0f, 0.0f, 0.0f);
+        P3(w = lbl_80345878[10], 0.0f, 0.0f);
+        P3(w, lbl_80345878[11], 0.0f);
+        P3(0.0f, lbl_80345878[11], 0.0f);
+    }
+    port_nj_shadow(NJ_STENCIL_OFF);
+}
+#endif
+
 /* NON_MATCHING: fn_802AB460 - Color conversion scheduling and cached GX-state register allocation differ with stock MWCC. */
 void fn_802AB460(f32 r, f32 g, f32 b) {
     lbl_80347FDC.a = 0xff;
     lbl_80347FDC.r = nj07TruncateWord(255.0f * r);
     lbl_80347FDC.g = nj07TruncateWord(255.0f * g);
     lbl_80347FDC.b = nj07TruncateWord(255.0f * b);
+#ifdef PORT_GUEST
+    if (port_nj_shadow_round()) {
+        nj07StencilShadow();
+        GXSetCopyClear(lbl_80347F00, 0xffffff);
+        GXSetBlendMode(lbl_803457A8.blendType, lbl_803457A8.blendSrc,
+                       lbl_803457A8.blendDst, lbl_803457A8.blendOp);
+        GXSetZMode((u8)lbl_803457A8.h00, lbl_803457A8.h02, (u8)lbl_803457A8.h04);
+        fn_80296F28();
+        return;
+    }
+#endif
     GXSetTexCopySrc(0, 0, nj07TruncateWord(lbl_80345878[10]), nj07TruncateWord(lbl_80345878[11]));
     GXSetTexCopyDst(nj07TruncateWord(lbl_80345878[10]), nj07TruncateWord(lbl_80345878[11]), GX_CTF_R8, GX_FALSE);
     if (lbl_80347FE0 == 1) {

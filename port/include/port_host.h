@@ -35,29 +35,28 @@ typedef struct PortFunctionSlot {
 extern const PortFunctionSlot port_function_slots[];
 extern const unsigned port_function_slot_count;
 
+/* Big-endian values in the console's memory, at any address: one load or store and a byte swap. */
 static inline uint16_t be16(const void *p)
 {
-    const uint8_t *b = p;
-    return (uint16_t)(b[0] << 8 | b[1]);
+    uint16_t v;
+    __builtin_memcpy(&v, p, 2);
+    return __builtin_bswap16(v);
 }
 static inline uint32_t be32(const void *p)
 {
-    const uint8_t *b = p;
-    return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+    uint32_t v;
+    __builtin_memcpy(&v, p, 4);
+    return __builtin_bswap32(v);
 }
 static inline void put_be16(void *p, uint16_t v)
 {
-    uint8_t *b = p;
-    b[0] = (uint8_t)(v >> 8);
-    b[1] = (uint8_t)v;
+    v = __builtin_bswap16(v);
+    __builtin_memcpy(p, &v, 2);
 }
 static inline void put_be32(void *p, uint32_t v)
 {
-    uint8_t *b = p;
-    b[0] = (uint8_t)(v >> 24);
-    b[1] = (uint8_t)(v >> 16);
-    b[2] = (uint8_t)(v >> 8);
-    b[3] = (uint8_t)v;
+    v = __builtin_bswap32(v);
+    __builtin_memcpy(p, &v, 4);
 }
 
 /* Console memory by a cached, uncached or physical address; NULL when outside RAM. */
@@ -85,10 +84,9 @@ int port_stub(const char *name);
  * remote.py status): the work between a push and its pop is charged to the kind pushed, the rest to the
  * game. Each thread has its own; on the drawing thread (gfx_fifo.c) "game" is the parsing and "pace" the
  * time it has nothing to do. The draws and their state come in two kinds: those the game sent to the
- * pipe and those of display lists it called (gfx.in_list). Nothing anywhere else. */
-enum { PORT_TIME_GAME, PORT_TIME_DRAW, PORT_TIME_SOUND, PORT_TIME_STATE, PORT_TIME_TEXTURE, PORT_TIME_GPU_WAIT,
-       PORT_TIME_PRESENT, PORT_TIME_PACE, PORT_TIME_GX_WAIT, PORT_TIME_DRAW_LIST, PORT_TIME_STATE_LIST,
-       PORT_TIME_KINDS };
+ * pipe and those of display lists it called (gfx.in_list). Nothing anywhere else. The kinds:
+ * port_time.h. */
+#include "port_time.h"
 #ifdef __3DS__
 void port_time_push(int kind);
 void port_time_pop(void);
@@ -114,7 +112,8 @@ extern uint32_t port_counts[8];
 
 /* The graphics pipe's quick way in (gfx_fifo.c, becc_rt.c): where its next byte goes, how many fit there,
  * and whether its typed way may stay open; and the game thread's counts for remote.py status, the bytes that
- * went through the byte pipe and the commands that went the typed way. Written at nearly every store to the
+ * went through the byte pipe, the commands that went the typed way and the register writes dropped because
+ * they changed nothing (gfx_fifo.c, SOAL_GX_SAME). Written at nearly every store to the
  * pipe, by the game's thread only: a cache line of its own, as the counts above. The counts are here, in the
  * line the pipe writes anyway: kept in lines of their own, the game's thread took about 2 ms a retrace more
  * than without them (attract demo, 2026-12-04). */
@@ -122,9 +121,25 @@ typedef struct PortWgQuick {
     uint8_t *at;
     uint32_t room;
     uint8_t typed;
-    uint32_t pipe_bytes, typed_commands;
+    uint32_t pipe_bytes, typed_commands, dropped;
 } __attribute__((aligned(32))) PortWgQuick;
 extern PortWgQuick port_wg_quick;
+
+/* A draw that host code writes whole, as the game would write it to the pipe (gfx_fifo.c; ninja_fast.c):
+ * port_gx_draw_open writes the opcode and the count and gives where the `bytes` of vertices go; then
+ * port_gx_draw_close hands the draw over. Nothing else may be written to the pipe in between. */
+uint8_t *port_gx_draw_open(unsigned opcode, unsigned count, uint32_t bytes);
+void port_gx_draw_close(void);
+/* For a draw that reads one attribute by index, through a 16-bit index `at` bytes into each vertex, `bytes`
+ * from array `array` at `base` with `stride` (as the registers were last written): where the caller may
+ * put what the vertices read, in their order, instead of having it collected; NULL when it may not (the
+ * draw does not go straight to the drawing thread, or the registers say otherwise). */
+uint8_t *port_gx_draw_references(unsigned at, unsigned array, unsigned bytes, uint32_t base, uint32_t stride);
+/* Instead of port_gx_draw_close, when the draw opened is not wanted after all and nothing was written to
+ * the pipe since: nothing of it is handed over. */
+void port_gx_draw_cancel(void);
+/* Commands that host code writes whole, as the game would write them to the pipe. */
+void port_gx_write(const uint8_t *bytes, uint32_t count);
 
 /* sys_posix.c, sys_windows.c: what differs between systems */
 void port_sys_map_memory(void);   /* the console's RAM, its mirror and the hardware area, at their addresses */
@@ -138,6 +153,17 @@ void port_sys_make_folder_for(const char *path); /* the folders a file's path na
  * drawing thread); 0 where there is none. */
 int port_sys_thread(void (*run)(void));
 void port_sys_pause(void); /* a short wait, in a loop that waits for the other thread */
+/* A thread for the sound processor's work (sound.c), on a core the system lends part of its time to (the
+ * 3DS's second core); 0 where there is none. It sleeps in port_sys_sound_sleep until port_sys_sound_wake. */
+int port_sys_sound_thread(void (*run)(void));
+void port_sys_sound_sleep(void);
+void port_sys_sound_wake(void);
+/* A thread for the disc's reads (dvd.c), which waits on the system's storage while the game goes on; 0
+ * where there is none (the reads are then made in the call). It sleeps in port_sys_io_sleep until
+ * port_sys_io_wake. */
+int port_sys_io_thread(void (*run)(void));
+void port_sys_io_sleep(void);
+void port_sys_io_wake(void);
 
 /* live.c: the port with a window, sound output and a controller */
 typedef struct PortPad {
@@ -170,6 +196,10 @@ void port_deliver(void);               /* run the queued events, if interrupts a
 /* audio.c, sound.c */
 uint8_t *port_aram(uint32_t *size);    /* the audio RAM */
 void port_sound_frame(void);           /* a video frame of time has passed */
+/* A command list is being mixed on the sound thread; port_sound_settle: 1 when it is done (its interrupt
+ * is then first in the queue), waiting for that if asked; 0 when not yet. */
+extern int port_sound_busy;
+int port_sound_settle(int wait);
 
 /* gfx_fifo.c */
 void port_video_frame(void);           /* the same, for the video file */

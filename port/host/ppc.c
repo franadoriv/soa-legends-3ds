@@ -11,10 +11,11 @@ double __fabs(double value) { return fabs(value); }
 /* Fused multiply-add family: one rounding, as the instructions do. On a 3DS, whose VFPv2 has no fused
  * instruction and whose C library computes fmaf in some 60 instructions, the single-precision ones are
  * done in double precision: the product is exact there, and the sum is rounded twice (to double, then to
- * float), which differs from one rounding only when the double lands exactly halfway between two floats. */
+ * float), which differs from one rounding only when the double lands exactly halfway between two floats. The
+ * ARM probe (tools/profile, a Linux program for the same CPU) does the same, to count what the console runs. */
 double __fmadd(double a, double b, double c) { return fma(a, b, c); }
 double __fnmsub(double a, double b, double c) { return -fma(a, b, -c); }
-#ifdef __3DS__
+#if defined(__3DS__) || defined(__arm__)
 float __fmadds(float a, float b, float c) { return (float)((double)a * b + c); }
 float __fmsubs(float a, float b, float c) { return (float)((double)a * b - c); }
 float __fnmsubs(float a, float b, float c) { return (float)-((double)a * b - c); }

@@ -8,7 +8,17 @@
  * lasts (os.c delivers them when the game has interrupts enabled), the mixing is ax.c, called when
  * the command list's address arrives, and the buffers that "play" are written to a WAV file.
  *
- * SOAL_WAV names that file: 32 kHz, 16 bits, stereo, from retrace SOAL_WAV_FROM on. */
+ * SOAL_WAV names that file: 32 kHz, 16 bits, stereo, from retrace SOAL_WAV_FROM on.
+ *
+ * Where the system lends a thread on another core (port_sys_sound_thread: the 3DS's second core), the
+ * sound processor's work runs there, as the console's sound processor runs beside its CPU: a command
+ * list is mixed there and its "done" interrupt is posted when the game's thread next looks
+ * (port_sound_settle, from os.c), and the effects MusyX runs on the CPU after the list was sent, the
+ * reverb and the chorus (salHandleAuxProcessing), follow it there in order. The next audio block waits
+ * in the event queue until the list is mixed, as the next interrupt on the console comes long after.
+ * The game's thread waits for that thread only when many blocks are waiting, or before the effects'
+ * state changes (port_sound_quiet). Off unless SOAL_SOUND_THREAD=1: that core's time is the system's
+ * services' too (sys_3ds.c). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -153,6 +163,128 @@ static uint8_t *mixer_ram(void *user, uint32_t address, uint32_t size)
     return port_ram(address, size);
 }
 
+/* -- the sound processor's thread ------------------------------------------------------------------- */
+
+/* Its work, in order: a command list to mix, or an effect to run on the auxiliary buffers. Written by the
+ * game's thread only (`written`), done by the sound thread only (`done`), each count in a cache line of
+ * its own. */
+enum { JOB_MIX, JOB_AUX };
+#define JOBS 64
+typedef struct SoundJob {
+    uint32_t kind, list, size;    /* JOB_MIX */
+    uint32_t handler, work, user; /* JOB_AUX: SND_AUX_CALLBACK, the buffers (left, right, surround), its data */
+} SoundJob;
+static SoundJob jobs[JOBS];
+static struct { volatile uint32_t count; } __attribute__((aligned(32))) jobs_written, jobs_done;
+static uint32_t mix_job;  /* the game's thread: the job number of the list being mixed there */
+int port_sound_busy;      /* the game's thread: a list is being mixed there (os.c looks) */
+static int threaded = -1; /* -1 not decided yet */
+
+static uint32_t load_acquire(volatile uint32_t *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+
+static void mix(uint32_t list, uint32_t size)
+{
+    static unsigned reported;
+    AxHost host;
+
+    host.user = NULL;
+    host.ram = mixer_ram;
+    host.aram = port_aram(&host.aram_size);
+    port_time_push(PORT_TIME_SOUND);
+    if (ax_run(&mixer, &host, list, size) && reported++ < 8) {
+        port_log("sound processor: %s (frame %u)", mixer.message, port_frame);
+    }
+    port_time_pop();
+}
+
+/* An effect, as salHandleAuxProcessing calls it: reason 0 and a SND_AUX_INFO with the three buffers
+ * (big-endian pointers, 160 words each). */
+static void run_effect(uint32_t handler, uint32_t work, uint32_t user)
+{
+    uint8_t info[16];
+
+    put_be32(info, work);
+    put_be32(info + 4, work + 0x280);
+    put_be32(info + 8, work + 0x500);
+    put_be32(info + 12, 0);
+    port_time_push(PORT_TIME_SOUND);
+    ((void (*)(uint8_t, void *, void *))(uintptr_t)handler)(0, info, (void *)(uintptr_t)user);
+    port_time_pop();
+}
+
+static void sound_thread(void)
+{
+    uint32_t done = 0;
+
+    for (;;) {
+        const SoundJob *job;
+        while (load_acquire(&jobs_written.count) == done) port_sys_sound_sleep();
+        job = &jobs[done % JOBS];
+        if (job->kind == JOB_MIX) mix(job->list, job->size);
+        else run_effect(job->handler, job->work, job->user);
+        __atomic_store_n(&jobs_done.count, ++done, __ATOMIC_RELEASE);
+    }
+}
+
+static int use_thread(void)
+{
+    if (threaded < 0) {
+        threaded = port_setting_number("SOAL_SOUND_THREAD", 0) && port_sys_sound_thread(sound_thread);
+        if (threaded) port_log("the sound processor's work runs on a thread of its own (SOAL_SOUND_THREAD)");
+    }
+    return threaded;
+}
+
+/* The game's thread hands a job over, waiting if the queue is full; the job's number. */
+static uint32_t hand_over(const SoundJob *job)
+{
+    uint32_t n = jobs_written.count;
+
+    while (n - load_acquire(&jobs_done.count) >= JOBS) port_sys_pause();
+    jobs[n % JOBS] = *job;
+    __atomic_store_n(&jobs_written.count, n + 1, __ATOMIC_RELEASE);
+    port_sys_sound_wake();
+    return n;
+}
+
+static void finished(void);
+
+/* os.c, while a list is being mixed on the sound thread: 1 when it is done, its interrupt then first in
+ * the queue; 0 when it is not done yet. With `wait`, waits for it. */
+int port_sound_settle(int wait)
+{
+    while ((int32_t)(load_acquire(&jobs_done.count) - (mix_job + 1)) < 0) {
+        if (!wait) return 0;
+        port_time_push(PORT_TIME_SOUND);
+        port_sys_pause();
+        port_time_pop();
+    }
+    port_sound_busy = 0;
+    port_post_first(finished);
+    return 1;
+}
+
+/* MusyX (hw_dspctrl.c, salHandleAuxProcessing): an effect to run on the buffers the last list but one
+ * filled. 1 when the sound thread takes it, after the list just sent; 0 when the caller is to run it. */
+int port_sound_aux(uint32_t handler, uint32_t work, uint32_t user)
+{
+    SoundJob job;
+
+    if (threaded <= 0) return 0;
+    job.kind = JOB_AUX, job.list = job.size = 0;
+    job.handler = handler, job.work = work, job.user = user;
+    hand_over(&job);
+    return 1;
+}
+
+/* MusyX, before an effect's state changes (reverb_fx.c, chorus_fx.c, snd_synthapi.c): the sound thread
+ * has nothing left to do. */
+void port_sound_quiet(void)
+{
+    if (threaded <= 0) return;
+    while (load_acquire(&jobs_done.count) != jobs_written.count) port_sys_pause();
+}
+
 static void task_callback(uint32_t offset)
 {
     const uint8_t *info = port_ram(task, 0x40);
@@ -242,8 +374,6 @@ static void trace_voices(uint32_t list, uint32_t size)
  * list's first block, then the list's address. */
 void DSPSendMailToDSP(uint32_t mail)
 {
-    static unsigned reported;
-
     if (mail >> 16 == 0xBABE) {
         list_size = mail & 0xFFFF;
         list_expected = 1;
@@ -251,17 +381,15 @@ void DSPSendMailToDSP(uint32_t mail)
     }
     if (!list_expected) return;
     list_expected = 0;
-    {
-        AxHost host;
-        host.user = NULL;
-        host.ram = mixer_ram;
-        host.aram = port_aram(&host.aram_size);
-        if (port_trace("sound")) trace_voices(mail, list_size);
-        port_time_push(PORT_TIME_SOUND);
-        if (ax_run(&mixer, &host, mail, list_size) && reported++ < 8) {
-            port_log("sound processor: %s (frame %u)", mixer.message, port_frame);
-        }
-        port_time_pop();
+    if (port_trace("sound")) trace_voices(mail, list_size);
+    if (use_thread()) {
+        SoundJob job;
+        job.kind = JOB_MIX, job.list = mail, job.size = list_size;
+        job.handler = job.work = job.user = 0;
+        mix_job = hand_over(&job);
+        port_sound_busy = 1;
+        return;
     }
+    mix(mail, list_size);
     port_post_first(finished);
 }

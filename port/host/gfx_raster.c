@@ -20,6 +20,32 @@ static struct {
     unsigned triangles, culled, covered, depth_failed, alpha_failed, written;
 } tally;
 
+/* A measuring aid (SOAL_PIXEL_CENSUS=1): the pixels of two kinds of draws, those gfx_draw.c tags (gfx_raster_tag)
+ * and the rest, after culling: covered, failing the depth or the alpha test, written. Logged every 600 retraces. */
+int gfx_raster_tag;
+static int census_on = -1;
+static uint32_t census_since;
+static struct {
+    unsigned draws, triangles, covered, depth_failed, alpha_failed, written;
+} census[2];
+
+void gfx_raster_census(void)
+{
+    int k;
+    if (census_on < 0) census_on = port_setting_number("SOAL_PIXEL_CENSUS", 0) != 0, census_since = port_frame;
+    if (!census_on) return;
+    census[gfx_raster_tag & 1].draws++;
+    if (port_frame - census_since < 600) return;
+    for (k = 1; k >= 0; k--) {
+        port_log("Pixel census, retraces %u-%u, %s: %u draws, %u triangles drawn; pixels covered %u, depth failed %u, "
+                 "alpha failed %u, written %u", census_since, port_frame, k ? "tagged" : "others", census[k].draws,
+                 census[k].triangles, census[k].covered, census[k].depth_failed, census[k].alpha_failed,
+                 census[k].written);
+    }
+    memset(census, 0, sizeof census);
+    census_since = port_frame;
+}
+
 /* A vertex on the screen. Colours and texture coordinates are divided by w, so that they can be
  * interpolated linearly across the screen and divided back (perspective correction). */
 typedef struct Screen {
@@ -679,6 +705,17 @@ void gfx_triangle(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c)
     /* GXSetCullMode swaps the two values on the way to the register: 1 drops back faces, 2 front
      * faces. A front face is clockwise on the screen. */
     if (state.cull == 3 || (state.cull == 1 && area < 0.0f) || (state.cull == 2 && area > 0.0f)) return;
+    if (census_on > 0) {
+        unsigned covered = tally.covered, depth_failed = tally.depth_failed, alpha_failed = tally.alpha_failed,
+                 written = tally.written;
+        for (i = 1; i + 1 < count; i++) fill(&screen[0], &screen[i], &screen[i + 1]);
+        census[gfx_raster_tag & 1].triangles++;
+        census[gfx_raster_tag & 1].covered += tally.covered - covered;
+        census[gfx_raster_tag & 1].depth_failed += tally.depth_failed - depth_failed;
+        census[gfx_raster_tag & 1].alpha_failed += tally.alpha_failed - alpha_failed;
+        census[gfx_raster_tag & 1].written += tally.written - written;
+        return;
+    }
     for (i = 1; i + 1 < count; i++) fill(&screen[0], &screen[i], &screen[i + 1]);
 }
 

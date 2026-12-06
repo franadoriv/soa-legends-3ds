@@ -10,6 +10,8 @@
 #include <string.h>
 
 #include "gfx.h"
+#include "ninja_native.h"
+#include "port_gx_state.h"
 
 Gfx gfx;
 
@@ -140,6 +142,9 @@ static void xf_write(unsigned address, uint32_t value)
         if (gfx.xf_memory[address] != value) { /* for a back end that keeps it on the graphics card (gfx.h) */
             if (!gfx.xf_written) gfx.xf_clock++, gfx.xf_written = 1;
             gfx.xf_row_stamp[address >> 2] = gfx.xf_clock;
+#ifdef __3DS__
+            if (address >= 0x600 && address < 0x680) gfx.xf_light_stamp = gfx.xf_clock;
+#endif
         }
         gfx.xf_memory[address] = value;
     } else if (address >= 0x1000 && address < 0x1080) {
@@ -331,8 +336,10 @@ static void frame_buffer_copy(uint32_t control)
                      control & 0xFFFFFF);
         }
         /* GXSetTexCopyDst: register 0x4D holds the 32-byte units of a row of the destination's tiles. */
+        port_time_push(PORT_TIME_TEXTURE);
         gfx_copy_to_texture(gfx.bp[0x4B] << 5, left, top, width, height, format, control >> 15 & 1,
                             control >> 9 & 1, (gfx.bp[0x43] & 7) == 3, (gfx.bp[0x4D] & 0x3FF) * 32);
+        port_time_pop();
     }
     if (control & 1 << 11) clear_frame_buffer(left, top, width, height);
     if (control & 1 << 14) {
@@ -360,7 +367,12 @@ static void bp_write(uint32_t command)
     }
     value = (gfx.bp[reg] & ~gfx.bp_mask) | (value & gfx.bp_mask);
     gfx.bp_mask = 0xFFFFFF;
-    if (gfx.bp[reg] != value) gfx.state_changed = 1;
+    if (gfx.bp[reg] != value) {
+        gfx.state_changed = 1;
+#ifdef __3DS__
+        gfx.bp_clock++;
+#endif
+    }
     gfx.bp[reg] = value;
     if ((reg == 0x40 || reg == 0x41 || reg == 0xF3) && !gfx.skip_drawing && port_trace("state")) {
         /* Who sets the depth mode, the blend mode or the alpha compare (tools/build/callers.py names them). */
@@ -467,6 +479,23 @@ static uint32_t command(const uint8_t *p, uint32_t available, uint32_t *need)
         gfx.in_list = p[1];
         return 2;
     }
+    if (opcode == NM_DRAW) { /* a batch of one of Ninja's models (ninja_native.c), in the ring only */
+        uint32_t size;
+        if (available < 3) return *need = 3, 0;
+        size = NM_DRAW_BYTES(p[2]);
+        if (available < size) return *need = size, 0;
+        port_time_push(PORT_TIME_DRAW);
+        gfx_native_draw(p);
+        port_time_pop();
+        keep(p, size);
+        return size;
+    }
+    if (opcode == NM_STENCIL) { /* the stencil mode of the draws that follow (ninja_native.c), in the ring only */
+        if (available < 2) return *need = 2, 0;
+        gfx_gl_stencil(p[1]);
+        keep(p, 2);
+        return 2;
+    }
     if (opcode == KEPT_TLUT) {
         tlut_given = p + 9;
         bp_write(be32(p + 5));
@@ -562,25 +591,53 @@ static void run_list(uint32_t address, uint32_t size)
 void port_wg_write(const uint8_t *bytes, int count);
 static int linked_once, started;
 static uint32_t list_start, list_written, shown = 0xFFFFFFFFu; /* the display list being recorded */
+static uint32_t list_epoch; /* counts the display lists recorded into and framed (port_gx_list_epoch) */
+
+/* Changes when a display list has been recorded into or called (framed) since the last look: the registers
+ * may then differ from what the game's GX calls last set. */
+uint32_t port_gx_list_epoch(void)
+{
+    return list_epoch;
+}
+
+/* For host code that remembers what it wrote (nm_state.c's memos): a number that stays the same while the registers
+ * (the framer's copy, or what the display list being recorded has set) still hold what was written under it. While
+ * the pipe feeds the graphics processor with the typed way open: list_epoch, which changes when a list is recorded or
+ * framed. While a list is recorded: the list's own number, new with each list and each list called into it (the
+ * list's earlier writes stay before what the list goes on to write; none before its first write, when the write
+ * pointer GXSetCPUFifo set is not yet the one shown). Otherwise 0xFFFFFFFF: nothing kept. */
+static uint32_t list_number;
+
+void port_gx_list_called(void)
+{
+    list_number++;
+}
+
+
+/* The pipe feeds the graphics processor again: the list recorded (if one was) is done. */
+static void list_ended(void)
+{
+    if (shown != 0xFFFFFFFFu && !gfx.skip_drawing && port_trace("draw")) {
+        port_log("GX: display list recorded: %u bytes at %08X", list_written, list_start);
+    }
+    shown = 0xFFFFFFFFu;
+}
 
 static int record(const uint8_t *bytes, int count)
 {
     uint32_t top, i;
 
     if (be16(CP_CONTROL) & 0x10) {
-        if (!linked_once || shown != 0xFFFFFFFFu) {
-            if (shown != 0xFFFFFFFFu && !gfx.skip_drawing && port_trace("draw")) {
-                port_log("GX: display list recorded: %u bytes at %08X", list_written, list_start);
-            }
-            shown = 0xFFFFFFFFu;
-        }
+        if (!linked_once || shown != 0xFFFFFFFFu) list_ended();
         linked_once = 1;
         return 0;
     }
     if (!linked_once) return 0; /* before GXInit has set the FIFO up */
+    list_epoch++;
     if (be32(PI_FIFO_WRITE) != shown) { /* a new list: GXSetCPUFifo has set the write pointer */
         list_start = be32(PI_FIFO_WRITE) & 0x03FFFFE0u;
         list_written = 0;
+        list_number++;
     }
     top = (be32(PI_FIFO_TOP) & 0x03FFFFFFu) + 4;
     {
@@ -588,7 +645,7 @@ static int record(const uint8_t *bytes, int count)
         uint8_t *target = list_start + list_written + (uint32_t)count <= top
                               ? (uint8_t *)gfx_ram(0x80000000u + list_start + list_written, (uint32_t)count) : NULL;
         if (target) {
-            for (i = 0; i < (uint32_t)count; i++) target[i] = bytes[i];
+            memcpy(target, bytes, (size_t)count);
             list_written += (uint32_t)count;
             count = 0;
         }
@@ -612,17 +669,21 @@ static int record(const uint8_t *bytes, int count)
  * where it is (it moves at each 32 bytes, and the game reads it): the write that moves it is record()'s. */
 PortWgQuick port_wg_quick;
 static uint8_t *quick_list; /* where the quick way into a display list began; NULL: it leads into the pipe */
+static int list_quick = -1; /* SOAL_GX_LIST_QUICK (open_quick) */
 
 /* The typed way (SOAL_GX_DIRECT, with the drawing thread): between commands, while the pipe feeds the
- * graphics processor, the quick way leads into typed_bytes instead of the pipe, one byte at first (the
- * opcode), then as far as the byte before the command is complete. The write that completes it frames it
+ * graphics processor, the quick way leads into typed_bytes instead of the pipe, four bytes at first (the
+ * opcode and what follows it, short of a register write's word), then as far as the byte before the
+ * command is complete. The write that completes it frames it
  * there and then (frame_command), without the pipe's bookkeeping, record() or open_quick: most commands
  * take one call here instead of two or three. A draw goes on in the pipe from its first bytes. becc_rt.c
  * closes the typed way (port_wg_quick.typed) with the quick way when the game writes the command
  * processor's or the processor interface's registers; what it held then goes to the pipe. */
 #define TYPED_BYTES 512
+#define TYPED_ROOM 4 /* the room of the empty typed way */
 static uint8_t typed_bytes[TYPED_BYTES];
 static int direct = -1; /* SOAL_GX_DIRECT */
+static int drop_same = -1; /* SOAL_GX_SAME (below) */
 static int typed_open;  /* the quick way leads into typed_bytes */
 static int threaded;    /* SOAL_GX_THREAD: another thread executes the commands */
 static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *need);
@@ -642,7 +703,7 @@ static void open_quick(void)
             typed_open = 1;
             port_wg_quick.typed = 1;
             port_wg_quick.at = typed_bytes;
-            port_wg_quick.room = 1;
+            port_wg_quick.room = TYPED_ROOM;
             return;
         }
         if (shown == 0xFFFFFFFFu && have + 1 < pipe_need) {
@@ -652,7 +713,10 @@ static void open_quick(void)
     } else if (shown == be32(PI_FIFO_WRITE)) { /* recording, and no new list since the last write */
         uint32_t at = list_start + list_written, top = (be32(PI_FIFO_TOP) & 0x03FFFFFFu) + 4;
         uint8_t *target;
-        room = 31 - (list_written & 31);
+        if (list_quick < 0) list_quick = port_setting_number("SOAL_GX_LIST_QUICK", 1) != 0;
+        /* as far as the list's top (the write pointer then lags: port_gx_fifo_sync), or the next 32 bytes */
+        room = list_quick && top > at + 32 ? top - at - 1 : 31 - (list_written & 31);
+        if (room > (1u << 20)) room = 1u << 20;
         target = at + room <= top ? (uint8_t *)gfx_ram(0x80000000u + at, room) : NULL;
         if (room && target) {
             quick_list = port_wg_quick.at = target;
@@ -665,12 +729,30 @@ static void open_quick(void)
     port_wg_quick.room = room;
 }
 
+static int typed_fast(uint32_t value, int count);
+
+/* The quick way into a display list goes on past the write pointer's 32 bytes (SOAL_GX_LIST_QUICK, default 1): a
+ * write of the pipe that leaves it, or the GX library's look at the pointer, moves it (port_gx_fifo_sync). Each 32
+ * bytes of a list took a call through pipe_write and record() before. */
+void port_gx_fifo_sync(void)
+{
+    uint32_t top;
+
+    if (!quick_list || typed_open || port_wg_quick.at == quick_list) return;
+    list_written += (uint32_t)(port_wg_quick.at - quick_list);
+    quick_list = port_wg_quick.at;
+    top = (be32(PI_FIFO_TOP) & 0x03FFFFFFu) + 4;
+    shown = (list_start + (list_written & ~31u)) | (list_start + list_written > top ? 0x04000000u : 0);
+    put_be32(PI_FIFO_WRITE, shown);
+}
+
 /* A store of 1, 2 or 4 bytes to the pipe that did not fit the quick way, the value's bytes taken from
  * the most significant. */
 void port_wg_store(uint32_t value, int count)
 {
     uint8_t bytes[4];
 
+    if (typed_open && typed_fast(value, count)) return;
     if (count == 4) {
         bytes[0] = (uint8_t)(value >> 24), bytes[1] = (uint8_t)(value >> 16), bytes[2] = (uint8_t)(value >> 8), bytes[3] = (uint8_t)value;
     } else if (count == 2) {
@@ -725,7 +807,7 @@ static void typed_write(const uint8_t *bytes, int count)
             have -= size;
             if (!have) {
                 port_wg_quick.at = typed_bytes;
-                port_wg_quick.room = 1;
+                port_wg_quick.room = TYPED_ROOM;
                 return;
             }
             memmove(typed_bytes, typed_bytes + size, have); /* a write that went past the command's end */
@@ -783,6 +865,7 @@ static void pipe_write(const uint8_t *bytes, int count)
         drawn_frame = port_frame;
         threaded = wanted && port_sys_thread(drawing_thread);
         direct = threaded && port_setting_number("SOAL_GX_DIRECT", GX_DIRECT_DEFAULT) != 0;
+        drop_same = threaded && port_setting_number("SOAL_GX_SAME", 1) != 0;
         if (threaded) {
             atexit(gfx_fifo_stop);
             ahead = port_setting_number("SOAL_GX_AHEAD", 1) != 0;
@@ -846,6 +929,89 @@ static struct { uint32_t value; } __attribute__((aligned(32))) shared_line[2];
 static uint32_t drawing_stop, drawing_stopped;
 static GfxCp framer;                      /* the command processor's registers, as the framing thread knows them */
 static uint32_t framer_bp[256], framer_mask = 0xFFFFFF;
+
+/* Writes that leave a register as it was are dropped here, before the ring (SOAL_GX_SAME=0 keeps them):
+ * the game sets most of the state again before every draw (Ninja its whole material before every strip),
+ * and each write cost the game's thread its way into the ring and the drawing thread its parsing, for
+ * nothing: the drawing thread's registers are state alone, but for the writes kept below. The framer
+ * sees every command in the order the drawing thread executes them, the display lists' included
+ * (frame_list), so what it remembers is what the drawing thread holds. */
+static uint8_t framer_bp_known[256], framer_cp_known[256], framer_xf_known[0x880];
+static uint32_t framer_cp[256], framer_xf[0x880]; /* XF memory 0..0x7FF, then registers 0x1000..0x107F */
+
+/* A raster register's write (24 bits, the mask full) that changes nothing: not the tokens, the copy, the
+ * mask, a palette load or the texture cache's invalidation, which act when written. */
+static int bp_same(unsigned reg, uint32_t value)
+{
+    if (drop_same <= 0 || framer_mask != 0xFFFFFF) return 0;
+    switch (reg) {
+    case 0x45: case 0x47: case 0x48: case 0x52: case 0x65: case 0x66: case 0xFE: return 0;
+    default: return framer_bp_known[reg] && framer_bp[reg] == value;
+    }
+}
+
+/* A command processor register's write that changes nothing; remembered either way. */
+static int cp_same(unsigned reg, uint32_t value)
+{
+    int same;
+    if ((reg & 0xF0) < 0x30 || (reg & 0xF0) > 0xB0) return 0;
+    same = drop_same > 0 && framer_cp_known[reg] && framer_cp[reg] == value;
+    framer_cp_known[reg] = 1;
+    framer_cp[reg] = value;
+    return same;
+}
+
+/* A transform unit write of `count` big-endian words from `address` that changes nothing; remembered
+ * either way. */
+static int xf_same(uint32_t address, const uint8_t *words, uint32_t count)
+{
+    uint32_t i, at;
+    int same = drop_same > 0;
+
+    if (address < 0x800 && address + count <= 0x800) at = address;
+    else if (address >= 0x1000 && address + count <= 0x1080) at = 0x800 + address - 0x1000;
+    else return 0;
+    for (i = 0; i < count; i++) {
+        uint32_t word = be32(words + 4 * i);
+        if (!framer_xf_known[at + i] || framer_xf[at + i] != word) same = 0;
+        framer_xf_known[at + i] = 1;
+        framer_xf[at + i] = word;
+    }
+    return same;
+}
+
+/* For the GX library (host): would a transform unit load of `count` big-endian words at `address` (guest memory)
+ * change nothing? Only while the typed way is open and empty, so that the framer has seen every command before
+ * it: then the load is one frame_command would drop (xf_same), and the library need not write it (the caller
+ * counts it as dropped). SOAL_GX_XF_EARLY=0 leaves every load to the framer. */
+int port_gx_xf_same(uint32_t address, const void *words, uint32_t count)
+{
+    static int early = -1;
+    const uint8_t *w = (const uint8_t *)words;
+    uint32_t i;
+
+    if (!typed_open || !port_wg_quick.typed || port_wg_quick.at != typed_bytes || drop_same <= 0) return 0;
+    if (early < 0) early = port_setting_number("SOAL_GX_XF_EARLY", 1) != 0;
+    if (!early) return 0;
+    if (address >= 0x800 || address + count > 0x800) return 0;
+    if (!((uintptr_t)w & 3)) { /* a matrix: aligned words */
+        typedef uint32_t __attribute__((may_alias)) Word;
+        const Word *word = (const Word *)w;
+        for (i = 0; i < count; i++)
+            if (framer_xf[address + i] != __builtin_bswap32(word[i]) || !framer_xf_known[address + i]) return 0;
+        return 1;
+    }
+    for (i = 0; i < count; i++)
+        if (!framer_xf_known[address + i] || framer_xf[address + i] != be32(w + 4 * i)) return 0;
+    return 1;
+}
+
+/* The same for the matrix indices (CP 0x30 and XF 0x1018, which __GXSetMatrixIndex writes): do both hold `value`? */
+int port_gx_matrix_index_same(uint32_t value)
+{
+    if (!typed_open || !port_wg_quick.typed || port_wg_quick.at != typed_bytes || drop_same <= 0) return 0;
+    return framer_cp_known[0x30] && framer_cp[0x30] == value && framer_xf_known[0x818] && framer_xf[0x818] == value;
+}
 
 static uint32_t load_acquire(const uint32_t *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
 static void store_release(uint32_t *p, uint32_t value) { __atomic_store_n(p, value, __ATOMIC_RELEASE); }
@@ -931,8 +1097,104 @@ static void emit_with(uint8_t opcode, const uint8_t *data, uint32_t bytes, const
     ring_commit(5 + bytes + size);
 }
 
+/* A measuring aid (SOAL_LIST_CENSUS=1): what the called display lists hold, logged every 600 retraces. */
+static int list_census_on = -1;
+static struct {
+    uint32_t from, calls, repeats, unchanged, last[64], sum[64];
+    uint64_t bytes, references, kinds[6], kind_bytes[6], drops[6];
+    uint32_t reg_writes[3][0x90], reg_drops[3][0x90]; /* transform (address / 16), raster, processor */
+} list_census;
+
+static void list_census_top(unsigned unit, const char *name)
+{
+    char text[700];
+    int n = snprintf(text, sizeof text, "GX lists, %s registers written (dropped):", name), k;
+    uint32_t done[0x90] = {0};
+    for (k = 0; k < 24 && n > 0 && n < (int)sizeof text; k++) {
+        unsigned i, best = 0x90;
+        for (i = 0; i < 0x90; i++)
+            if (!done[i] && list_census.reg_writes[unit][i] && (best == 0x90 || list_census.reg_writes[unit][i] > list_census.reg_writes[unit][best])) best = i;
+        if (best == 0x90) break;
+        done[best] = 1;
+        n += snprintf(text + n, sizeof text - n, " %02X %u (%u)", best, list_census.reg_writes[unit][best], list_census.reg_drops[unit][best]);
+    }
+    port_log("%s", text);
+}
+
+static void list_census_framed(const uint8_t *list, uint32_t size)
+{
+    static const char *const names[6] = {"transform", "raster", "processor", "draws", "Ninja batches", "other"};
+    uint32_t at = 0, need = 0, i, key = (uint32_t)(uintptr_t)list ^ size * 2654435761u;
+    if (port_frame >= list_census.from + 600) {
+        if (list_census.calls) {
+            char text[600];
+            int n = snprintf(text, sizeof text, "GX lists, retraces %u-%u: %u called (%u again, %u unchanged), %llu bytes, references %llu bytes;",
+                             list_census.from, list_census.from + 600, list_census.calls, list_census.repeats, list_census.unchanged,
+                             (unsigned long long)list_census.bytes, (unsigned long long)list_census.references);
+            for (i = 0; i < 6 && n > 0 && n < (int)sizeof text; i++)
+                n += snprintf(text + n, sizeof text - n, " %s %llu (%llu bytes, %llu dropped)", names[i],
+                              (unsigned long long)list_census.kinds[i], (unsigned long long)list_census.kind_bytes[i],
+                              (unsigned long long)list_census.drops[i]);
+            port_log("%s", text);
+            list_census_top(0, "transform (address / 16, 80+ the registers)");
+            list_census_top(1, "raster (/ 2)");
+            list_census_top(2, "processor (/ 2)");
+        }
+        memset(&list_census, 0, sizeof list_census);
+        list_census.from = port_frame - port_frame % 600;
+    }
+    list_census.calls++;
+    list_census.bytes += size;
+    {
+        uint32_t sum = 2166136261u, j;
+        for (j = 0; j < size; j++) sum = (sum ^ list[j]) * 16777619u;
+        for (i = 0; i < 64; i++) if (list_census.last[i] == key) break;
+        if (i < 64) {
+            list_census.repeats++;
+            list_census.unchanged += list_census.sum[i] == sum;
+            list_census.sum[i] = sum;
+        } else {
+            list_census.last[list_census.calls & 63] = key;
+            list_census.sum[list_census.calls & 63] = sum;
+        }
+    }
+    while (at < size) {
+        unsigned opcode = list[at], kind;
+        unsigned dropped = port_wg_quick.dropped;
+        uint32_t used;
+        if (opcode >= 0x80 && opcode < 0xC0) kind = 3;
+        else if (opcode == 0x10 || (opcode >= 0x20 && opcode <= 0x38 && !(opcode & 7))) kind = 0;
+        else if (opcode == 0x61) kind = 1;
+        else if (opcode == 0x08) kind = 2;
+        else if (opcode == NM_LIST_DRAW) kind = 4;
+        else kind = 5;
+        if (kind == 3 && size - at >= 3) {
+            uint32_t bytes = 0;
+            if (gfx_frame_references(&framer, opcode & 7, be16(list + at + 1), list + at + 3, &bytes)) list_census.references += bytes;
+        }
+        used = frame_command(list + at, size - at, &need);
+        if (!used) break;
+        at += used;
+        if (kind == 5 && opcode == 0) continue;
+        list_census.kinds[kind]++;
+        list_census.kind_bytes[kind] += used;
+        list_census.drops[kind] += port_wg_quick.dropped != dropped;
+        if (kind <= 2) {
+            const uint8_t *q = list + at - used;
+            unsigned slot = kind == 0 ? (q[0] == 0x10 ? (be16(q + 3) >= 0x1000 ? 0x80 + ((be16(q + 3) - 0x1000) >> 4 & 7) : be16(q + 3) >> 4 & 0x7F)
+                                                      : (be16(q + 3) & 0xFFF) >> 4 & 0x7F)
+                            : kind == 1 ? q[1] >> 1 : q[1] >> 1;
+            if (slot < 0x90) {
+                list_census.reg_writes[kind][slot]++;
+                list_census.reg_drops[kind][slot] += port_wg_quick.dropped != dropped;
+            }
+        }
+    }
+}
+
 static void frame_list(uint32_t address, uint32_t size)
 {
+    list_epoch++;
     const uint8_t *list = gfx_ram(address, size);
     uint32_t at = 0, need = 0;
 
@@ -943,6 +1205,12 @@ static void frame_list(uint32_t address, uint32_t size)
     static const uint8_t begin[2] = {LIST_MARK, 1}, end[2] = {LIST_MARK, 0};
 
     emit(begin, 2);
+    if (list_census_on < 0) list_census_on = port_setting_number("SOAL_LIST_CENSUS", 0) != 0;
+    if (list_census_on) {
+        list_census_framed(list, size);
+        emit(end, 2);
+        return;
+    }
     while (at < size) {
         uint32_t used = frame_command(list + at, size - at, &need);
         if (!used) break;
@@ -977,6 +1245,10 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
     case 0x08:
         if (available < 6) return *need = 6, 0;
         value = be32(p + 2);
+        if (cp_same(p[1], value)) {
+            port_wg_quick.dropped++;
+            return 6;
+        }
         switch (p[1] & 0xF0) {
         case 0x50: framer.vcd_lo = value; break;
         case 0x60: framer.vcd_hi = value; break;
@@ -993,6 +1265,10 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
         if (available < 5) return *need = 5, 0;
         size = 5 + 4 * ((uint32_t)be16(p + 1) + 1);
         if (available < size) return *need = size, 0;
+        if (xf_same(be16(p + 3), p + 5, size / 4 - 1)) {
+            port_wg_quick.dropped++;
+            return size;
+        }
         emit(p, size);
         return size;
     case 0x20:
@@ -1005,7 +1281,9 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
         count = (be16(p + 3) >> 12) + 1;
         address = be16(p + 3) & 0xFFF;
         source = gfx_ram(framer.array_base[array] + be16(p + 1) * framer.array_stride[array], count * 4);
-        if (source) {
+        if (source && xf_same(address, source, count)) {
+            port_wg_quick.dropped++;
+        } else if (source) {
             uint8_t *to = ring_reserve(5 + count * 4);
             if (to) {
                 to[0] = 0x10, to[1] = 0, to[2] = (uint8_t)(count - 1), to[3] = (uint8_t)(address >> 8), to[4] = (uint8_t)address;
@@ -1019,6 +1297,26 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
         if (available < 9) return *need = 9, 0;
         frame_list(be32(p + 1), be32(p + 5));
         return 9;
+    case NM_LIST_DRAW: { /* a batch of one of Ninja's models recorded into the list (ninja_native.h) */
+        const NmBatch *batch;
+        if (available < 3) return *need = 3, 0;
+        size = NM_DRAW_BYTES(p[2]);
+        if (available < size) return *need = size, 0;
+        memcpy(&value, p + 4, 4);
+        batch = port_nm_batch(value);
+        if (batch) {
+            uint8_t *to = ring_reserve(size);
+            if (to) {
+                uint32_t pointer = (uint32_t)(uintptr_t)batch;
+                memcpy(to, p, size);
+                to[0] = NM_DRAW;
+                memcpy(to + 4, &pointer, 4);
+                ring_commit(size);
+                port_wg_quick.typed_commands++;
+            }
+        }
+        return size;
+    }
     case 0x61: {
         unsigned reg;
         if (available < 5) return *need = 5, 0;
@@ -1033,7 +1331,12 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
         if (reg == 0xFE) {
             framer_mask = value;
         } else {
+            if (bp_same(reg, value)) {
+                port_wg_quick.dropped++;
+                return 5;
+            }
             framer_bp[reg] = (framer_bp[reg] & ~framer_mask) | (value & framer_mask);
+            framer_bp_known[reg] |= framer_mask == 0xFFFFFF;
             framer_mask = 0xFFFFFF;
             if (reg == 0x65) { /* GXLoadTlut: with the palette's bytes as they are now */
                 uint32_t offset = (framer_bp[0x65] & 0x3FF) << 9, bytes = (framer_bp[0x65] >> 10 & 0x7FF) << 5;
@@ -1092,6 +1395,376 @@ static void note_framed(const uint8_t *p)
      * it, nothing else. */
     if (p[0] == 0x61) return;
     after_display_copy = 0;
+}
+
+/* The commonest commands the typed way completes, framed at once: a register write to the raster units
+ * (0x61 and a word) or to the command processor (0x08, the register and a word), when the word completes
+ * it; what typed_write, frame_command and note_framed do for them, without their way through. The raster
+ * registers frame_command treats apart (the display copy, the tokens, the mask, a palette load) take
+ * the usual way. A write to the transform unit (0x10, a word with the count and the address, the words)
+ * takes two: its first word gives the quick way room for the rest but the last word's, and that one
+ * frames it. */
+static int typed_fast(uint32_t value, int count)
+{
+    uint32_t have = (uint32_t)(port_wg_quick.at - typed_bytes), reg = value >> 24, size;
+    uint8_t *to;
+
+    if (count != 4 || !port_wg_quick.typed) return 0;
+    if (typed_bytes[0] == 0x10) {
+        if (have == 1) {
+            size = 5 + 4 * ((value >> 16) + 1);
+            if (size > TYPED_BYTES) return 0;
+            put_be32(typed_bytes + 1, value);
+            port_wg_quick.at = typed_bytes + 5;
+            port_wg_quick.room = size - 5 - 1;
+            return 1;
+        }
+        size = 5 + 4 * ((uint32_t)be16(typed_bytes + 1) + 1);
+        if (have < 5 || have + 4 != size) return 0;
+        put_be32(typed_bytes + have, value);
+        after_display_copy = 0;
+        if (xf_same(be16(typed_bytes + 3), typed_bytes + 5, size / 4 - 1)) {
+            port_wg_quick.dropped++;
+        } else {
+            to = ring_reserve(size);
+            memcpy(to, typed_bytes, size);
+            ring_commit(size);
+        }
+    } else if (have == 1 && typed_bytes[0] == 0x61) {
+        if (reg == 0x52 || reg == 0x47 || reg == 0x48 || reg == 0xFE || reg == 0x65) return 0;
+        if (bp_same(reg, value & 0xFFFFFF)) {
+            port_wg_quick.dropped++;
+        } else {
+            framer_bp[reg] = (framer_bp[reg] & ~framer_mask) | (value & framer_mask);
+            framer_bp_known[reg] |= framer_mask == 0xFFFFFF;
+            framer_mask = 0xFFFFFF;
+            to = ring_reserve(5);
+            to[0] = 0x61;
+            put_be32(to + 1, value);
+            ring_commit(5);
+        }
+    } else if (have == 2 && typed_bytes[0] == 0x08) {
+        reg = typed_bytes[1];
+        after_display_copy = 0;
+        if (cp_same(reg, value)) {
+            port_wg_quick.dropped++;
+            port_wg_quick.at = typed_bytes;
+            port_wg_quick.room = TYPED_ROOM;
+            return 1;
+        }
+        switch (reg & 0xF0) {
+        case 0x50: framer.vcd_lo = value; break;
+        case 0x60: framer.vcd_hi = value; break;
+        case 0x70: framer.vat_a[reg & 7] = value; break;
+        case 0x80: framer.vat_b[reg & 7] = value; break;
+        case 0x90: framer.vat_c[reg & 7] = value; break;
+        case 0xA0: framer.array_base[reg & 15] = value; break;
+        case 0xB0: framer.array_stride[reg & 15] = value & 0xFF; break;
+        default: break;
+        }
+        to = ring_reserve(6);
+        to[0] = 0x08;
+        to[1] = (uint8_t)reg;
+        put_be32(to + 2, value);
+        ring_commit(6);
+        after_display_copy = 0;
+    } else {
+        return 0;
+    }
+    port_wg_quick.typed_commands++;
+    port_wg_quick.at = typed_bytes;
+    port_wg_quick.room = TYPED_ROOM;
+    return 1;
+}
+
+/* A draw that host code writes whole (port_host.h). When the typed way is open with nothing in it and the
+ * draw's size is the one the framed registers give, it is written straight into the ring, after room for
+ * its indexed data, which is collected when it is complete: the record frame_command would make, without
+ * the bytes going through the pipe store by store. Otherwise it is written into a buffer that then goes
+ * through the pipe as the game's own stores would (a display list being recorded, no drawing thread). */
+static uint8_t *draw_ring, *draw_command, *draw_buffer;
+static uint32_t draw_total, draw_size, draw_room;
+static int draw_collected, draw_in_list; /* written straight into the display list being recorded (open_quick) */
+
+/* Whole commands (port_host.h): framed one by one as typed_write frames them, when the typed way is open
+ * with nothing in it; otherwise, or for what is not a whole command, through the pipe. */
+void port_gx_write(const uint8_t *bytes, uint32_t count)
+{
+    uint32_t used, need;
+
+    while (count && typed_open && port_wg_quick.typed && port_wg_quick.at == typed_bytes &&
+           (bytes[0] < 0x80 || bytes[0] >= 0xC0) && (used = frame_command(bytes, count, &need)) != 0) {
+        note_framed(bytes);
+        port_wg_quick.typed_commands++;
+        if (bytes[0] == 0x61 && (bytes[1] == 0x52 || bytes[1] == 0x47)) publish();
+        bytes += used, count -= used;
+    }
+    if (count) port_wg_write(bytes, (int)count);
+}
+
+uint8_t *port_gx_draw_open(unsigned opcode, unsigned count, uint32_t bytes)
+{
+    uint8_t *to = NULL;
+    uint32_t refs = 0;
+
+    draw_ring = NULL;
+    draw_collected = 0;
+    draw_in_list = 0;
+    draw_size = 3 + bytes;
+    if (typed_open && port_wg_quick.typed && port_wg_quick.at == typed_bytes && count &&
+        count * gfx_frame_vertex_size(&framer, opcode & 7) == bytes) {
+        refs = count * gfx_frame_reference_size(&framer, opcode & 7);
+        draw_total = (refs ? 5 + refs : 0) + draw_size;
+        draw_ring = ring_reserve(draw_total);
+    }
+    if (draw_ring) {
+        to = draw_ring;
+        if (refs) {
+            to[0] = KEPT_REFERENCES;
+            put_be32(to + 1, refs);
+            to += 5 + refs;
+        }
+    } else if (quick_list && !typed_open && port_wg_quick.room >= draw_size) {
+        to = port_wg_quick.at;
+        draw_in_list = 1;
+    } else {
+        if (draw_size > draw_room) {
+            draw_room = draw_size * 2 + 0x1000;
+            draw_buffer = realloc(draw_buffer, draw_room);
+            if (!draw_buffer) port_fatal("GX: no memory for a draw");
+        }
+        to = draw_buffer;
+    }
+    to[0] = (uint8_t)opcode;
+    to[1] = (uint8_t)(count >> 8);
+    to[2] = (uint8_t)count;
+    draw_command = to;
+    return to + 3;
+}
+
+/* For a caller that knows what the draw reads by index (port_host.h). */
+uint8_t *port_gx_draw_references(unsigned at, unsigned array, unsigned bytes, uint32_t base, uint32_t stride)
+{
+    if (!draw_ring || draw_command == draw_ring || framer.array_base[array] != base ||
+        framer.array_stride[array] != stride || !gfx_frame_one_reference(&framer, draw_command[0] & 7, at, array, bytes)) {
+        return NULL;
+    }
+    draw_collected = 1;
+    return draw_ring + 5;
+}
+
+void port_gx_draw_close(void)
+{
+    if (draw_in_list) {
+        port_wg_quick.at += draw_size;
+        port_wg_quick.room -= draw_size;
+        draw_in_list = 0;
+        return;
+    }
+    if (!draw_ring) {
+        port_wg_write(draw_command, (int)draw_size);
+        return;
+    }
+    if (draw_command != draw_ring && !draw_collected) {
+        gfx_frame_collect(&framer, draw_command[0] & 7, be16(draw_command + 1), draw_command + 3, draw_ring + 5);
+    }
+    ring_commit(draw_total);
+    after_display_copy = 0; /* note_framed, for a draw */
+    port_wg_quick.typed_commands++;
+    draw_ring = NULL;
+}
+
+/* A draw opened and not wanted after all (port_host.h): nothing of it was handed over. */
+void port_gx_draw_cancel(void)
+{
+    draw_ring = NULL;
+    draw_in_list = 0;
+}
+
+/* The pipe feeds the graphics processor again after a display list was recorded, and nothing has been written since:
+ * the typed way opened now, as record() and open_quick do at the next write, so that host code asking whether it may
+ * write the ring itself does not go the faithful way for want of one (the first model after each list recorded went
+ * so). SOAL_GX_REOPEN=0: not. */
+static __attribute__((noinline)) void typed_reopen(void)
+{
+    static int on = -1;
+    /* (while a list is recorded the link is off: that first) */
+    if (!(be16(CP_CONTROL) & 0x10) || typed_open || shown == 0xFFFFFFFFu || !started || !linked_once || direct <= 0 ||
+        pipe_count != pipe_start) return;
+    /* what came the quick way since the last write: into the list (the end of GXEndDisplayList's flush), counted as
+     * port_wg_write does; into the pipe, nothing */
+    if (!quick_list && port_wg_quick.at != pipe_bytes + pipe_count) return;
+    if (on < 0) on = port_setting_number("SOAL_GX_REOPEN", 1) != 0;
+    if (!on) return;
+    if (quick_list) list_written += (uint32_t)(port_wg_quick.at - quick_list);
+    list_ended();
+    open_quick();
+}
+
+/* A command of this program's own that host code writes whole (ninja_native.h): straight into the ring,
+ * where port_gx_draw_open would put a draw. */
+int port_gx_native_ready(void)
+{
+    if (!typed_open) typed_reopen();
+    return typed_open && port_wg_quick.typed && port_wg_quick.at == typed_bytes;
+}
+
+uint8_t *port_gx_native_open(uint32_t bytes)
+{
+    return port_gx_native_ready() ? ring_reserve(bytes) : NULL;
+}
+
+void port_gx_native_close(uint32_t bytes)
+{
+    ring_commit(bytes);
+    after_display_copy = 0; /* note_framed, for a draw */
+    port_wg_quick.typed_commands++;
+}
+
+/* Register writes that host code computed instead of making GX calls (port_gx_state.h): what typed_fast does for
+ * each, in one reservation of the ring. Only when the typed way is open with nothing in it and no mask write waits
+ * (framer_mask), as for the GX library's own writes there. */
+int port_gx_registers_ready(void)
+{
+    return port_gx_native_ready() && framer_mask == 0xFFFFFF;
+}
+
+/* (above, list_number) */
+uint32_t port_gx_memo_epoch(void)
+{
+    if (framer_mask != 0xFFFFFF) return 0xFFFFFFFFu;
+    if (typed_open && port_wg_quick.typed && port_wg_quick.at == typed_bytes) return list_epoch & 0x7FFFFFFFu;
+    if (!(be16(CP_CONTROL) & 0x10)) {
+        return started && linked_once && be32(PI_FIFO_WRITE) == shown ? 0x80000000u | (list_number & 0x7FFFFFFFu)
+                                                                        : 0xFFFFFFFFu;
+    }
+    return port_gx_native_ready() ? list_epoch & 0x7FFFFFFFu : 0xFFFFFFFFu;
+}
+
+int port_gx_register_file(unsigned int *bp, unsigned int *xf)
+{
+    unsigned i;
+
+    for (i = 0; i < 256; i++) bp[i] = threaded ? framer_bp[i] : gfx.bp[i];
+    for (i = 0; i < 0x80; i++) xf[i] = threaded ? framer_xf[0x800 + i] : gfx.xf_register[i];
+    return (be16(CP_CONTROL) & 0x10) != 0;
+}
+
+void port_gx_registers(const PortGxRegister *r, unsigned count)
+{
+    uint8_t *start, *to, word[4];
+    uint32_t bytes = 0;
+    unsigned i;
+
+    for (i = 0; i < count; i++) bytes += r[i].unit == 0x61 ? 5 : r[i].unit == 0x10 ? 9 : 6;
+    start = to = ring_reserve(bytes);
+    if (!start) port_fatal("GX: register writes larger than the ring");
+    for (i = 0; i < count; i++, r++) {
+        if (r->unit == 0x61) {
+            unsigned reg = r->value >> 24;
+            if (bp_same(reg, r->value & 0xFFFFFF)) {
+                port_wg_quick.dropped++;
+                continue;
+            }
+            framer_bp[reg] = r->value & 0xFFFFFF;
+            framer_bp_known[reg] = 1;
+            to[0] = 0x61;
+            put_be32(to + 1, r->value);
+            to += 5;
+        } else if (r->unit == 0x10) {
+            put_be32(word, r->value);
+            if (xf_same(r->address, word, 1)) {
+                port_wg_quick.dropped++;
+                continue;
+            }
+            to[0] = 0x10;
+            put_be32(to + 1, r->address);
+            memcpy(to + 5, word, 4);
+            to += 9;
+        } else {
+            unsigned reg = r->cp;
+            if (cp_same(reg, r->value)) {
+                port_wg_quick.dropped++;
+                continue;
+            }
+            switch (reg & 0xF0) {
+            case 0x50: framer.vcd_lo = r->value; break;
+            case 0x60: framer.vcd_hi = r->value; break;
+            case 0x70: framer.vat_a[reg & 7] = r->value; break;
+            case 0x80: framer.vat_b[reg & 7] = r->value; break;
+            case 0x90: framer.vat_c[reg & 7] = r->value; break;
+            case 0xA0: framer.array_base[reg & 15] = r->value; break;
+            case 0xB0: framer.array_stride[reg & 15] = r->value & 0xFF; break;
+            default: break;
+            }
+            to[0] = 0x08;
+            to[1] = (uint8_t)reg;
+            put_be32(to + 2, r->value);
+            to += 6;
+        }
+        port_wg_quick.typed_commands++;
+    }
+    if (to != start) {
+        ring_commit((uint32_t)(to - start));
+        after_display_copy = 0;
+    }
+}
+
+int port_gx_recording(void)
+{
+    return started && linked_once && !(be16(CP_CONTROL) & 0x10) && framer_mask == 0xFFFFFF;
+}
+
+/* GXFlush's 32 bytes of zeros push the console's write-gather pipe out to the graphics processor. While the pipe
+ * feeds the graphics processor here they are nothing but 32 commands to frame (some thousand a frame): left out
+ * (SOAL_GX_FLUSH_PADDING=1 keeps them). Written while a display list is recorded (or the pipe is redirected into
+ * memory), where they move the write pointer that gives the list's size. */
+int port_gx_flush_padding(void)
+{
+    static int on = -1;
+    if (!started || !linked_once || !(be16(CP_CONTROL) & 0x10)) return 1;
+    if (on < 0) on = port_setting_number("SOAL_GX_FLUSH_PADDING", 0) != 0;
+    return on;
+}
+
+/* A display list being recorded that only frame_command will read when it is called (the lists' own commands of
+ * ninja_native.h: NM_LIST_DRAW): the commands framed on the game thread as they are written. */
+int port_gx_list_natives(void)
+{
+    return threaded && direct > 0 && port_gx_recording();
+}
+
+void port_gx_registers_list(const PortGxRegister *r, unsigned count)
+{
+    uint8_t bytes[9 * 200], *to = bytes, *start = bytes;
+    unsigned i;
+
+    if (count > 200) port_fatal("GX: too many register writes for a display list");
+    /* straight into the list when the quick way leads there with room for all of them (open_quick) */
+    if (quick_list && !typed_open && port_wg_quick.room >= 9 * count) start = to = port_wg_quick.at;
+    for (i = 0; i < count; i++, r++) {
+        if (r->unit == 0x61) {
+            to[0] = 0x61;
+            put_be32(to + 1, r->value);
+            to += 5;
+        } else if (r->unit == 0x10) {
+            to[0] = 0x10;
+            put_be32(to + 1, r->address);
+            put_be32(to + 5, r->value);
+            to += 9;
+        } else {
+            to[0] = 0x08;
+            to[1] = r->cp;
+            put_be32(to + 2, r->value);
+            to += 6;
+        }
+    }
+    if (start != bytes) {
+        port_wg_quick.room -= (uint32_t)(to - start);
+        port_wg_quick.at = to;
+    } else if (to != bytes) {
+        port_wg_write(bytes, (int)(to - bytes));
+    }
 }
 
 static void wait_until_read(uint32_t count)

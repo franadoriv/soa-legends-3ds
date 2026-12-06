@@ -40,9 +40,9 @@ void GXInitLightAttnK(GXLightObj *lt_obj, f32 k0, f32 k1, f32 k2) {
 
 void GXGetLightAttnK(const GXLightObj *lt_obj, f32 *k0, f32 *k1, f32 *k2) {
   GXLightObjInt *obj = (GXLightObjInt *)lt_obj;
-  *k0 = obj->k0;
-  *k1 = obj->k1;
-  *k2 = obj->k2;
+  GX_OUT_F32(k0, obj->k0);
+  GX_OUT_F32(k1, obj->k1);
+  GX_OUT_F32(k2, obj->k2);
 }
 
 #define PI 3.14159265358979323846F
@@ -209,14 +209,35 @@ void GXInitSpecularDirHA(GXLightObj *lt_obj, f32 nx, f32 ny, f32 nz, f32 hx, f32
 
 void GXInitLightColor(GXLightObj *lt_obj, GXColor color) {
   GXLightObjInt *obj = (GXLightObjInt *)lt_obj;
-  obj->color = *(u32 *)(&color);
+  obj->color = GX_COLOR_U32(color);
 }
 
 void GXGetLightColor(const GXLightObj *lt_obj, GXColor *color) {
   GXLightObjInt *obj = (GXLightObjInt *)lt_obj;
-  *(u32 *)color = obj->color;
+  GX_SET_COLOR_U32(color, obj->color);
 }
 
+#ifdef PORT_GX_HOST
+/* The library as host code: the object is the host's (GXInitLight*), its color the console's word. */
+static inline void PushLight(const GXLightObjInt *lt_obj, void *dest) {
+  GX_WRITE_U32(0);
+  GX_WRITE_U32(0);
+  GX_WRITE_U32(0);
+  GX_WRITE_U32(lt_obj->color);
+  GX_WRITE_F32(lt_obj->a0);
+  GX_WRITE_F32(lt_obj->a1);
+  GX_WRITE_F32(lt_obj->a2);
+  GX_WRITE_F32(lt_obj->k0);
+  GX_WRITE_F32(lt_obj->k1);
+  GX_WRITE_F32(lt_obj->k2);
+  GX_WRITE_F32(lt_obj->px);
+  GX_WRITE_F32(lt_obj->py);
+  GX_WRITE_F32(lt_obj->pz);
+  GX_WRITE_F32(lt_obj->nx);
+  GX_WRITE_F32(lt_obj->ny);
+  GX_WRITE_F32(lt_obj->nz);
+}
+#else
 static inline void PushLight(const register GXLightObjInt *lt_obj, register void *dest) {
   register u32 zero, color;
   register f32 a0_a1, a2_k0, k1_k2;
@@ -246,6 +267,8 @@ static inline void PushLight(const register GXLightObjInt *lt_obj, register void
       }
 }
 
+#endif
+
 void GXLoadLightObjImm(GXLightObj *lt_obj, GXLightID light) {
   u32 addr;
   u32 idx;
@@ -268,16 +291,17 @@ void GXSetChanAmbColor(GXChannelID chan, GXColor amb_color) {
   u32 rgb;
   u32 colIdx;
 
+  GX_MATERIAL_WRITE();
   switch (chan) {
   case GX_COLOR0:
     reg = __GXData->ambColor[GX_COLOR0];
-    rgb = (*(u32 *)&amb_color) >> 8;
+    rgb = GX_COLOR_U32(amb_color) >> 8;
     SET_REG_FIELD(reg, 24, 8, rgb);
     colIdx = 0;
     break;
   case GX_COLOR1:
     reg = __GXData->ambColor[GX_COLOR1];
-    rgb = (*(u32 *)&amb_color) >> 8;
+    rgb = GX_COLOR_U32(amb_color) >> 8;
     SET_REG_FIELD(reg, 24, 8, rgb);
     colIdx = 1;
     break;
@@ -292,11 +316,11 @@ void GXSetChanAmbColor(GXChannelID chan, GXColor amb_color) {
     colIdx = 1;
     break;
   case GX_COLOR0A0:
-    reg = (*(u32 *)&amb_color);
+    reg = GX_COLOR_U32(amb_color);
     colIdx = 0;
     break;
   case GX_COLOR1A1:
-    reg = (*(u32 *)&amb_color);
+    reg = GX_COLOR_U32(amb_color);
     colIdx = 1;
     break;
   default:
@@ -314,16 +338,17 @@ void GXSetChanMatColor(GXChannelID chan, GXColor mat_color) {
   u32 rgb;
   u32 colIdx;
 
+  GX_MATERIAL_WRITE();
   switch (chan) {
   case GX_COLOR0:
     reg = __GXData->matColor[GX_COLOR0];
-    rgb = (*(u32 *)&mat_color) >> 8;
+    rgb = GX_COLOR_U32(mat_color) >> 8;
     SET_REG_FIELD(reg, 24, 8, rgb);
     colIdx = 0;
     break;
   case GX_COLOR1:
     reg = __GXData->matColor[GX_COLOR1];
-    rgb = (*(u32 *)&mat_color) >> 8;
+    rgb = GX_COLOR_U32(mat_color) >> 8;
     SET_REG_FIELD(reg, 24, 8, rgb);
     colIdx = 1;
     break;
@@ -338,11 +363,11 @@ void GXSetChanMatColor(GXChannelID chan, GXColor mat_color) {
     colIdx = 1;
     break;
   case GX_COLOR0A0:
-    reg = (*(u32 *)&mat_color);
+    reg = GX_COLOR_U32(mat_color);
     colIdx = 0;
     break;
   case GX_COLOR1A1:
-    reg = (*(u32 *)&mat_color);
+    reg = GX_COLOR_U32(mat_color);
     colIdx = 1;
     break;
   default:
@@ -357,6 +382,7 @@ void GXSetChanMatColor(GXChannelID chan, GXColor mat_color) {
 
 void GXSetNumChans(u8 nChans) {
 
+  GX_MATERIAL_WRITE();
   SET_REG_FIELD(__GXData->genMode, 3, 4, nChans);
   GX_WRITE_XF_REG(9, nChans);
   __GXData->dirtyState |= 4;
@@ -367,6 +393,7 @@ void GXSetChanCtrl(GXChannelID chan, GXBool enable, GXColorSrc amb_src, GXColorS
   u32 reg;
   u32 idx;
 
+  GX_MATERIAL_WRITE();
   idx = chan & 0x3;
   reg = 0;
   SET_REG_FIELD(reg, 1, 1, enable);

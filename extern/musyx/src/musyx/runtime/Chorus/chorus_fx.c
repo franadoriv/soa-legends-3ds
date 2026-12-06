@@ -678,7 +678,16 @@ void sndAuxCallbackChorus(u8 reason, SND_AUX_INFO* info, void* user) {
   }
 }
 
+#ifdef PORT_GUEST
+/* The port's sound thread may be running an effect (port/host/sound.c): it finishes first. */
+extern void port_sound_quiet(void);
+#define QUIET() port_sound_quiet()
+#else
+#define QUIET()
+#endif
+
 bool sndAuxCallbackUpdateSettingsChorus(SND_AUX_CHORUS* ch) {
+  QUIET();
   ch->work.currentPosHi = 0x140 - ((ch->baseDelay - 5) << 5);
   ch->work.currentPosLo = 0;
   ch->work.currentPosHi = (ch->work.currentPosHi + (ch->work.currentLast - 1) * 0xa0) % 0x1e0;
@@ -694,6 +703,7 @@ bool sndAuxCallbackPrepareChorus(SND_AUX_CHORUS* chorus) {
   s32* lastRight;
   s32* lastSur;
 
+  QUIET();
   chorus->work.lastLeft[0] = (s32*)salMalloc(0x1680);
 
   if (chorus->work.lastLeft[0] != NULL) {
@@ -727,6 +737,7 @@ bool sndAuxCallbackPrepareChorus(SND_AUX_CHORUS* chorus) {
 }
 
 bool sndAuxCallbackShutdownChorus(SND_AUX_CHORUS* ch) {
+  QUIET();
   salFree(ch->work.lastLeft[0]);
   return TRUE;
 }

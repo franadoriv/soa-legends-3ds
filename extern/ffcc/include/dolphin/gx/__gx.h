@@ -11,6 +11,15 @@ extern "C" {
 
 // FIFO WRITE
 
+#ifdef PORT_GX_HOST
+/* The library compiled as host code (port/include/port_gx_host.h). */
+#define GX_WRITE_U8(ub) port_gx_put8((u8)(ub))
+#define GX_WRITE_U16(us) port_gx_put16((u16)(us))
+#define GX_WRITE_U32(ui) port_gx_put32((u32)(ui))
+#define GX_WRITE_F32(f) port_gx_putf((f32)(f));
+/* A matrix element read from the caller's (guest) memory. */
+#define GX_GUEST_F32(x) port_gx_guestf(&(x))
+#else
 #define GX_WRITE_U8(ub)     \
     GXWGFifo.u8 = (u8)(ub)
 
@@ -22,6 +31,8 @@ extern "C" {
 
 #define GX_WRITE_F32(f)     \
    GXWGFifo.f32 = (f32)(f);
+#define GX_GUEST_F32(x) (x)
+#endif
 
 
 // REG VERIF
@@ -360,6 +371,16 @@ extern const f32 GXIndTexMtxScale1024[2];
 extern GXBool __GXinBegin;
 // #endif
 
+#ifdef PORT_GX_HOST
+#define GX_GET_MEM_REG(offset) port_gx_hw_get16(0xCC004000u + 2 * (offset))
+#define GX_GET_CP_REG(offset)  port_gx_hw_get16(0xCC000000u + 2 * (offset))
+#define GX_GET_PE_REG(offset)  port_gx_hw_get16(0xCC001000u + 2 * (offset))
+#define GX_GET_PI_REG(offset)  port_gx_hw_get32(0xCC003000u + 4 * (offset))
+#define GX_SET_MEM_REG(offset, val) port_gx_hw_set16(0xCC004000u + 2 * (offset), (u16)(val))
+#define GX_SET_CP_REG(offset, val)  port_gx_hw_set16(0xCC000000u + 2 * (offset), (u16)(val))
+#define GX_SET_PE_REG(offset, val)  port_gx_hw_set16(0xCC001000u + 2 * (offset), (u16)(val))
+#define GX_SET_PI_REG(offset, val)  port_gx_hw_set32(0xCC003000u + 4 * (offset), (u32)(val))
+#else
 #define GX_GET_MEM_REG(offset) (*(volatile u16*)((volatile u16*)(__memReg) + (offset)))
 #define GX_GET_CP_REG(offset)  (*(volatile u16*)((volatile u16*)(__cpReg) + (offset)))
 #define GX_GET_PE_REG(offset)  (*(volatile u16*)((volatile u16*)(__peReg) + (offset)))
@@ -369,6 +390,7 @@ extern GXBool __GXinBegin;
 #define GX_SET_CP_REG(offset, val)  (*(volatile u16*)((volatile u16*)(__cpReg) + (offset)) = val)
 #define GX_SET_PE_REG(offset, val)  (*(volatile u16*)((volatile u16*)(__peReg) + (offset)) = val)
 #define GX_SET_PI_REG(offset, val)  (*(volatile u32*)((volatile u32*)(__piReg) + (offset)) = val)
+#endif
 
 /* GXMisc */
 void __GXBypass(u32 reg);

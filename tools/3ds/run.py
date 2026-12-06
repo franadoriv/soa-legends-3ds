@@ -68,6 +68,26 @@ def all_disc_files():
     return {path.relative_to(DISC) for path in (DISC / "files").rglob("*") if path.is_file()} |         {Path("sys/main.dol"), Path("sys/boot.bin")}
 
 
+SPLIT_BUCKETS, SPLIT_LARGE = 64, 128  # as sys_3ds.c
+
+
+def split_bucket(name):
+    """sys_3ds.c's split_bucket: FNV-1a of the name in lower case."""
+    value = 2166136261
+    for byte in name.lower().encode():
+        value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
+    return value % SPLIT_BUCKETS
+
+
+def sd_path(path):
+    """Where a disc file goes on the SD card: the files of the disc's large folders (more than SPLIT_LARGE
+    entries) in files-split/FOLDER/NN, as the program looks for them (sys_3ds.c, SOAL_DISC_SPLIT)."""
+    parts = path.parts
+    if len(parts) == 3 and parts[0] == "files" and len(list((DISC / "files" / parts[1]).iterdir())) > SPLIT_LARGE:
+        return "files-split/%s/%02d/%s" % (parts[1].lower(), split_bucket(parts[2]), parts[2])
+    return path.as_posix()
+
+
 def upload(server, everything=False):
     """Put the disc files on the console's SD card, in sdmc:/3ds/soal/disc, through an FTP server running
     there (ftpd); a file already there with the same size is left alone."""
@@ -79,7 +99,7 @@ def upload(server, everything=False):
     sent = skipped = 0
     for path in sorted(all_disc_files() if everything else disc_files()):
         source = DISC / path
-        target = "/3ds/soal/disc/" + path.as_posix()
+        target = "/3ds/soal/disc/" + (path.as_posix() if source.is_dir() else sd_path(path))
         if source.is_dir():
             parts = target.strip("/").split("/")
         else:

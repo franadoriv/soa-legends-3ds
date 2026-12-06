@@ -3,25 +3,55 @@
  * The originals are hand-written assembly (extern/sdk/dolphin/mtx); the port's source filter removes
  * them. Where the SDK ships a C twin (C_MTX...), the PS name forwards to it; the vector routines have
  * none in this SDK revision and are written out. [I] Results can differ from the console's in the
- * last bits: the assembly rounds through fused multiply-adds and reciprocal estimates. */
+ * last bits: the assembly rounds through fused multiply-adds and reciprocal estimates.
+ *
+ * The routines the game calls most, the C ones of the SDK included (this file's take the place of those of
+ * extern/sdk/dolphin/mtx/mtx.c), are host code: port/host/mtx_native.c, the same arithmetic. */
 #include <dolphin/mtx.h>
 #include <math.h>
 
-void PSMTXIdentity(Mtx m) { C_MTXIdentity(m); }
-void PSMTXCopy(const Mtx src, Mtx dst) { C_MTXCopy(src, dst); }
-void PSMTXConcat(const Mtx a, const Mtx b, Mtx ab) { C_MTXConcat(a, b, ab); }
-void PSMTXConcatArray(const Mtx a, const Mtx *src, Mtx *dst, u32 count) { C_MTXConcatArray(a, src, dst, count); }
+void port_mtx_identity(void *m);
+void port_mtx_copy(const void *src, void *dst);
+void port_mtx_concat(const void *a, const void *b, void *ab);
+void port_mtx_concat_array(const void *a, const void *src, void *dst, u32 count);
+u32 port_mtx_inverse(const void *src, void *inv);
+void port_mtx_rot_trig(void *m, int axis, f32 s, f32 c);
+void port_mtx_rot_rad(void *m, int axis, f32 radians);
+void port_mtx_trans(void *m, f32 x, f32 y, f32 z);
+void port_mtx_trans_apply(const void *src, void *dst, f32 x, f32 y, f32 z);
+void port_mtx_scale(void *m, f32 x, f32 y, f32 z);
+void port_mtx_scale_apply(const void *src, void *dst, f32 x, f32 y, f32 z);
+void port_mtx_quat(void *m, const void *q);
+void port_mtx_mult_vec(const void *m, const void *src, void *dst, u32 count, int translate);
+
+void C_MTXIdentity(Mtx m) { port_mtx_identity(m); }
+void C_MTXCopy(const Mtx src, Mtx dst) { port_mtx_copy(src, dst); }
+void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) { port_mtx_concat(a, b, ab); }
+void C_MTXConcatArray(const Mtx a, const Mtx *src, Mtx *dst, u32 count) { port_mtx_concat_array(a, src, dst, count); }
+u32 C_MTXInverse(const Mtx src, Mtx inverse) { return port_mtx_inverse(src, inverse); }
+void C_MTXRotTrig(Mtx m, char axis, f32 sine, f32 cosine) { port_mtx_rot_trig(m, axis, sine, cosine); }
+void C_MTXRotRad(Mtx m, char axis, f32 radians) { port_mtx_rot_rad(m, axis, radians); }
+void C_MTXTrans(Mtx m, f32 x, f32 y, f32 z) { port_mtx_trans(m, x, y, z); }
+void C_MTXTransApply(const Mtx src, Mtx dst, f32 x, f32 y, f32 z) { port_mtx_trans_apply(src, dst, x, y, z); }
+void C_MTXScale(Mtx m, f32 x, f32 y, f32 z) { port_mtx_scale(m, x, y, z); }
+void C_MTXScaleApply(const Mtx src, Mtx dst, f32 x, f32 y, f32 z) { port_mtx_scale_apply(src, dst, x, y, z); }
+void C_MTXQuat(Mtx m, const Quaternion *q) { port_mtx_quat(m, q); }
+
+void PSMTXIdentity(Mtx m) { port_mtx_identity(m); }
+void PSMTXCopy(const Mtx src, Mtx dst) { port_mtx_copy(src, dst); }
+void PSMTXConcat(const Mtx a, const Mtx b, Mtx ab) { port_mtx_concat(a, b, ab); }
+void PSMTXConcatArray(const Mtx a, const Mtx *src, Mtx *dst, u32 count) { port_mtx_concat_array(a, src, dst, count); }
 void PSMTXTranspose(const Mtx src, Mtx transposed) { C_MTXTranspose(src, transposed); }
-u32 PSMTXInverse(const Mtx src, Mtx inverse) { return C_MTXInverse(src, inverse); }
+u32 PSMTXInverse(const Mtx src, Mtx inverse) { return port_mtx_inverse(src, inverse); }
 u32 PSMTXInvXpose(const Mtx src, Mtx result) { return C_MTXInvXpose(src, result); }
-void PSMTXQuat(Mtx m, const Quaternion *q) { C_MTXQuat(m, q); }
+void PSMTXQuat(Mtx m, const Quaternion *q) { port_mtx_quat(m, q); }
 void PSMTXReflect(Mtx m, const Vec *p, const Vec *n) { C_MTXReflect(m, p, n); }
-void PSMTXTrans(Mtx m, f32 x, f32 y, f32 z) { C_MTXTrans(m, x, y, z); }
-void PSMTXTransApply(const Mtx src, Mtx dst, f32 x, f32 y, f32 z) { C_MTXTransApply(src, dst, x, y, z); }
-void PSMTXScale(Mtx m, f32 x, f32 y, f32 z) { C_MTXScale(m, x, y, z); }
-void PSMTXScaleApply(const Mtx src, Mtx dst, f32 x, f32 y, f32 z) { C_MTXScaleApply(src, dst, x, y, z); }
-void PSMTXRotRad(Mtx m, char axis, f32 radians) { C_MTXRotRad(m, axis, radians); }
-void PSMTXRotTrig(Mtx m, char axis, f32 sine, f32 cosine) { C_MTXRotTrig(m, axis, sine, cosine); }
+void PSMTXTrans(Mtx m, f32 x, f32 y, f32 z) { port_mtx_trans(m, x, y, z); }
+void PSMTXTransApply(const Mtx src, Mtx dst, f32 x, f32 y, f32 z) { port_mtx_trans_apply(src, dst, x, y, z); }
+void PSMTXScale(Mtx m, f32 x, f32 y, f32 z) { port_mtx_scale(m, x, y, z); }
+void PSMTXScaleApply(const Mtx src, Mtx dst, f32 x, f32 y, f32 z) { port_mtx_scale_apply(src, dst, x, y, z); }
+void PSMTXRotRad(Mtx m, char axis, f32 radians) { port_mtx_rot_rad(m, axis, radians); }
+void PSMTXRotTrig(Mtx m, char axis, f32 sine, f32 cosine) { port_mtx_rot_trig(m, axis, sine, cosine); }
 void PSMTXRotAxisRad(Mtx m, const Vec *axis, f32 radians) { C_MTXRotAxisRad(m, axis, radians); }
 
 void PSMTX44Copy(const Mtx44 src, Mtx44 dst)
@@ -35,32 +65,12 @@ void PSMTX44Copy(const Mtx44 src, Mtx44 dst)
 
 /* Matrix times vector; the SR forms leave the translation column out. Source and destination may be
  * the same object. */
-void PSMTXMultVec(const Mtx m, const Vec *src, Vec *dst)
-{
-    f32 x = src->x, y = src->y, z = src->z;
-    dst->x = m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3];
-    dst->y = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3];
-    dst->z = m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3];
-}
-
-void PSMTXMultVecArray(const Mtx m, const Vec *src, Vec *dst, u32 count)
-{
-    u32 i;
-    for (i = 0; i < count; i++) PSMTXMultVec(m, &src[i], &dst[i]);
-}
-
-void PSMTXMultVecSR(const Mtx m, const Vec *src, Vec *dst)
-{
-    f32 x = src->x, y = src->y, z = src->z;
-    dst->x = m[0][0] * x + m[0][1] * y + m[0][2] * z;
-    dst->y = m[1][0] * x + m[1][1] * y + m[1][2] * z;
-    dst->z = m[2][0] * x + m[2][1] * y + m[2][2] * z;
-}
-
+void PSMTXMultVec(const Mtx m, const Vec *src, Vec *dst) { port_mtx_mult_vec(m, src, dst, 1, 1); }
+void PSMTXMultVecArray(const Mtx m, const Vec *src, Vec *dst, u32 count) { port_mtx_mult_vec(m, src, dst, count, 1); }
+void PSMTXMultVecSR(const Mtx m, const Vec *src, Vec *dst) { port_mtx_mult_vec(m, src, dst, 1, 0); }
 void PSMTXMultVecArraySR(const Mtx m, const Vec *src, Vec *dst, u32 count)
 {
-    u32 i;
-    for (i = 0; i < count; i++) PSMTXMultVecSR(m, &src[i], &dst[i]);
+    port_mtx_mult_vec(m, src, dst, count, 0);
 }
 
 void PSVECAdd(const Vec *a, const Vec *b, Vec *sum)

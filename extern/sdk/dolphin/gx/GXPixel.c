@@ -193,6 +193,7 @@ void GXSetZMode(GXBool compare_enable, GXCompare func, GXBool update_enable) {
 
 void GXSetZCompLoc(GXBool before_tex) {
 
+  GX_MATERIAL_WRITE();
   SET_REG_FIELD(__GXData->peCtrl, 1, 6, before_tex);
   GX_WRITE_RAS_REG(__GXData->peCtrl);
   __GXData->bpSentNot = 0;

@@ -355,6 +355,14 @@ static inline u32 __GXReadCPCounterU32(u32 regAddrL, u32 regAddrH) {
   u32 ctrH1;
   u32 ctrL;
 
+#ifdef PORT_GX_HOST
+  ctrH0 = GX_GET_CP_REG(regAddrH);
+  do {
+    ctrH1 = ctrH0;
+    ctrL = GX_GET_CP_REG(regAddrL);
+    ctrH0 = GX_GET_CP_REG(regAddrH);
+  } while (ctrH0 != ctrH1);
+#else
   regH = &GX_GET_CP_REG(regAddrH);
   ctrH0 = *regH;
   regL = &GX_GET_CP_REG(regAddrL);
@@ -363,15 +371,16 @@ static inline u32 __GXReadCPCounterU32(u32 regAddrL, u32 regAddrH) {
     ctrL = *regL;
     ctrH0 = *regH;
   } while (ctrH0 != ctrH1);
+#endif
 
   return (ctrH0 << 16) | ctrL;
 }
 
 #pragma scheduling off
 void GXReadXfRasMetric(u32* xf_wait_in, u32* xf_wait_out, u32* ras_busy, u32* clocks) {
-  *ras_busy = __GXReadCPCounterU32(32, 33);
-  *clocks = __GXReadCPCounterU32(34, 35);
-  *xf_wait_in = __GXReadCPCounterU32(36, 37);
-  *xf_wait_out = __GXReadCPCounterU32(38, 39);
+  GX_OUT_U32(ras_busy, __GXReadCPCounterU32(32, 33));
+  GX_OUT_U32(clocks, __GXReadCPCounterU32(34, 35));
+  GX_OUT_U32(xf_wait_in, __GXReadCPCounterU32(36, 37));
+  GX_OUT_U32(xf_wait_out, __GXReadCPCounterU32(38, 39));
 }
 #pragma scheduling reset

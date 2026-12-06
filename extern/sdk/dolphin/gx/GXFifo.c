@@ -272,6 +272,7 @@ void GXGetFifoPtrs(GXFifoObj *fifo, void **readPtr, void **writePtr) {
   *writePtr = realFifo->wrPtr;
 }
 
+#ifndef PORT_GX_HOST /* the port's: port/host/gfx_fifo.c */
 void GXGetGPStatus(GXBool *overhi, GXBool *underlow, GXBool *readIdle, GXBool *cmdIdle,
                    GXBool *brkpt) {
   __GXData->cpStatus = GX_GET_CP_REG(0);
@@ -281,6 +282,7 @@ void GXGetGPStatus(GXBool *overhi, GXBool *underlow, GXBool *readIdle, GXBool *c
   *cmdIdle = (int)GET_REG_FIELD(__GXData->cpStatus, 1, 3);
   *brkpt = (int)GET_REG_FIELD(__GXData->cpStatus, 1, 4);
 }
+#endif
 
 void *GXGetFifoBase(const GXFifoObj *obj) {
   __GXFifoObj *realFifo = (__GXFifoObj *)obj;

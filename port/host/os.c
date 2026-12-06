@@ -80,8 +80,11 @@ uint32_t OSGetConsoleSimulatedMemSize(void) { return GUEST_RAM_SIZE; }
 /* Events the console delivers by interrupt (an audio block finished, the sound processor is done).
  * They wait in a queue and run, in order and never nested, at the first moment the game has
  * interrupts enabled: when it enables them, or at a retrace. A handler runs with interrupts off, as
- * an interrupt handler does. */
+ * an interrupt handler does. While the sound thread mixes a list (sound.c), they wait for it to be done,
+ * as on the console its interrupt comes long before the next one; the game's thread waits for that only
+ * when many have piled up. */
 #define EVENT_LIMIT 64
+#define EVENTS_HELD 24
 static void (*events[EVENT_LIMIT])(void);
 static int event_count, delivering;
 
@@ -107,8 +110,10 @@ void port_deliver(void)
     if (delivering || !interrupts) return;
     delivering = 1;
     while (event_count) {
-        void (*handler)(void) = events[0];
+        void (*handler)(void);
         int i;
+        if (port_sound_busy && !port_sound_settle(event_count >= EVENTS_HELD)) break;
+        handler = events[0];
         for (i = 1; i < event_count; i++) events[i - 1] = events[i];
         event_count--;
         interrupts = 0;
@@ -187,12 +192,14 @@ void OSFatal(uint32_t foreground, uint32_t background, const char *message)
     port_fatal("OSFatal: %s", message);
 }
 
-/* Cache control has nothing to do here. */
-void DCFlushRange(void *address, uint32_t size) { (void)address; (void)size; }
-void DCInvalidateRange(void *address, uint32_t size) { (void)address; (void)size; }
-void DCStoreRange(void *address, uint32_t size) { (void)address; (void)size; }
-void DCStoreRangeNoSync(void *address, uint32_t size) { (void)address; (void)size; }
-void DCFlushRangeNoSync(void *address, uint32_t size) { (void)address; (void)size; }
+/* Cache control has nothing to do here, but data the game stores for the GPU may be a model it rewrote in
+ * place (texture coordinates, morphs), whose kept meshes must be made again (ninja_native.c). */
+void port_nm_dirty(const void *address, uint32_t size);
+void DCFlushRange(void *address, uint32_t size) { port_nm_dirty(address, size); }
+void DCInvalidateRange(void *address, uint32_t size) { port_nm_dirty(address, size); }
+void DCStoreRange(void *address, uint32_t size) { port_nm_dirty(address, size); }
+void DCStoreRangeNoSync(void *address, uint32_t size) { port_nm_dirty(address, size); }
+void DCFlushRangeNoSync(void *address, uint32_t size) { port_nm_dirty(address, size); }
 void PPCSync(void) {}
 
 /* Runtime helper the original compiler calls for double -> unsigned int. */

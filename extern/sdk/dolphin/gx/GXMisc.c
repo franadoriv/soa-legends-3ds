@@ -31,10 +31,19 @@ void GXSetMisc(GXMiscToken token, u32 val) {
   }
 }
 
+#ifdef PORT_GX_HOST
+int port_gx_flush_padding(void); /* gfx_fifo.c */
+#endif
+
 void GXFlush(void) {
   if (__GXData->dirtyState) {
     __GXSetDirtyState();
   }
+#ifdef PORT_GX_HOST
+  if (!port_gx_flush_padding()) {
+    return;
+  }
+#endif
   GX_WRITE_U32(0);
   GX_WRITE_U32(0);
   GX_WRITE_U32(0);
@@ -90,10 +99,12 @@ void GXSetDrawSync(u16 token) {
   __GXData->bpSentNot = 0;
 }
 
+#ifndef PORT_GX_HOST /* the port's: port/host/gfx_fifo.c */
 u16 GXReadDrawSync(void) {
   u16 token = GX_GET_PE_REG(7);
   return token;
 }
+#endif
 
 void GXSetDrawDone(void) {
   u32 reg;
@@ -107,6 +118,7 @@ void GXSetDrawDone(void) {
   OSRestoreInterrupts(enabled);
 }
 
+#ifndef PORT_GX_HOST /* the port's: port/host/gfx_fifo.c */
 void GXWaitDrawDone(void) {
   BOOL interrupts;
   interrupts = OSDisableInterrupts();
@@ -116,6 +128,7 @@ void GXWaitDrawDone(void) {
 
   OSRestoreInterrupts(interrupts);
 }
+#endif
 
 void GXDrawDone(void) {
   GXSetDrawDone();
@@ -205,6 +218,7 @@ void GXPokeZMode(GXBool compare_enable, GXCompare func, GXBool update_enable) {
   GX_SET_PE_REG(0, reg);
 }
 
+#ifndef PORT_GX_HOST /* the port's: port/host/gfx_fifo.c */
 void GXPeekZ(u16 x, u16 y, u32 *z) {
   u32 addr = (u32)OSPhysicalToUncached(0x08000000);
 
@@ -213,6 +227,7 @@ void GXPeekZ(u16 x, u16 y, u32 *z) {
   SET_REG_FIELD(addr, 2, 22, 0);
   *z = *(u32 *)addr;
 }
+#endif
 
 GXDrawSyncCallback GXSetDrawSyncCallback(GXDrawSyncCallback callback) {
   GXDrawSyncCallback prevCB;

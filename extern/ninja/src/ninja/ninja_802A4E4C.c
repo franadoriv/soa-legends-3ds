@@ -8,6 +8,13 @@
  * `opt_propagation off` fits equally well. */
 #pragma opt_dead_assignments off
 
+#ifdef PORT_GUEST
+/* fn_802A52C4's strips in host code (port/host/ninja_fast.c, SOAL_NINJA_STRIPS), as fn_802A49F4's. */
+extern int port_ninja_strips(void);
+extern s16* port_ninja_strip_set_colour(u32 format, u32 strips, s16* p, NjPosNrmCol* v, u32 skip, s32 flip);
+extern u32 port_ninja_strip_result(void);
+#endif
+
 void fn_802A4E4C(s16* p, NjPosNrmCol* v, u32 hdr, s32 side) {
     s32 len;
     s32 total;
@@ -166,6 +173,25 @@ void fn_802A52C4(s16* p, NjPosNrmCol* v, s32 hdr, s32 side, f32 scale) {
         GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
         GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_TEX0, GX_TEX_ST, GX_S16, 10);
     }
+#ifdef PORT_GUEST
+    /* The whole set as one strip (port/host/ninja_fast.c): the culling of the strips of positive length, the
+     * others turned round, then the culling the last strip left. */
+    if (port_ninja_strips()) {
+        u32 front = lbl_803008C0[side][lbl_80347E20], back = lbl_80300898[side][lbl_80347E20];
+        s32 flip = front != back;
+        u32 drawn;
+        if (!flip || ((front ^ back) == 3 && front != 0 && back != 0)) {
+            GXSetCullMode(front);
+            if (port_ninja_strip_set_colour(fmt, hdr, p, v, nuv, flip)) {
+                drawn = port_ninja_strip_result();
+                if ((drawn >> 31) && flip) GXSetCullMode(back);
+                lbl_80347EF0 += drawn & 0x7FFFFFFF;
+                return;
+            }
+            cull = front;
+        }
+    }
+#endif
     do {
         len = *p++;
         if (len < 0) {

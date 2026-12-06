@@ -8,7 +8,9 @@
 ;   channel the combiners read, as gfx_draw.c's transform() and light_channel() do them, with at most six
 ;   lights that share the colour's and the alpha's channel controls (gfx_pica.c decides which draws can).
 ;
-; The texture coordinates of the three units go through as the CPU made them.
+; The texture coordinates of the three units go through as the CPU made them, or (fromuv) are made here from the
+; first: a batch of Ninja's kept in the GPU's memory (gfx_pica.c, kept meshes) gives its model's coordinate, and
+; each unit's s and t are rows over (u, v, 0, 1) with the texture matrix, the unit's scale and the flip folded in.
 
 .fvec projection[4]                       ; the console's clip space to the PICA's
 .fvec final[4]                            ; view space to the PICA's clip space: projection x the console's
@@ -20,8 +22,10 @@
 .fvec litmask                             ; 1 for the components whose control has lighting on
 .fvec dsel                                ; the diffuse function: N.L, max(N.L, 0), 1 (one of them is 1)
 .fvec spot                                ; x: 1 attenuation by the angle to the axis and the distance, 0 specular
+.fvec texgen[6]                           ; fromuv: each unit's s and t rows
 .ivec lights                              ; the lights: count - 1, 0, 1
 .bool anylight
+.bool fromuv
 
 .constf k(0.0, 1.0, 0.003921569, 0.0000153787)  ; 0, 1, 1/255, 1/65025
 .constf k2(1e18, 255.0, 0.5, 0.0)
@@ -49,9 +53,22 @@
 		dp4 outpos.w, projection[3], inpos
 		mul outclr, k.zzzz, inclr
 	.end
-	mov outtc0, intc0
-	mov outtc1, intc12
-	mov outtc2, intc12.zwzw
+	ifu fromuv
+		; whole output registers: with only x and y written here, the GPU stopped at the first draw of a kept mesh
+		dp4 r0.x, texgen[0], intc0
+		dp4 r0.y, texgen[1], intc0
+		dp4 r0.z, texgen[2], intc0
+		dp4 r0.w, texgen[3], intc0
+		dp4 r1.x, texgen[4], intc0
+		dp4 r1.y, texgen[5], intc0
+		mov outtc0, r0
+		mov outtc1, r0.zwzw
+		mov outtc2, r1.xyxy
+	.else
+		mov outtc0, intc0
+		mov outtc1, intc12
+		mov outtc2, intc12.zwzw
+	.end
 	end
 .end
 

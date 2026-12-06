@@ -112,6 +112,7 @@ static inline void SETVCDATTR(GXAttr Attr, GXAttrType Type) {
 }
 
 void GXSetVtxDesc(GXAttr attr, GXAttrType type) {
+  GX_VERTEX_WRITE();
   SETVCDATTR(attr, type);
 
   if (__GXData->hasNrms || __GXData->hasBiNrms) {
@@ -124,6 +125,7 @@ void GXSetVtxDesc(GXAttr attr, GXAttrType type) {
 }
 
 void GXSetVtxDescv(GXVtxDescList *attrPtr) {
+  GX_VERTEX_WRITE();
   while (attrPtr->attr != GX_VA_NULL) {
     SETVCDATTR(attrPtr->attr, attrPtr->type);
     attrPtr++;
@@ -195,6 +197,7 @@ void __GXCalculateVLim(void) {
 
 void GXClearVtxDesc(void) {
 
+  GX_VERTEX_WRITE();
   __GXData->vcdLo = 0;
   SET_REG_FIELD(__GXData->vcdLo, 2, 9, 1);
   __GXData->vcdHi = 0;
@@ -278,6 +281,7 @@ void GXSetVtxAttrFmt(GXVtxFmt vtxfmt, GXAttr attr, GXCompCnt cnt, GXCompType typ
   u32 *vb;
   u32 *vc;
 
+  GX_VERTEX_WRITE();
   va = &__GXData->vatA[vtxfmt];
   vb = &__GXData->vatB[vtxfmt];
   vc = &__GXData->vatC[vtxfmt];
@@ -292,6 +296,7 @@ void GXSetVtxAttrFmtv(GXVtxFmt vtxfmt, const GXVtxAttrFmtList *list) {
   u32 *vb;
   u32 *vc;
 
+  GX_VERTEX_WRITE();
   va = &__GXData->vatA[vtxfmt];
   vb = &__GXData->vatB[vtxfmt];
   vc = &__GXData->vatC[vtxfmt];
@@ -355,6 +360,7 @@ void GXSetTexCoordGen2(GXTexCoordID dst_coord, GXTexGenType func, GXTexGenSrc sr
   u32 form;
   GXAttr mtxIdAttr;
 
+  GX_MATERIAL_WRITE();
   form = 0;
   row = 5;
   switch (src_param) {
@@ -513,6 +519,7 @@ void GXSetTexCoordGen2(GXTexCoordID dst_coord, GXTexGenType func, GXTexGenSrc sr
 
 void GXSetNumTexGens(u8 nTexGens) {
 
+  GX_MATERIAL_WRITE();
   SET_REG_FIELD(__GXData->genMode, 4, 0, nTexGens);
   GX_WRITE_XF_REG(0x3F, nTexGens);
   __GXData->dirtyState |= 4;

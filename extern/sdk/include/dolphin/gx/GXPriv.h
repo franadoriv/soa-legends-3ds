@@ -27,8 +27,36 @@ typedef struct GXLightObjInt {
 
 volatile PPCWGPipe __GXWGFifo AT_ADDRESS(GX_FIFO_ADDR);
 
+#ifdef PORT_GX_HOST
+/* The library compiled as host code (port/include/port_gx_host.h). */
+#define GX_WRITE_U8(v) port_gx_put8((u8)(v))
+#define GX_WRITE_U32(v) port_gx_put32((u32)(v))
+/* A GXColor read as one word: the console's (big-endian) word. */
+#define GX_COLOR_U32(c) port_gx_guest32(&(c))
+#define GX_SET_COLOR_U32(p, v) port_gx_put_guest32((p), (v))
+/* A result returned through a pointer into the caller's (guest) memory. */
+#define GX_OUT_U32(p, v) port_gx_put_guest32((p), (u32)(v))
+#define GX_OUT_F32(p, v) port_gx_put_guestf((p), (f32)(v))
+/* Counted in every setter of a register a Ninja strip material sets, and of the vertex descriptor and formats
+ * (ninja_native.c, the material and vertex format memos). */
+extern unsigned int port_gx_material_writes;
+extern unsigned int port_gx_vertex_writes;
+extern unsigned int port_gx_texture_loads; /* GXLoadTexObjPreLoaded, GXLoadTlut (nm_state.c, the walk's texture memo) */
+#define GX_TEXTURE_LOAD() (port_gx_texture_loads++)
+extern int port_gx_setters_counted; /* set by GXInit: the setters count */
+#define GX_MATERIAL_WRITE() (port_gx_material_writes++)
+#define GX_VERTEX_WRITE() (port_gx_vertex_writes++)
+#else
+#define GX_MATERIAL_WRITE() ((void)0)
+#define GX_VERTEX_WRITE() ((void)0)
+#define GX_TEXTURE_LOAD() ((void)0)
 #define GX_WRITE_U8(v) (__GXWGFifo.u8 = (u8)(v))
 #define GX_WRITE_U32(v) (__GXWGFifo.u32 = (u32)(v))
+#define GX_COLOR_U32(c) (*(u32 *)&(c))
+#define GX_SET_COLOR_U32(p, v) (*(u32 *)(p) = (v))
+#define GX_OUT_U32(p, v) (*(p) = (v))
+#define GX_OUT_F32(p, v) (*(p) = (v))
+#endif
 
 typedef struct __GXData_struct {
   u16 vNumNot;
@@ -133,8 +161,13 @@ extern void* __cpReg;
 extern void* __peReg;
 extern void* __memReg;
 
+#ifdef PORT_GX_HOST
+#define GX_WRITE_U16(v) port_gx_put16((u16)(v))
+#define GX_WRITE_F32(v) port_gx_putf((f32)(v))
+#else
 #define GX_WRITE_U16(v) (__GXWGFifo.u16 = (u16)(v))
 #define GX_WRITE_F32(v) (__GXWGFifo.f32 = (f32)(v))
+#endif
 #define GX_WRITE_RAS_REG(v) GX_WRITE_RA_REG(v)
 
 #define SET_REG_FIELD(reg, size, shift, val)                                                       \
@@ -166,6 +199,17 @@ extern void* __memReg;
 #define GX_WRITE_SOME_REG3(command, address, value, index)                                         \
   GX_WRITE_SOME_REG4(command, address, value, index)
 
+#ifdef PORT_GX_HOST
+/* The registers at the console's addresses, big-endian, as guest code and port/host/gfx_fifo.c see them. */
+#define GX_GET_MEM_REG(offset) port_gx_hw_get16(0xCC004000u + 2 * (offset))
+#define GX_GET_CP_REG(offset) port_gx_hw_get16(0xCC000000u + 2 * (offset))
+#define GX_GET_PE_REG(offset) port_gx_hw_get16(0xCC001000u + 2 * (offset))
+#define GX_GET_PI_REG(offset) port_gx_hw_get32(0xCC003000u + 4 * (offset))
+#define GX_SET_MEM_REG(offset, value) port_gx_hw_set16(0xCC004000u + 2 * (offset), (u16)(value))
+#define GX_SET_CP_REG(offset, value) port_gx_hw_set16(0xCC000000u + 2 * (offset), (u16)(value))
+#define GX_SET_PE_REG(offset, value) port_gx_hw_set16(0xCC001000u + 2 * (offset), (u16)(value))
+#define GX_SET_PI_REG(offset, value) port_gx_hw_set32(0xCC003000u + 4 * (offset), (u32)(value))
+#else
 #define GX_GET_MEM_REG(offset) (((volatile u16*)__memReg)[offset])
 #define GX_GET_CP_REG(offset) (((volatile u16*)__cpReg)[offset])
 #define GX_GET_PE_REG(offset) (((volatile u16*)__peReg)[offset])
@@ -174,6 +218,7 @@ extern void* __memReg;
 #define GX_SET_CP_REG(offset, value) (GX_GET_CP_REG(offset) = (value))
 #define GX_SET_PE_REG(offset, value) (GX_GET_PE_REG(offset) = (value))
 #define GX_SET_PI_REG(offset, value) (GX_GET_PI_REG(offset) = (value))
+#endif
 
 void __GXFifoInit(void);
 void __GXPEInit(void);

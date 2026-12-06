@@ -35,6 +35,26 @@ void port_sys_pause(void)
     sched_yield();
 }
 
+/* The sound processor's work stays on the game's thread here. */
+int port_sys_sound_thread(void (*run)(void))
+{
+    (void)run;
+    return 0;
+}
+void port_sys_sound_sleep(void) {}
+void port_sys_sound_wake(void) {}
+
+/* The disc's reads are made in the call here (dvd.c). */
+int port_sys_io_thread(void (*run)(void))
+{
+    (void)run;
+    return 0;
+}
+void port_time_guest_push(int kind) { (void)kind; }
+void port_time_guest_pop(void) {}
+void port_sys_io_sleep(void) {}
+void port_sys_io_wake(void) {}
+
 double port_sys_seconds(void)
 {
     struct timespec now;

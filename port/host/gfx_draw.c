@@ -9,19 +9,10 @@
 #include <string.h>
 
 #include "gfx.h"
+#include "ninja_native.h"
 
-enum { ABSENT, DIRECT, INDEX8, INDEX16 };
-
-typedef struct Layout {
-    uint8_t matrix[9];            /* position matrix index, then one per texture coordinate */
-    uint8_t pos, nrm, col[2], tex[8];
-    uint8_t pos_count, pos_type, pos_shift;
-    uint8_t nrm_count, nrm_type, nrm_index3;
-    uint8_t col_type[2];
-    uint8_t tex_count[8], tex_type[8], tex_shift[8];
-    unsigned size;
-    float pos_scale, nrm_scale, tex_scale[8]; /* 1 / 2^shift, for number() */
-} Layout;
+enum { DIRECT = GFX_VTX_DIRECT, INDEX8 = GFX_VTX_INDEX8, INDEX16 = GFX_VTX_INDEX16 };
+typedef GfxLayout Layout;
 
 typedef struct Raw {
     float pos[3], nrm[3], tex[8][2];
@@ -567,6 +558,59 @@ void gfx_draw_with(const uint8_t *data)
 /* The same as layout_of, gfx_vertex_size and gfx_draw_references, from that thread's own copy of the
  * command processor's registers (`cp`) and into its own buffer: nothing here touches what the drawing
  * thread uses. */
+/* What the framing thread collects from a vertex: where each index is in it, the index's size, the array
+ * and the bytes read there, in walk()'s order (what locate() reads with an index: a normal's three values
+ * even when the vertex has nine, as the binormal and tangent indices are skipped). Worked out once per
+ * layout, so that a draw's vertices are not walked attribute by attribute. */
+typedef struct Plan {
+    unsigned entries, bytes; /* bytes: what one vertex reads by index */
+    struct { uint8_t at, wide, array, bytes; } entry[12];
+} Plan;
+
+static void plan_add(Plan *plan, unsigned *at, unsigned how, unsigned direct, unsigned array, unsigned bytes)
+{
+    if (how == DIRECT) {
+        *at += direct;
+        return;
+    }
+    plan->entry[plan->entries].at = (uint8_t)*at;
+    plan->entry[plan->entries].wide = how == INDEX16;
+    plan->entry[plan->entries].array = (uint8_t)array;
+    plan->entry[plan->entries].bytes = (uint8_t)bytes;
+    plan->entries++;
+    plan->bytes += bytes;
+    *at += how == INDEX16 ? 2 : 1;
+}
+
+static void make_plan(Plan *plan, const Layout *layout)
+{
+    unsigned at = 0, i, size;
+
+    plan->entries = plan->bytes = 0;
+    for (i = 0; i < 9; i++) at += layout->matrix[i];
+    if (layout->pos) {
+        size = layout->pos_count * number_size[layout->pos_type];
+        plan_add(plan, &at, layout->pos, size, 0, size);
+    }
+    if (layout->nrm) {
+        size = number_size[layout->nrm_type];
+        plan_add(plan, &at, layout->nrm, layout->nrm_count * size, 1, 3 * size);
+        if (layout->nrm != DIRECT && layout->nrm_count == 9 && layout->nrm_index3) at += 2 * (layout->nrm == INDEX8 ? 1 : 2);
+    }
+    for (i = 0; i < 2; i++) {
+        if (!layout->col[i]) continue;
+        size = color_size[layout->col_type[i]];
+        plan_add(plan, &at, layout->col[i], size, 2 + i, size);
+    }
+    for (i = 0; i < 8; i++) {
+        if (!layout->tex[i]) continue;
+        size = layout->tex_count[i] * number_size[layout->tex_type[i]];
+        plan_add(plan, &at, layout->tex[i], size, 4 + i, size);
+    }
+}
+
+static Plan frame_plans[8];
+
 static const Layout *frame_layout(const GfxCp *cp, unsigned format)
 {
     static Layout layouts[8];
@@ -578,6 +622,7 @@ static const Layout *frame_layout(const GfxCp *cp, unsigned format)
         known |= 1u << format;
         key[0] = lo, key[1] = hi, key[2] = a, key[3] = b, key[4] = c;
         make_layout(&layouts[format], lo, hi, a, b, c);
+        make_plan(&frame_plans[format], &layouts[format]);
     }
     return &layouts[format];
 }
@@ -587,96 +632,214 @@ unsigned gfx_frame_vertex_size(const GfxCp *cp, unsigned format)
     return frame_layout(cp, format)->size;
 }
 
-static uint8_t *frame_data;
-static uint32_t frame_count, frame_room;
-
-/* locate() collecting, with `cp`'s arrays. */
-static void frame_locate(const GfxCp *cp, const uint8_t **stream, unsigned how, unsigned direct, unsigned array,
-                         unsigned bytes)
+unsigned gfx_frame_reference_size(const GfxCp *cp, unsigned format)
 {
-    static const uint8_t zero[64];
-    const uint8_t *p = *stream, *source;
-    unsigned index;
-
-    if (how == DIRECT) {
-        *stream += direct;
-        return;
-    }
-    if (how == INDEX8) {
-        index = p[0];
-        *stream += 1;
-    } else {
-        index = be16(p);
-        *stream += 2;
-    }
-    source = gfx_ram(cp->array_base[array] + index * cp->array_stride[array], bytes);
-    if (frame_count + bytes > frame_room) {
-        frame_room = (frame_count + bytes) * 2 + 0x1000;
-        frame_data = realloc(frame_data, frame_room);
-        if (!frame_data) port_fatal("GX: no memory for a draw's indexed data");
-    }
-    memcpy(frame_data + frame_count, source ? source : zero, bytes);
-    frame_count += bytes;
+    frame_layout(cp, format);
+    return frame_plans[format].bytes;
 }
 
-/* walk(), the same order. */
-static const uint8_t *frame_walk(const GfxCp *cp, const uint8_t *p, const Layout *layout)
+void gfx_frame_collect(const GfxCp *cp, unsigned format, unsigned count, const uint8_t *data, uint8_t *out)
 {
-    unsigned i, size;
+    static const uint8_t zero[64];
+    const Plan *plan = &frame_plans[format];
+    unsigned stride = frame_layout(cp, format)->size, i, e;
 
-    for (i = 0; i < 9; i++) p += layout->matrix[i];
-    if (layout->pos) {
-        size = layout->pos_count * number_size[layout->pos_type];
-        frame_locate(cp, &p, layout->pos, size, 0, size);
-    }
-    if (layout->nrm) {
-        size = number_size[layout->nrm_type];
-        frame_locate(cp, &p, layout->nrm, layout->nrm_count * size, 1, 3 * size);
-        if (layout->nrm != DIRECT && layout->nrm_count == 9 && layout->nrm_index3) {
-            p += 2 * (layout->nrm == INDEX8 ? 1 : 2);
+    for (i = 0; i < count; i++, data += stride) {
+        for (e = 0; e < plan->entries; e++) {
+            const uint8_t *p = data + plan->entry[e].at, *source;
+            unsigned index = plan->entry[e].wide ? (unsigned)p[0] << 8 | p[1] : p[0];
+            unsigned array = plan->entry[e].array, bytes = plan->entry[e].bytes;
+
+            source = gfx_ram(cp->array_base[array] + index * cp->array_stride[array], bytes);
+            if (!source) source = zero;
+            switch (bytes) { /* the common sizes as moves of their own */
+            case 4: memcpy(out, source, 4); break;
+            case 8: memcpy(out, source, 8); break;
+            case 12: memcpy(out, source, 12); break;
+            default: memcpy(out, source, bytes); break;
+            }
+            out += bytes;
         }
     }
-    for (i = 0; i < 2; i++) {
-        if (!layout->col[i]) continue;
-        size = color_size[layout->col_type[i]];
-        frame_locate(cp, &p, layout->col[i], size, 2 + i, size);
-    }
-    for (i = 0; i < 8; i++) {
-        if (!layout->tex[i]) continue;
-        size = layout->tex_count[i] * number_size[layout->tex_type[i]];
-        frame_locate(cp, &p, layout->tex[i], size, 4 + i, size);
-    }
-    return p;
+}
+
+int gfx_frame_one_reference(const GfxCp *cp, unsigned format, unsigned at, unsigned array, unsigned bytes)
+{
+    const Plan *plan = &frame_plans[format];
+
+    frame_layout(cp, format);
+    return plan->entries == 1 && plan->entry[0].at == at && plan->entry[0].wide && plan->entry[0].array == array &&
+           plan->entry[0].bytes == bytes;
 }
 
 const uint8_t *gfx_frame_references(const GfxCp *cp, unsigned format, unsigned count, const uint8_t *data,
                                     uint32_t *size)
 {
-    const Layout *layout;
-    unsigned i;
+    static uint8_t *frame_data;
+    static uint32_t frame_room;
+    uint32_t need;
 
     *size = 0;
     if (!((cp->vcd_lo >> 9 & 0xAA) || (cp->vcd_hi & 0xAAAA))) return NULL;
-    layout = frame_layout(cp, format);
-    frame_count = 0;
-    for (i = 0; i < count; i++) data = frame_walk(cp, data, layout);
-    *size = frame_count;
+    need = count * gfx_frame_reference_size(cp, format);
+    if (need > frame_room) {
+        frame_room = need * 2 + 0x1000;
+        frame_data = realloc(frame_data, frame_room);
+        if (!frame_data) port_fatal("GX: no memory for a draw's indexed data");
+    }
+    gfx_frame_collect(cp, format, count, data, frame_data);
+    *size = need;
     return frame_data;
+}
+
+#ifdef __3DS__
+int (*gfx_pica_native)(const NmBatch *batch, const float *matrices, unsigned bones, unsigned flags);
+#endif
+
+/* A float stored as Ninja's transforms store it (ninja_fast.c): a subnormal as a zero of its sign. */
+static void put_slot_float(uint8_t *p, float value)
+{
+    uint32_t word;
+    memcpy(&word, &value, 4);
+    if ((word & 0x7F800000u) == 0) word &= 0x80000000u;
+    put_be32(p, word);
+}
+
+static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count, const uint8_t *data);
+
+/* The vertices native_on_cpu writes, whatever the registers hold (the game thread does not set the descriptor and
+ * formats for an NM_DRAW): position and normal as direct floats, then in formats 2 and 3 the texture coordinate by
+ * a 16-bit index, as S16 with 8 or 10 fraction bits, as fn_802A49F4 sets them; in format 0 (NM_UNTEXTURED) nothing
+ * more, as fn_802A2F84 sets it. */
+static const Layout *native_layout(unsigned format)
+{
+    static Layout layouts[3];
+    static int made;
+    if (!made) {
+        unsigned f;
+        make_layout(&layouts[0], 1u << 9 | 1u << 11, 0, 1u | 4u << 1 | 4u << 10, 0, 0);
+        for (f = 1; f < 3; f++) {
+            uint32_t a = 1u | 4u << 1 | 4u << 10 | 1u << 21 | 3u << 22 | (f == 2 ? 10u : 8u) << 25;
+            make_layout(&layouts[f], 1u << 9 | 1u << 11, 3u, a, 0, 0);
+        }
+        made = 1;
+    }
+    return &layouts[format == 0 ? 0 : format == 3 ? 2 : 1];
+}
+
+/* A batch of Ninja's (ninja_native.h) as the triangles the faithful way would have sent: the vertices
+ * after their bones with the arithmetic of Ninja's transforms in host code (nm_vertex_after), position and
+ * normal as floats, then the texture coordinate's index, whose data is given (none in format 0, untextured). */
+static void native_on_cpu(const NmBatch *batch, const float *m, unsigned flags, unsigned format)
+{
+    static uint8_t *data, *refs;
+    static uint32_t room;
+    uint32_t count = batch->index_count, i, size = format ? 26 : 24;
+    uint8_t *out, *ref;
+
+    if (!count) return;
+    if (count > room) {
+        room = count * 2;
+        data = realloc(data, room * 26);
+        refs = realloc(refs, room * 4);
+        if (!data || !refs) port_fatal("GX: no memory for a batch of Ninja's");
+    }
+    out = data, ref = refs;
+    for (i = 0; i < count; i++) {
+        unsigned corner = i % 3, t = i / 3;
+        const NmVertex *v;
+        float p[3], n[3];
+        if ((flags & NM_FLIP) && batch->negative[t] && corner) corner = 3 - corner;
+        v = &batch->vertices[batch->indices[3 * t + corner]];
+        nm_vertex_after(batch, v, m, p, n);
+        put_slot_float(out, p[0]);
+        put_slot_float(out + 4, p[1]);
+        put_slot_float(out + 8, p[2]);
+        put_slot_float(out + 12, n[0]);
+        put_slot_float(out + 16, n[1]);
+        put_slot_float(out + 20, n[2]);
+        if (format) {
+            out[24] = (uint8_t)(i >> 8), out[25] = (uint8_t)i;
+            put_be16(ref, (uint16_t)v->uv[0]), put_be16(ref + 2, (uint16_t)v->uv[1]);
+            ref += 4;
+        }
+        out += size;
+    }
+    for (i = 0; i < count; i += 65535 - 65535 % 3) {
+        uint32_t part = count - i < 65535 - 65535 % 3 ? count - i : 65535 - 65535 % 3;
+        if (format) gfx_draw_with(refs + 4 * i);
+        draw_layout(2, format, native_layout(format), part, data + size * i);
+        given = NULL;
+    }
+}
+
+/* ninja_native.h: NM_DRAW. On the PICA when it can; otherwise the CPU's way, as above. */
+void gfx_native_draw(const uint8_t *command)
+{
+    const NmBatch *batch;
+    float m[12 * NM_BONES];
+    unsigned flags = command[1], bones = command[2];
+    uint32_t pointer;
+
+    memcpy(&pointer, command + 4, 4);
+    batch = (const NmBatch *)(uintptr_t)pointer;
+    if (bones > NM_BONES) bones = NM_BONES;
+    memcpy(m, command + 8, 48 * bones);
+    { /* SOAL_NJ_PROBE=14 (draw_layout): nothing drawn */
+        static int probe = -1;
+        if (probe < 0) probe = port_setting_number("SOAL_NJ_PROBE", 0) == 14;
+        if (probe) return;
+    }
+#ifdef __3DS__
+    if (!gfx.skip_drawing && gfx.gl && gfx_pica_native && gfx_gl_gpu_draw(2) &&
+        gfx_pica_native(batch, m, bones, flags)) {
+        gfx.draws++;
+        return;
+    }
+#endif
+    if (gfx.skip_drawing) {
+        gfx.draws++;
+        return;
+    }
+    native_on_cpu(batch, m, flags, flags & NM_UNTEXTURED ? 0 : flags & NM_FORMAT3 ? 3 : 2);
 }
 
 /* GXGeometry.c, GXBegin: the primitive is the opcode's bits 3-5. */
 void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t *data)
 {
-    const Layout *layout;
+    draw_layout(primitive, format, layout_of(format), count, data);
+}
+
+/* gfx_draw with the layout given (`format` only names it in traces). */
+static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count, const uint8_t *data)
+{
     GfxVertex ring[4], *r[4] = {&ring[0], &ring[1], &ring[2], &ring[3]}, *spare;
     Raw raw;
     unsigned i, gpu;
 
     gfx.draws++;
-    layout = layout_of(format);
     if (gfx.skip_drawing) return;
+    { /* A measuring aid (SOAL_NJ_PROBE=14, ninja_native.c): the drawing thread draws nothing. */
+        static int probe = -1;
+        if (probe < 0) probe = port_setting_number("SOAL_NJ_PROBE", 0) == 14;
+        if (probe) return;
+    }
+#ifdef __3DS__
+    gpu = gfx.gl && !port_trace("vertex") ? gfx_gl_gpu_draw(primitive) : 0;
+    if (gpu && gfx_pica_draw && !gfx_check_vertex && !port_trace("draw") && !port_trace("caller") &&
+        gfx_pica_draw(primitive, count, layout, data, given)) {
+        given = NULL;
+        return;
+    }
+    prepare_lighting();
+#else
+    /* SOAL_PIXEL_CENSUS (gfx_raster.c): the draws of position, normal and colour direct with a coordinate by index
+     * (Ninja's fn_802A52C4 and the strip sets made from it) counted apart. */
+    gfx_raster_tag = layout->pos == 1 && layout->nrm == 1 && layout->col[0] == 1 && layout->tex[0] == 3;
+    gfx_raster_census();
     prepare_lighting();
     gpu = gfx.gl && !port_trace("vertex") ? gfx_gl_gpu_draw(primitive) : 0;
+#endif
     reference_mode = given ? GIVEN : FROM_MEMORY;
     if (port_trace("draw")) {
         port_log("GX: draw %u: primitive %u, format %u, %u vertices of %u bytes; descriptor %05X %04X, format %08X %08X %08X",
@@ -691,7 +854,15 @@ void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t
                  gfx_float(m[10]), gfx_float(m[11]), gfx_float(p[0]), gfx_float(p[1]), gfx_float(p[2]), gfx_float(p[3]),
                  gfx_float(p[4]), gfx_float(p[5]), p[6]);
     }
-    if (port_trace("draw")) gfx_trace_state();
+    if (port_trace("draw")) {
+#ifdef __3DS__
+        int dirty = gfx.state_changed;
+#endif
+        gfx_trace_state();
+#ifdef __3DS__
+        if (gfx.gl) gfx.state_changed |= dirty;
+#endif
+    }
     if (port_trace("caller")) port_sys_backtrace(); /* who sent it: tools/build/callers.py names the addresses */
     for (i = 0; i < count; i++) {
         GfxVertex *v;

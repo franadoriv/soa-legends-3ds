@@ -52,8 +52,7 @@ orig/*/*
 *.MAP
 *.exe
 
-# dtk-template: build files and generated configs
-build/
+# dtk-template: build files and generated configs (the build folder: /build/ above; tools/build/ is source)
 .ninja_*
 build.ninja
 objdiff.json

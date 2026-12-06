@@ -496,6 +496,17 @@ void fn_802A88C0(u32 flags, s32 unused1, u8* amb, s32 unused2, u8* mat) {
 
 s32 fn_802A8ADC(void) { return lbl_80346A50; }
 
+#ifdef PORT_GUEST
+static void draw_lists(NgDlHdr* h);
+/* Timed on the console (port_time.h). */
+void fn_802A8AE4(NgDlHdr* h) {
+    port_time_guest_push(PORT_TIME_LISTS);
+    draw_lists(h);
+    port_time_guest_pop();
+}
+#define fn_802A8AE4 draw_lists
+static
+#endif
 void fn_802A8AE4(NgDlHdr* h) {
     NgGd* gd;
     if (h->magic != 0x4E47444C) return;
@@ -515,6 +526,9 @@ void fn_802A8AE4(NgDlHdr* h) {
     lbl_803457A8.w48 = -1;
     lbl_803457A8.w4c = -1;
 }
+#ifdef PORT_GUEST
+#undef fn_802A8AE4
+#endif
 
 extern u8* lbl_80347FA0;
 extern NgGd* lbl_80347FA8;
@@ -1080,6 +1094,20 @@ static inline void FlatColor(GXColor c) {
     GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 }
 
+#ifdef PORT_GUEST
+/* port/host/ninja_native.c (the modes: ninja_native.h, NM_STENCIL): Ninja's shadows in the 3DS's stencil
+ * buffer, whose drawing makes no copies of the screen. 0 when the mode was not sent: the console's way. */
+extern s32 port_nj_shadow(s32 mode);
+extern s32 port_nj_shadow_round(void);
+#define NJ_STENCIL_OFF 0
+#define NJ_STENCIL_CLEAR 1
+#define NJ_STENCIL_VOLUMES 2
+#define NJ_STENCIL_SHADOW 3
+#endif
+
+/* The shadows' round (draw_submission.c, drawRenderCaptureLists) begins here: the frame's red is saved (a copy
+ * as R8, or the whole frame copied and cleared) and set to full, then the volumes' lists subtract and add 0x33
+ * in it, and fn_802AB460 applies the shadow where it went below 0xF0 and puts the red back. */
 void fn_802AB608(void) {
     f32 w;
 
@@ -1087,6 +1115,23 @@ void fn_802AB608(void) {
     GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
     GXSetZMode(GX_FALSE, GX_NEVER, GX_FALSE);
     GXSetCopyClear(lbl_80346A60, 0xffffff);
+#ifdef PORT_GUEST
+    /* On the 3DS: the quad sets the stencil to 0x80 instead, and the volumes count in the stencil. */
+    if (port_nj_shadow(NJ_STENCIL_CLEAR)) {
+        GXSetZMode(GX_TRUE, GX_ALWAYS, GX_FALSE);
+        GXSetBlendMode(GX_BM_LOGIC, GX_BL_ONE, GX_BL_ONE, GX_LO_OR);
+        FlatColor(lbl_80346A60);
+        GXSetCullMode(GX_CULL_NONE);
+        GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+        P3(0.0f, 0.0f, 0.0f);
+        P3(w = lbl_80345878[10], 0.0f, 0.0f);
+        P3(w, lbl_80345878[11], 0.0f);
+        P3(0.0f, lbl_80345878[11], 0.0f);
+        port_nj_shadow(NJ_STENCIL_VOLUMES);
+        GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
+        return;
+    }
+#endif
     GXSetTexCopySrc(0, 0, lbl_80345878[10], lbl_80345878[11]);
     if (lbl_80347FE0 == 1) {
         GXSetTexCopyDst(lbl_80345878[10], lbl_80345878[11], GX_CTF_R8, GX_FALSE);

@@ -34,7 +34,44 @@ GXRenderModeObj GXEurgb60Hz480IntDf = {
 };
 // clang-format on
 
+#ifdef PORT_GX_HOST
+/* The library as host code: the render modes are the caller's (guest memory, big-endian). The SDK's
+ * computation, below, on host copies. */
+static void AdjustForOverscan(const GXRenderModeObj *rIn, GXRenderModeObj *rOut, u16 horiz, u16 vert);
+
+static void RenderModeFromGuest(GXRenderModeObj *to, const GXRenderModeObj *from) {
+  __builtin_memcpy(to, from, sizeof *to);
+  to->viTVmode = (VITVMode)port_gx_guest32(&from->viTVmode);
+  to->fbWidth = port_gx_guest16(&from->fbWidth);
+  to->efbHeight = port_gx_guest16(&from->efbHeight);
+  to->xfbHeight = port_gx_guest16(&from->xfbHeight);
+  to->viXOrigin = port_gx_guest16(&from->viXOrigin);
+  to->viYOrigin = port_gx_guest16(&from->viYOrigin);
+  to->viWidth = port_gx_guest16(&from->viWidth);
+  to->viHeight = port_gx_guest16(&from->viHeight);
+  to->xFBmode = (VIXFBMode)port_gx_guest32(&from->xFBmode);
+}
+
 void GXAdjustForOverscan(const GXRenderModeObj *rIn, GXRenderModeObj *rOut, u16 horiz, u16 vert) {
+  GXRenderModeObj in, out;
+  RenderModeFromGuest(&in, rIn);
+  AdjustForOverscan(&in, &out, horiz, vert);
+  __builtin_memcpy(rOut, &out, sizeof out);
+  port_gx_put_guest32(&rOut->viTVmode, out.viTVmode);
+  port_gx_put_guest16(&rOut->fbWidth, out.fbWidth);
+  port_gx_put_guest16(&rOut->efbHeight, out.efbHeight);
+  port_gx_put_guest16(&rOut->xfbHeight, out.xfbHeight);
+  port_gx_put_guest16(&rOut->viXOrigin, out.viXOrigin);
+  port_gx_put_guest16(&rOut->viYOrigin, out.viYOrigin);
+  port_gx_put_guest16(&rOut->viWidth, out.viWidth);
+  port_gx_put_guest16(&rOut->viHeight, out.viHeight);
+  port_gx_put_guest32(&rOut->xFBmode, out.xFBmode);
+}
+
+static void AdjustForOverscan(const GXRenderModeObj *rIn, GXRenderModeObj *rOut, u16 horiz, u16 vert) {
+#else
+void GXAdjustForOverscan(const GXRenderModeObj *rIn, GXRenderModeObj *rOut, u16 horiz, u16 vert) {
+#endif
   u16 hor2 = horiz * 2;
   u16 ver2 = vert * 2;
   u32 verf;

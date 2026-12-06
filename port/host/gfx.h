@@ -37,8 +37,9 @@ typedef struct GfxTexture {
     uint32_t address, width, height, format; /* the key */
     uint32_t tlut_offset, tlut_format;       /* for the colour-indexed formats */
     uint32_t sum;                            /* of the source bytes (and the palette) when decoded */
+    uint32_t sample, checks;                 /* a few of its words' sum, the comparisons made (gfx_tex.c) */
     uint32_t *pixels;                        /* width * height */
-    uint32_t used;                           /* draw counter of the last use */
+    uint32_t used;                           /* gfx_tex.c's use clock at the last use */
     uint32_t epoch;                          /* texture epoch of the last comparison with the source */
     uint32_t drawn;                          /* gfx.copies when a triangle last used it */
     uint32_t version;                        /* counts decodings, for a copy kept elsewhere (gfx_gl.c) */
@@ -75,6 +76,10 @@ typedef struct Gfx {
      * the back end looked (it clears xf_written). xf_floor is the clock below which no row's stamp is to
      * be believed (the registers of a frame drawn late went back). Not among the registers a frame keeps. */
     uint32_t xf_row_stamp[0x200], xf_clock, xf_floor;
+#ifdef __3DS__
+    uint32_t bp_clock;        /* prepared raster state is independent of XF writes */
+    uint32_t xf_light_stamp;  /* the palette and texture matrices do not dirty the lights */
+#endif
     int xf_written;
 } __attribute__((aligned(32))) Gfx; /* cache lines of its own: the drawing thread's (port_host.h's counts) */
 
@@ -137,6 +142,7 @@ void gfx_gl_flush(void);
 void gfx_gl_clear(int left, int top, int width, int height);
 void gfx_gl_read(int left, int top, int width, int height, int depth); /* into gfx.color (and gfx.depth) */
 void gfx_gl_present(int left, int top, int width, int height);
+void gfx_gl_stencil(int mode); /* ninja_native.h, NM_STENCIL: only the 3DS's draws with the stencil */
 /* Asked by gfx_draw before a draw's vertices: 0 when the CPU is to transform and light them; otherwise
  * 0x10000 and a bit per texture coordinate the back end reads, which the CPU still generates, and the
  * vertices come untransformed (GfxVertex). */
@@ -146,6 +152,25 @@ unsigned gfx_gl_gpu_draw(unsigned primitive);
 extern void (*gfx_check_vertex)(const GfxVertex *untransformed, const GfxVertex *transformed);
 
 /* gfx_draw.c */
+enum { GFX_VTX_ABSENT, GFX_VTX_DIRECT, GFX_VTX_INDEX8, GFX_VTX_INDEX16 };
+
+typedef struct GfxLayout {
+    uint8_t matrix[9];            /* position matrix index, then one per texture coordinate */
+    uint8_t pos, nrm, col[2], tex[8];
+    uint8_t pos_count, pos_type, pos_shift;
+    uint8_t nrm_count, nrm_type, nrm_index3;
+    uint8_t col_type[2];
+    uint8_t tex_count[8], tex_type[8], tex_shift[8];
+    unsigned size;
+    float pos_scale, nrm_scale, tex_scale[8]; /* 1 / 2^shift, for number() */
+} GfxLayout;
+
+#ifdef __3DS__
+/* Nonzero when the draw was consumed. Indexed data, if given, is in attribute order for each vertex. */
+extern int (*gfx_pica_draw)(unsigned primitive, unsigned count, const GfxLayout *layout, const uint8_t *data,
+                            const uint8_t *indexed);
+#endif
+
 unsigned gfx_vertex_size(unsigned format);
 void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t *data);
 const uint8_t *gfx_draw_references(unsigned format, unsigned count, const uint8_t *data, uint32_t *size);
@@ -160,6 +185,12 @@ typedef struct GfxCp {
 unsigned gfx_frame_vertex_size(const GfxCp *cp, unsigned format);
 const uint8_t *gfx_frame_references(const GfxCp *cp, unsigned format, unsigned count, const uint8_t *data,
                                     uint32_t *size);
+/* The bytes one vertex reads by index (0: none), and what gfx_frame_references gives, into `out`. */
+unsigned gfx_frame_reference_size(const GfxCp *cp, unsigned format);
+void gfx_frame_collect(const GfxCp *cp, unsigned format, unsigned count, const uint8_t *data, uint8_t *out);
+/* Whether a vertex of `format` reads one attribute by index, through a 16-bit index `at` bytes into the
+ * vertex, `bytes` from array `array`. */
+int gfx_frame_one_reference(const GfxCp *cp, unsigned format, unsigned at, unsigned array, unsigned bytes);
 void gfx_fifo_stop(void); /* the drawing thread finishes what it was given and ends (gfx_fifo.c) */
 
 /* gfx_raster.c */
@@ -168,10 +199,22 @@ void gfx_line(const GfxVertex *a, const GfxVertex *b);
 void gfx_point(const GfxVertex *a);
 void gfx_trace_state(void);
 void gfx_trace_pixels(void);
+extern int gfx_raster_tag; /* SOAL_PIXEL_CENSUS: the current draw counted apart */
+void gfx_raster_census(void);
 
 /* gfx_tex.c */
 extern int gfx_texture_transient;
+/* The texture cache's events, for a back end's log (gfx_pica.c): entries made, entries made in the place of
+ * another (evicted; hot when that one was compared with its source in the last two texture epochs), and
+ * entries whose source changed (decoded again; indexed: of a colour-indexed texture). */
+typedef struct GfxTextureCounts {
+    uint32_t created, evicted, evicted_hot, changed, changed_indexed;
+} GfxTextureCounts;
+extern GfxTextureCounts gfx_texture_counts;
 const uint32_t *gfx_texture_pixels(GfxTexture *t);
+/* A format's tile (texels across and down, and its bytes), and a texture's bytes in the game's memory. */
+void gfx_texture_tile(unsigned format, unsigned *tw, unsigned *th, unsigned *bytes);
+uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format);
 void gfx_texture_done(GfxTexture *t);
 int gfx_texture_overlaps(uint32_t address, uint32_t bytes);
 GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsigned format,

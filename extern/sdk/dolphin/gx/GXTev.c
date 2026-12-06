@@ -39,6 +39,7 @@ void GXSetTevOp(GXTevStageID id, GXTevMode mode) {
   u32 *atmp;
   u32 tevReg;
 
+  GX_MATERIAL_WRITE();
   if (id == GX_TEVSTAGE0) {
     ctmp = (u32 *)TEVCOpTableST0 + mode;
     atmp = (u32 *)TEVAOpTableST0 + mode;
@@ -64,6 +65,7 @@ void GXSetTevColorIn(GXTevStageID stage, GXTevColorArg a, GXTevColorArg b, GXTev
                      GXTevColorArg d) {
   u32 tevReg;
 
+  GX_MATERIAL_WRITE();
   tevReg = __GXData->tevc[stage];
   __SET_REG_FIELD(tevReg, 4, 12, a);
   __SET_REG_FIELD(tevReg, 4, 8, b);
@@ -79,6 +81,7 @@ void GXSetTevAlphaIn(GXTevStageID stage, GXTevAlphaArg a, GXTevAlphaArg b, GXTev
                      GXTevAlphaArg d) {
   u32 tevReg;
 
+  GX_MATERIAL_WRITE();
   tevReg = __GXData->teva[stage];
   __SET_REG_FIELD(tevReg, 3, 13, a);
   __SET_REG_FIELD(tevReg, 3, 10, b);
@@ -94,6 +97,7 @@ void GXSetTevColorOp(GXTevStageID stage, GXTevOp op, GXTevBias bias, GXTevScale 
                      GXTevRegID out_reg) {
   u32 tevReg;
 
+  GX_MATERIAL_WRITE();
   tevReg = __GXData->tevc[stage];
   __SET_REG_FIELD(tevReg, 1, 18, op & 1);
   if (op <= 1) {
@@ -115,6 +119,7 @@ void GXSetTevAlphaOp(GXTevStageID stage, GXTevOp op, GXTevBias bias, GXTevScale 
                      GXTevRegID out_reg) {
   u32 tevReg;
 
+  GX_MATERIAL_WRITE();
   tevReg = __GXData->teva[stage];
   __SET_REG_FIELD(tevReg, 1, 18, op & 1);
   if (op <= 1) {
@@ -262,6 +267,7 @@ void GXSetTevSwapModeTable(GXTevSwapSel table, GXTevColorChan red, GXTevColorCha
 void GXSetAlphaCompare(GXCompare comp0, u8 ref0, GXAlphaOp op, GXCompare comp1, u8 ref1) {
   u32 reg;
 
+  GX_MATERIAL_WRITE();
   reg = 0xF3000000;
 
   SET_REG_FIELD(reg, 8, 0, ref0);
@@ -315,6 +321,7 @@ void GXSetTevOrder(GXTevStageID stage, GXTexCoordID coord, GXTexMapID map, GXCha
   u32 tcoord;
   static int c2r[] = {0, 1, 0, 1, 0, 1, 7, 5, 6};
 
+  GX_MATERIAL_WRITE();
   ptref = &__GXData->tref[stage / 2];
   __GXData->texmapId[stage] = map;
 
@@ -348,6 +355,7 @@ void GXSetTevOrder(GXTevStageID stage, GXTexCoordID coord, GXTexMapID map, GXCha
 
 void GXSetNumTevStages(u8 nStages) {
 
+  GX_MATERIAL_WRITE();
   SET_REG_FIELD(__GXData->genMode, 4, 10, nStages - 1);
   __GXData->dirtyState |= 4;
 }

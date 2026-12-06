@@ -180,14 +180,15 @@ def wait_for(address, wanted):
         if retrace >= wanted:
             return retrace
         left = (wanted - retrace) / max(rate, 1.0)
-        time.sleep(min(left * 0.6, 20) if left > 2 else 0.05)
+        time.sleep(min(left * 0.5, 3) if left > 2 else 0.05)
 
 
 def measure(address, start, end, shots, tag):
     """The pace between two retraces: a status at `start` (it starts the counts again) and one at `end`,
     each taken by the program when the game reaches that retrace; between them only the retrace is asked and
-    screenshots taken, which leave the counts alone."""
-    wait_for(address, start - 40)
+    screenshots taken, which leave the counts alone. Each status is asked well before its retrace (the
+    program answers when the game reaches it): over a slow network a late question starts the counts late."""
+    wait_for(address, start - 300)
     first, line = retrace_line(address, "status %d" % start)
     print(line)
     if first > start + 3:
@@ -195,7 +196,7 @@ def measure(address, start, end, shots, tag):
     for wanted in sorted(r for r in shots if r < end):
         wait_for(address, wanted)
         shot(address, False, SHOTS / ("%s-%05d.png" % (tag, wanted)))
-    wait_for(address, end - 40)
+    wait_for(address, max(end - 300, first + 1))
     last, line = retrace_line(address, "status %d" % end)
     print(line)
     print("covered retraces %d to %d" % (first, last))

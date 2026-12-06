@@ -2141,6 +2141,11 @@ bool salRemoveStudioInput(DSPstudioinfo *stp, SND_STUDIO_INPUT *desc) {
 }
 #endif
 
+#ifdef PORT_GUEST
+/* The port's sound thread runs the effects after the list just sent (port/host/sound.c); 0: run it here. */
+extern int port_sound_aux(u32 handler, u32 work, u32 user);
+#endif
+
 void salHandleAuxProcessing() {
   DSPstudioinfo *r28;
   u8 st;             // r29
@@ -2156,6 +2161,9 @@ void salHandleAuxProcessing() {
 
     if (sp->auxAHandler != NULL) {
       work = sp->auxA[(salAuxFrame + 2) % 3];
+#ifdef PORT_GUEST
+      if (port_sound_aux((u32)sp->auxAHandler, (u32)work, (u32)sp->auxAUser)) goto auxB;
+#endif
       info.data.bufferUpdate.left = work;
       info.data.bufferUpdate.right = work + 0xa0;
       info.data.bufferUpdate.surround = work + 0x140;
@@ -2164,9 +2172,15 @@ void salHandleAuxProcessing() {
       DCFlushRangeNoSync(work, 0x780);
 #endif
     }
+#ifdef PORT_GUEST
+  auxB:
+#endif
 
     if (sp->type == 0 && sp->auxBHandler != 0) {
       work = sp->auxB[(salAuxFrame + 2) % 3];
+#ifdef PORT_GUEST
+      if (port_sound_aux((u32)sp->auxBHandler, (u32)work, (u32)sp->auxBUser)) continue;
+#endif
       info.data.bufferUpdate.left = work;
       info.data.bufferUpdate.right = work + 0xa0;
       info.data.bufferUpdate.surround = work + 0x140;

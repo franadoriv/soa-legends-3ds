@@ -529,6 +529,13 @@ void sndSetAuxProcessingCallbacks(u8 studio,
   // clang-format on
   MUSY_ASSERT_MSG(sndActive != FALSE, "Sound system is not initialized.");
 
+#ifdef PORT_GUEST
+  {
+    /* The port's sound thread may be running an effect (port/host/sound.c): it finishes first. */
+    extern void port_sound_quiet(void);
+    port_sound_quiet();
+  }
+#endif
   hwDisableIrq();
   if (auxA != NULL) {
 

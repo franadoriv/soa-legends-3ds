@@ -15,6 +15,7 @@
 #include <3ds.h>
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <malloc.h>
@@ -162,7 +163,8 @@ typedef struct TimeKeeping {
     u64 spent[PORT_TIME_KINDS], mark;
     int stack[16], depth; /* deeper pushes count, and are charged to the sixteenth */
 } __attribute__((aligned(32))) TimeKeeping; /* the two threads' in cache lines of their own (port_host.h) */
-static TimeKeeping game_time, drawing_time; /* the game's thread, the drawing thread (port_sys_thread) */
+static TimeKeeping game_time, drawing_time, sound_time; /* the game's thread, the drawing thread (port_sys_thread), the
+                                                         * sound thread (port_sys_sound_thread) */
 static _Thread_local TimeKeeping *own_time;
 
 static int time_kind(const TimeKeeping *k, int depth)
@@ -190,15 +192,34 @@ void port_time_pop(void)
     k->depth--;
 }
 
+/* The guest's timers (port_time.h): SOAL_GUEST_TIMES=1. Off by default: each reads the system tick, and in
+ * Ninja they run a few thousand times a retrace, which cost the game's thread about 4.5 ms a retrace in the
+ * heavy window 4100-4700. */
+static int guest_times = -1;
+
+void port_time_guest_push(int kind)
+{
+    if (guest_times < 0) guest_times = port_setting_number("SOAL_GUEST_TIMES", 0) != 0;
+    if (guest_times) port_time_push(kind);
+}
+
+void port_time_guest_pop(void)
+{
+    if (guest_times > 0) port_time_pop();
+}
+
 uint32_t port_counts[8] __attribute__((aligned(32))); /* port_host.h */
 
-/* For remote_3ds.c: the ticks spent so far in each kind of work, on the game's thread (0) or the drawing
- * thread (1); the time since the thread's last push or pop is not in them yet. */
+/* For remote_3ds.c: the ticks spent so far in each kind of work, on the game's thread (0), the drawing
+ * thread (1) or the sound thread (2), the time since the thread's last push or pop with them: a thread
+ * may go long without one. Read while the thread writes them: a close reading. */
 void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS])
 {
-    const TimeKeeping *k = thread ? &drawing_time : &game_time;
-    int i;
+    const TimeKeeping *k = thread == 2 ? &sound_time : thread ? &drawing_time : &game_time;
+    u64 mark = __atomic_load_n(&k->mark, __ATOMIC_RELAXED), now = svcGetSystemTick();
+    int i, depth = __atomic_load_n(&k->depth, __ATOMIC_RELAXED);
     for (i = 0; i < PORT_TIME_KINDS; i++) out[i] = k->spent[i];
+    if (mark && now > mark && depth >= 0) out[time_kind(k, depth)] += now - mark;
 }
 
 /* The drawing thread (gfx_fifo.c, SOAL_GX_THREAD) on the New 3DS's third core, at the game's priority;
@@ -228,6 +249,94 @@ int port_sys_thread(void (*run)(void))
 void port_sys_pause(void)
 {
     svcSleepThread(20000); /* 20 microseconds */
+}
+
+/* The sound thread (sound.c) on the second core, the system's: the application may use the share of its
+ * time SOAL_CORE1_SHARE gives (percent, APT_SetAppCpuTimeLimit), at priority SOAL_SOUND_PRIORITY (0x18
+ * the highest an application has, 0x3F the lowest). The system's own services run there: the network,
+ * the GPU's commands, the files, the sound output. A share of 80, or this thread at 0x18 with 30, left
+ * the network starved (2026-12-04: answers took seconds, then none came). 40 by default (2026-12-06): with 30 the
+ * game thread waited for the mix in the lighter scenes (2.7 ms a retrace in 8000-8600 of the attract demo, 5.4 at the
+ * title), with 50 the GPU's commands waited on that core (the heaviest scene a retrace a second slower). */
+static void (*sound_run)(void);
+static LightEvent sound_event;
+
+static void sound_main(void *unused)
+{
+    (void)unused;
+    own_time = &sound_time;
+    sound_time.mark = svcGetSystemTick();
+    sound_run();
+}
+
+int port_sys_sound_thread(void (*run)(void))
+{
+    long share = port_setting_number("SOAL_CORE1_SHARE", 40), priority;
+    Result result;
+
+    if (share <= 0) return 0;
+    result = APT_SetAppCpuTimeLimit((u32)(share > 80 ? 80 : share));
+    if (R_FAILED(result)) {
+        port_log("no time on the second core (APT_SetAppCpuTimeLimit: %08lX)", (unsigned long)result);
+        return 0;
+    }
+    sound_run = run;
+    LightEvent_Init(&sound_event, RESET_ONESHOT);
+    priority = port_setting_number("SOAL_SOUND_PRIORITY", 0x3F);
+    if (priority < 0x18 || priority > 0x3F) priority = 0x3F;
+    if (!threadCreate(sound_main, NULL, 0x8000, (s32)priority, 1, true)) {
+        port_log("no thread on the second core: the sound processor's work stays on the game's thread");
+        return 0;
+    }
+    port_log("sound thread on the second core, %ld%% of its time, priority 0x%lX", share, priority);
+    return 1;
+}
+
+void port_sys_sound_sleep(void)
+{
+    LightEvent_Wait(&sound_event);
+}
+
+void port_sys_sound_wake(void)
+{
+    LightEvent_Signal(&sound_event);
+}
+
+/* The disc's reads (dvd.c) on a thread of their own, on the game's core and above it in priority: it spends
+ * its time waiting for the file service, and the game's thread goes on meanwhile, as the console's went
+ * on while its drive read. */
+static void (*io_run)(void);
+static LightEvent io_event;
+
+static void io_main(void *unused)
+{
+    (void)unused;
+    io_run();
+}
+
+int port_sys_io_thread(void (*run)(void))
+{
+    s32 priority = 0x30;
+
+    if (!port_setting_number("SOAL_IO_THREAD", 1)) return 0;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    io_run = run;
+    LightEvent_Init(&io_event, RESET_ONESHOT);
+    if (!threadCreate(io_main, NULL, 0x8000, priority > 0x18 ? priority - 1 : priority, 0, true)) {
+        port_log("no thread for the disc's reads: they are made on the game's thread");
+        return 0;
+    }
+    return 1;
+}
+
+void port_sys_io_sleep(void)
+{
+    LightEvent_Wait(&io_event);
+}
+
+void port_sys_io_wake(void)
+{
+    LightEvent_Signal(&io_event);
 }
 
 /* For remote_3ds.c: the retraces so far and the time one took over the last 60, in milliseconds. */
@@ -416,33 +525,311 @@ void port_sys_make_folder_for(const char *path)
 }
 
 /* As sys_posix.c: names on the disc compare without case, so each directory on the way is searched. */
+/* The names in each folder the disc's files were looked for in, read once: the disc's folders hold up to
+ * some 1,900 files, and reading one through the system's file service for every file the game opened took
+ * a tenth of the game's thread in the throne room of the attract demo (2026-12-04). Sorted without case.
+ * On the SD card the file service's own listing gives each entry's size and kind too: a stat() opens the file,
+ * and opening a file makes the file service read its folder from the start up to it (FAT), some 0.18 ms an
+ * entry: up to 340 ms in the disc's largest folders (2026-12-06). */
+typedef struct FolderEntry {
+    char *name;
+    uint32_t bytes;
+    int kind; /* 0: unknown (stat), 1: a file, 2: a folder */
+} FolderEntry;
+
+typedef struct Folder {
+    char *path;
+    FolderEntry *entries;
+    int count;
+    int missing; /* no such folder (asked again: the file service's answer costs) */
+} Folder;
+
+static Folder *folders;
+static int folder_count, folder_capacity;
+
+static int compare_entries(const void *a, const void *b)
+{
+    return strcasecmp(((const FolderEntry *)a)->name, ((const FolderEntry *)b)->name);
+}
+
+static void folder_add(Folder *f, int *capacity, const char *name, uint32_t bytes, int kind)
+{
+    if (f->count == *capacity) {
+        *capacity = *capacity ? *capacity * 2 : 64;
+        f->entries = realloc(f->entries, (size_t)*capacity * sizeof *f->entries);
+        if (!f->entries) port_fatal("out of memory for the disc's folders");
+    }
+    f->entries[f->count].name = strdup(name);
+    if (!f->entries[f->count].name) port_fatal("out of memory for the disc's folders");
+    f->entries[f->count].bytes = bytes;
+    f->entries[f->count++].kind = kind;
+}
+
+/* An SD card folder through the file service: 1, or 0 if it cannot be read so. */
+static int folder_read_sd(Folder *f, int *capacity, const char *path)
+{
+    static FS_DirectoryEntry items[32];
+    FS_Archive archive;
+    Handle dir;
+    u32 got, i;
+    int ok = 1;
+
+    if (strncmp(path, "sdmc:/", 6) != 0) return 0;
+    if (R_FAILED(FSUSER_OpenArchive(&archive, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) return 0;
+    if (R_FAILED(FSUSER_OpenDirectory(&dir, archive, fsMakePath(PATH_ASCII, path + 5)))) {
+        FSUSER_CloseArchive(archive);
+        return 0;
+    }
+    for (;;) {
+        if (R_FAILED(FSDIR_Read(dir, &got, sizeof items / sizeof *items, items))) {
+            ok = 0;
+            break;
+        }
+        if (!got) break;
+        for (i = 0; i < got; i++) {
+            char name[256];
+            size_t n;
+            for (n = 0; n < sizeof name - 1 && items[i].name[n]; n++) {
+                name[n] = items[i].name[n] < 0x80 ? (char)items[i].name[n] : '?'; /* the disc's names are ASCII */
+            }
+            name[n] = '\0';
+            folder_add(f, capacity, name, (uint32_t)items[i].fileSize,
+                       items[i].attributes & FS_ATTRIBUTE_DIRECTORY ? 2 : 1);
+        }
+    }
+    FSDIR_Close(dir);
+    FSUSER_CloseArchive(archive);
+    return ok;
+}
+
+static const Folder *folder_named(const char *path)
+{
+    Folder *f;
+    int i, capacity = 0;
+
+    for (i = 0; i < folder_count; i++) {
+        if (strcmp(folders[i].path, path) == 0) return folders[i].missing ? NULL : &folders[i];
+    }
+    if (folder_count == folder_capacity) {
+        folder_capacity = folder_capacity ? folder_capacity * 2 : 32;
+        folders = realloc(folders, (size_t)folder_capacity * sizeof *folders);
+        if (!folders) port_fatal("out of memory for the disc's folders");
+    }
+    f = &folders[folder_count];
+    f->entries = NULL;
+    f->count = 0;
+    f->missing = 0;
+    f->path = strdup(path);
+    if (!f->path) port_fatal("out of memory for the disc's folders");
+    folder_count++;
+    if (!folder_read_sd(f, &capacity, path)) {
+        DIR *dir;
+        struct dirent *item;
+        for (i = 0; i < f->count; i++) free(f->entries[i].name);
+        f->count = 0;
+        dir = opendir(path);
+        if (!dir) {
+            free(f->entries);
+            f->entries = NULL;
+            f->missing = 1;
+            return NULL;
+        }
+        while ((item = readdir(dir)) != NULL) folder_add(f, &capacity, item->d_name, 0, 0);
+        closedir(dir);
+    }
+    qsort(f->entries, (size_t)f->count, sizeof *f->entries, compare_entries);
+    return f;
+}
+
+/* The disc's large folders split (SOAL_DISC_SPLIT, below): ROOT-split/FOLDER/NN/NAME, FOLDER in lower case, NN the
+ * name's bucket. Opening a file makes the file service read its folder from the start up to it: a folder of 1,900
+ * files took up to 340 ms an open, one of 30 a few ms. */
+#define SPLIT_BUCKETS 64
+#define SPLIT_LARGE 128 /* a folder of more entries is split */
+
+static unsigned split_bucket(const char *name)
+{
+    uint32_t hash = 2166136261u; /* FNV-1a, without case */
+    for (; *name; name++) hash = (hash ^ (uint8_t)tolower((unsigned char)*name)) * 16777619u;
+    return hash % SPLIT_BUCKETS;
+}
+
+static int split_find(const char *root, const char *path, char *host, size_t size, uint32_t *bytes, int *directory)
+{
+    char folder[512];
+    const char *name = strrchr(path, '/');
+    const Folder *f;
+    const FolderEntry *found;
+    FolderEntry key;
+    size_t n, i;
+
+    if (!name || name == path || !name[1] || strncmp(root, "sdmc:/", 6) != 0) return 0;
+    n = (size_t)snprintf(folder, sizeof folder, "%s-split/", root);
+    for (i = 0; path + i < name && n < sizeof folder - 4; i++) folder[n++] = (char)tolower((unsigned char)path[i]);
+    snprintf(folder + n, sizeof folder - n, "/%02u", split_bucket(name + 1));
+    f = folder_named(folder);
+    if (!f) return 0;
+    key.name = (char *)(name + 1);
+    found = bsearch(&key, f->entries, (size_t)f->count, sizeof *f->entries, compare_entries);
+    if (!found || found->kind != 1) return 0;
+    snprintf(host, size, "%s/%s", folder, found->name);
+    *bytes = found->bytes;
+    *directory = 0;
+    return 1;
+}
+
 int port_sys_find_file(const char *root, const char *path, char *host, size_t size, uint32_t *bytes, int *directory)
 {
     char rest[256], *token, *save = NULL;
+    const FolderEntry *found = NULL;
     struct stat info;
 
+    if (split_find(root, path, host, size, bytes, directory)) return 1;
     snprintf(host, size, "%s", root);
     snprintf(rest, sizeof rest, "%s", path);
     for (token = strtok_r(rest, "/", &save); token; token = strtok_r(NULL, "/", &save)) {
-        DIR *folder = opendir(host);
-        struct dirent *item;
-        int found = 0;
+        const Folder *folder = folder_named(host);
+        FolderEntry key;
         if (!folder) return 0;
-        while ((item = readdir(folder)) != NULL) {
-            if (strcasecmp(item->d_name, token) == 0) {
-                strncat(host, "/", size - strlen(host) - 1);
-                strncat(host, item->d_name, size - strlen(host) - 1);
-                found = 1;
-                break;
-            }
-        }
-        closedir(folder);
+        key.name = token;
+        found = bsearch(&key, folder->entries, (size_t)folder->count, sizeof *folder->entries, compare_entries);
         if (!found) return 0;
+        strncat(host, "/", size - strlen(host) - 1);
+        strncat(host, found->name, size - strlen(host) - 1);
+    }
+    if (found && found->kind) {
+        *bytes = found->kind == 1 ? found->bytes : 0;
+        *directory = found->kind == 2;
+        return 1;
     }
     if (stat(host, &info) != 0) return 0;
     *bytes = (uint32_t)info.st_size;
     *directory = S_ISDIR(info.st_mode);
     return 1;
+}
+
+/* A folder's entries, read now (not kept): 1, or 0 if it cannot be read through the file service. */
+static int folder_list(const char *path, Folder *f)
+{
+    int capacity = 0, i;
+
+    f->entries = NULL;
+    f->count = 0;
+    if (folder_read_sd(f, &capacity, path)) return 1;
+    for (i = 0; i < f->count; i++) free(f->entries[i].name);
+    free(f->entries);
+    f->entries = NULL;
+    f->count = 0;
+    return 0;
+}
+
+static void folder_free(Folder *f)
+{
+    int i;
+    for (i = 0; i < f->count; i++) free(f->entries[i].name);
+    free(f->entries);
+    f->entries = NULL;
+    f->count = 0;
+}
+
+static void split_progress(const char *what, int moved, int failed, double start)
+{
+    port_log("disc %s: %d files moved, %d failed, %.0f s", what, moved, failed, port_sys_seconds() - start);
+    printf("\x1b[2;0Hdisc %s: %d files, %.0f s   ", what, moved + failed, port_sys_seconds() - start);
+}
+
+/* SOAL_DISC_SPLIT=1: each folder of the disc (SOAL_DISC, on the SD card) of more than SPLIT_LARGE entries has its
+ * files moved into ROOT-split (split_find), once, before the game starts; -1 moves them back. A run stopped half way
+ * leaves both trees, which split_find and the plain lookup read together: the next run goes on. Each move looks the
+ * file up in its old folder: 5,538 files in 30 minutes (2026-12-06). */
+static void disc_split(const char *root, int join)
+{
+    char from[512], to[512], split[512], lower[256];
+    Folder top, inner, bucket;
+    int i, j, k, moved = 0, failed = 0;
+    double start = port_sys_seconds();
+    const char *what = join ? "join" : "split";
+
+    snprintf(split, sizeof split, "%s-split", root);
+    if (!folder_list(join ? split : root, &top)) {
+        port_log("disc %s: cannot read %s", what, join ? split : root);
+        return;
+    }
+    port_log("disc %s: %s, %d entries", what, join ? split : root, top.count);
+    for (i = 0; i < top.count; i++) {
+        size_t n;
+        if (top.entries[i].kind != 2) continue;
+        for (n = 0; top.entries[i].name[n] && n < sizeof lower - 1; n++) {
+            lower[n] = (char)tolower((unsigned char)top.entries[i].name[n]);
+        }
+        lower[n] = '\0';
+        if (!join) {
+            uint64_t made = 0;
+            snprintf(from, sizeof from, "%s/%s", root, top.entries[i].name);
+            if (!folder_list(from, &inner)) continue;
+            if (inner.count > SPLIT_LARGE) {
+                port_log("disc split: %s, %d entries", top.entries[i].name, inner.count);
+                mkdir(split, 0777);
+                snprintf(to, sizeof to, "%s/%s", split, lower);
+                mkdir(to, 0777);
+                for (j = 0; j < inner.count; j++) {
+                    unsigned b = split_bucket(inner.entries[j].name);
+                    if (inner.entries[j].kind != 1) continue;
+                    if (!(made >> b & 1)) {
+                        snprintf(to, sizeof to, "%s/%s/%02u", split, lower, b);
+                        mkdir(to, 0777);
+                        made |= 1ull << b;
+                    }
+                    snprintf(from, sizeof from, "%s/%s/%s", root, top.entries[i].name, inner.entries[j].name);
+                    snprintf(to, sizeof to, "%s/%s/%02u/%s", split, lower, b, inner.entries[j].name);
+                    if (rename(from, to) == 0) moved++;
+                    else failed++;
+                    if ((moved + failed) % 100 == 0) split_progress(what, moved, failed, start);
+                }
+            }
+            folder_free(&inner);
+        } else {
+            /* back into the plain folder of that name (any case), made if missing */
+            Folder plain;
+            const char *name = top.entries[i].name;
+            if (folder_list(root, &plain)) {
+                for (j = 0; j < plain.count; j++) {
+                    if (plain.entries[j].kind == 2 && strcasecmp(plain.entries[j].name, top.entries[i].name) == 0) {
+                        snprintf(lower, sizeof lower, "%s", plain.entries[j].name);
+                        name = lower;
+                        break;
+                    }
+                }
+                folder_free(&plain);
+            }
+            snprintf(to, sizeof to, "%s/%s", root, name);
+            mkdir(to, 0777);
+            snprintf(from, sizeof from, "%s/%s", split, top.entries[i].name);
+            if (!folder_list(from, &inner)) continue;
+            for (j = 0; j < inner.count; j++) {
+                char folder[512];
+                if (inner.entries[j].kind != 2) continue;
+                snprintf(folder, sizeof folder, "%s/%s/%s", split, top.entries[i].name, inner.entries[j].name);
+                if (!folder_list(folder, &bucket)) continue;
+                for (k = 0; k < bucket.count; k++) {
+                    if (bucket.entries[k].kind != 1) continue;
+                    snprintf(from, sizeof from, "%s/%s", folder, bucket.entries[k].name);
+                    snprintf(to, sizeof to, "%s/%s/%s", root, name, bucket.entries[k].name);
+                    if (rename(from, to) == 0) moved++;
+                    else failed++;
+                    if ((moved + failed) % 100 == 0) split_progress(what, moved, failed, start);
+                }
+                folder_free(&bucket);
+                rmdir(folder);
+            }
+            folder_free(&inner);
+            snprintf(from, sizeof from, "%s/%s", split, top.entries[i].name);
+            rmdir(from);
+        }
+    }
+    folder_free(&top);
+    if (join) rmdir(split);
+    split_progress(join ? "join done" : "split done", moved, failed, start);
 }
 
 /* -- start ----------------------------------------------------------------------------------------------- */
@@ -488,6 +875,15 @@ int main(int argc, char **argv)
     mkdir(FOLDER, 0777);
     if (!freopen(LOG_PATH, "w", stderr)) printf("cannot write %s\n", LOG_PATH);
     setvbuf(stderr, NULL, _IOLBF, 1024); /* line by line: the log keeps what came before a hang */
+    {
+        /* The program is built to load words from any address (tools/build/clang_arm.py, -munaligned-access): a
+         * word read at an odd address must give the four bytes there. */
+        static const uint8_t bytes[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+        const uint8_t *volatile at = bytes + 1;
+        uint32_t word;
+        __asm__ volatile("ldr %0, [%1]" : "=r"(word) : "r"(at));
+        if (word != 0x05040302u) port_log("FATAL: a word read at an odd address gave %08lX", (unsigned long)word);
+    }
     settings = fopen("romfs:/settings.txt", "r");
     if (settings) {
         while (fgets(line, sizeof line, settings)) {
@@ -521,6 +917,10 @@ int main(int argc, char **argv)
     if (!retrace_ticks) port_fatal("no memory for the retrace times");
     atexit(finish);
     port_3ds_remote_start(argc > 0 ? argv[0] : NULL);
+    if (port_setting_number("SOAL_DISC_SPLIT", 0)) {
+        const char *root = port_setting("SOAL_DISC", "");
+        if (strncmp(root, "sdmc:/", 6) == 0) disc_split(root, port_setting_number("SOAL_DISC_SPLIT", 0) < 0);
+    }
     start_tick = last_tick = svcGetSystemTick();
     return port_main();
 }

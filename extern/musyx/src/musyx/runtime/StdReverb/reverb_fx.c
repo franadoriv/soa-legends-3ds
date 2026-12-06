@@ -38,7 +38,16 @@ void sndAuxCallbackReverbHI(u8 reason, SND_AUX_INFO *info, void *user) {
   }
 }
 
+#ifdef PORT_GUEST
+/* The port's sound thread may be running an effect (port/host/sound.c): it finishes first. */
+extern void port_sound_quiet(void);
+#define QUIET() port_sound_quiet()
+#else
+#define QUIET()
+#endif
+
 bool sndAuxCallbackUpdateSettingsReverbHI(SND_AUX_REVERBHI *rev) {
+  QUIET();
   rev->tempDisableFX = TRUE;
   ReverbHIModify(&rev->rv, rev->coloration, rev->time, rev->mix, rev->damping, rev->preDelay,
                  rev->crosstalk);
@@ -47,12 +56,14 @@ bool sndAuxCallbackUpdateSettingsReverbHI(SND_AUX_REVERBHI *rev) {
 }
 
 bool sndAuxCallbackPrepareReverbHI(SND_AUX_REVERBHI *rev) {
+  QUIET();
   rev->tempDisableFX = FALSE;
   return ReverbHICreate(&rev->rv, rev->coloration, rev->time, rev->mix, rev->damping, rev->preDelay,
                         rev->crosstalk);
 }
 
 bool sndAuxCallbackShutdownReverbHI(SND_AUX_REVERBHI *rev) {
+  QUIET();
   ReverbHIFree(&rev->rv);
   return TRUE;
 }

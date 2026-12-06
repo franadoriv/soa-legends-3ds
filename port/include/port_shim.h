@@ -4,6 +4,9 @@
 #ifndef PORT_SHIM_H
 #define PORT_SHIM_H
 
+/* Code that is compiled for the port only (a call into host code, port/host): not the matching build's. */
+#define PORT_GUEST 1
+
 /* Section placement only matters to the matching build. */
 #define __declspec(x)
 
@@ -18,6 +21,9 @@ void port_unsupported_asm(void);
  * compiler's own argument pointer, and vsprintf, vprintf and __va_arg (port/host/varargs.c) take it out
  * again. */
 void port_va_info(void *record, char *arguments);
+
+/* Time by kind of work, charged from guest code (port_time.h). */
+#include "port_time.h"
 #define __builtin_va_info(record) \
     ({ __builtin_va_list port_va__; __builtin_va_start(port_va__, 0); \
        port_va_info((void *)(record), (char *)port_va__); })

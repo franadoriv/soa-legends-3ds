@@ -23,9 +23,279 @@ void __GXSetDirtyState(void) {
   if (dState & 0x18) {
     __GXCalculateVLim();
   }
+#ifdef PORT_GX_HOST
+  if (dState & 0x20) {
+    __GXData->bpSentNot = 1; /* as __GXSetVCD would have (port_gx_vertex_kept) */
+  }
+#endif
 
   __GXData->dirtyState = 0;
 }
+
+#ifdef PORT_GX_HOST
+/* The vertex descriptor and formats a caller would set again are already set (ninja_native.c's vertex format memo):
+ * the next draw flushes as if the descriptor had been written again, so it sends no flush primitive either. */
+void port_gx_vertex_kept(void) {
+  __GXData->dirtyState |= 0x20;
+}
+#endif
+
+#ifdef PORT_GX_HOST
+#include "../../../../port/include/port_gx_state.h"
+
+unsigned port_gx_region_registers(GXData *d, unsigned id, unsigned ci, PortGxRegister *out, unsigned n); /* GXTexture.c */
+unsigned port_gx_tlut_registers(unsigned id, unsigned name, PortGxRegister *out, unsigned n);
+int port_gx_default_regions(void); /* GXInit.c */
+
+/* __SetSURegs (GXTexture.c) on the shadow `d`, its writes collected instead of sent. */
+static unsigned port_su_regs(GXData *d, PortGxRegister *out, unsigned n, u32 tmap, u32 tcoord) {
+  u32 field;
+
+  field = GET_REG_FIELD(d->tImage0[tmap], 10, 0);
+  SET_REG_FIELD(d->suTs0[tcoord], 16, 0, field);
+  field = GET_REG_FIELD(d->tImage0[tmap], 10, 10);
+  SET_REG_FIELD(d->suTs1[tcoord], 16, 0, field);
+  field = GET_REG_FIELD(d->tMode0[tmap], 2, 0) == 1;
+  SET_REG_FIELD(d->suTs0[tcoord], 1, 16, field);
+  field = GET_REG_FIELD(d->tMode0[tmap], 2, 2) == 1;
+  SET_REG_FIELD(d->suTs1[tcoord], 1, 16, field);
+  out[n].unit = 0x61, out[n++].value = d->suTs0[tcoord];
+  out[n].unit = 0x61, out[n++].value = d->suTs1[tcoord];
+  d->bpSentNot = 0;
+  return n;
+}
+
+/* __GXSetSUTexRegs (GXTexture.c), the same way. */
+static unsigned port_su_tex_regs(GXData *d, PortGxRegister *out, unsigned n) {
+  u32 nStages, nIndStages, i, map, tmap, coord;
+  u32 *ptref;
+
+  if (d->tcsManEnab == 0xFF) {
+    return n;
+  }
+  nStages = GET_REG_FIELD(d->genMode, 4, 10) + 1;
+  nIndStages = GET_REG_FIELD(d->genMode, 3, 16);
+  for (i = 0; i < nIndStages; i++) {
+    tmap = GET_REG_FIELD(d->iref, 3, 6 * i);
+    coord = GET_REG_FIELD(d->iref, 3, 6 * i + 3);
+    if (!(d->tcsManEnab & (1 << coord))) {
+      n = port_su_regs(d, out, n, tmap, coord);
+    }
+  }
+  for (i = 0; i < nStages; i++) {
+    ptref = &d->tref[i / 2];
+    map = d->texmapId[i];
+    tmap = map & 0xFFFFFEFF;
+    coord = (i & 1) ? GET_REG_FIELD(*ptref, 3, 15) : GET_REG_FIELD(*ptref, 3, 3);
+    if (tmap != 0xFF && !(d->tcsManEnab & (1 << coord)) && (d->tevTcEnab & (1 << i))) {
+      n = port_su_regs(d, out, n, tmap, coord);
+    }
+  }
+  return n;
+}
+
+/* The writes of port_gx_state.h merged into the shadow `d` as the GX calls that would make them leave it; the
+ * registers that results in, in the order written, in `out` (room for 2 * count + 40): then the coordinate scales
+ * and genMode, as GXBegin's state would write them (a draw of host code's own may follow, without GXBegin); the other
+ * dirty state (vertex descriptor, formats) waits for the next GXBegin as before. */
+static unsigned port_gx_merge(GXData *d, const PortGxWrite *w, unsigned count, PortGxRegister *out) {
+  unsigned n = 0, i;
+  u32 *shadow;
+  u32 dirty = 0, xf = 0;
+
+  for (i = 0; i < count; i++, w++) {
+    switch (w->kind) {
+    case PORT_GX_BP:
+      out[n].unit = 0x61, out[n++].value = (u32)w->reg << 24 | (w->value & 0xFFFFFF);
+      continue;
+    case PORT_GX_XF:
+      out[n].unit = 0x10, out[n].address = (u16)(0x1000 + w->reg), out[n++].value = w->value;
+      xf = 1;
+      continue;
+    case PORT_GX_TEVC:
+      shadow = &d->tevc[w->reg];
+      break;
+    case PORT_GX_TEVA:
+      shadow = &d->teva[w->reg];
+      break;
+    case PORT_GX_TREF:
+      shadow = &d->tref[w->reg];
+      dirty |= 1;
+      break;
+    case PORT_GX_CMODE0:
+      shadow = &d->cmode0;
+      break;
+    case PORT_GX_PECTRL:
+      shadow = &d->peCtrl;
+      break;
+    case PORT_GX_GENMODE:
+      d->genMode = (d->genMode & ~w->mask) | (w->value & w->mask);
+      dirty |= 4;
+      continue;
+    case PORT_GX_AMB:
+      d->ambColor[w->reg] = w->value;
+      out[n].unit = 0x10, out[n].address = (u16)(0x100A + w->reg), out[n++].value = w->value;
+      xf = 1;
+      continue;
+    case PORT_GX_MAT:
+      d->matColor[w->reg] = w->value;
+      out[n].unit = 0x10, out[n].address = (u16)(0x100C + w->reg), out[n++].value = w->value;
+      xf = 1;
+      continue;
+    case PORT_GX_MATIDXA:
+      d->matIdxA = (d->matIdxA & ~w->mask) | (w->value & w->mask);
+      out[n].unit = 0x08, out[n].cp = 0x30, out[n++].value = d->matIdxA;
+      out[n].unit = 0x10, out[n].address = 0x1018, out[n++].value = d->matIdxA;
+      xf = 1;
+      continue;
+    case PORT_GX_STAGE:
+      d->texmapId[w->reg] = w->value;
+      if (w->mask) {
+        d->tevTcEnab |= 1 << w->reg;
+      } else {
+        d->tevTcEnab &= ~(1 << w->reg);
+      }
+      dirty |= 1;
+      continue;
+    case PORT_GX_TEXTURE:
+      d->tImage0[w->reg] = w->value;
+      d->tMode0[w->reg] = w->mask;
+      dirty |= 1;
+      continue;
+    case PORT_GX_REGION:
+      n = port_gx_region_registers(d, w->reg, w->value, out, n);
+      continue;
+    case PORT_GX_TLUT:
+      n = port_gx_tlut_registers(w->reg, w->value, out, n);
+      continue;
+    default:
+      continue;
+    }
+    *shadow = (*shadow & ~w->mask) | (w->value & w->mask);
+    out[n].unit = 0x61, out[n++].value = *shadow;
+  }
+  dirty |= d->dirtyState & 5;
+  if (dirty & 1) {
+    n = port_su_tex_regs(d, out, n);
+  }
+  if (dirty & 4) {
+    out[n].unit = 0x61, out[n++].value = d->genMode;
+  }
+  d->dirtyState &= ~5u;
+  /* Whether a raster register was written after the last transform unit write (the flush primitive of the next
+   * GXBegin): as if the transform unit's came last, as the faithful calls of a material leave it. */
+  d->bpSentNot = xf ? 1 : n ? 0 : d->bpSentNot;
+  return n;
+}
+
+int port_gx_apply(const PortGxWrite *w, unsigned count) {
+  PortGxRegister out[2 * 64 + 40];
+
+  int live = port_gx_registers_ready();
+
+  if (count > 64 || !(live || port_gx_recording()) || !port_gx_default_regions()) {
+    return 0;
+  }
+  GX_MATERIAL_WRITE();
+  if (live) {
+    port_gx_registers(out, port_gx_merge(__GXData, w, count, out));
+  } else {
+    port_gx_registers_list(out, port_gx_merge(__GXData, w, count, out));
+  }
+  return 1;
+}
+
+/* For the walk's material memo (port/host/nm_state.c): writes the caller applied last are not applied again, nothing
+ * having written their registers since; the shadow is left as port_gx_apply would leave it, the flush primitive's
+ * flag `sent` (bpSentNot after that last apply). 0 when state is dirty (the coordinate scales or genMode would be
+ * written): then the caller applies them. */
+int port_gx_kept(int sent) {
+  if (__GXData->dirtyState & 5) {
+    return 0;
+  }
+  __GXData->bpSentNot = (u16)sent;
+  return 1;
+}
+
+int port_gx_bp_sent(void) {
+  return __GXData->bpSentNot;
+}
+
+void port_gx_raster_written(void) {
+  __GXData->bpSentNot = 0;
+}
+
+/* A blend or cull write (PORT_GX_CMODE0, PORT_GX_GENMODE) that leaves the shadow as it is, no state dirty: the
+ * caller, knowing the registers hold the shadow's values (no display list since it last applied one), need not
+ * apply it. The shadow is left as port_gx_apply would leave it (a raster register written last). */
+int port_gx_kept_write(const PortGxWrite *w) {
+  GXData *d = __GXData;
+  u32 *shadow;
+
+  if (d->dirtyState & 5) {
+    return 0;
+  }
+  switch (w->kind) {
+  case PORT_GX_CMODE0:
+    shadow = &d->cmode0;
+    break;
+  case PORT_GX_GENMODE:
+    shadow = &d->genMode;
+    break;
+  default:
+    return 0;
+  }
+  if (((*shadow & ~w->mask) | (w->value & w->mask)) != *shadow) {
+    return 0;
+  }
+  d->bpSentNot = 0;
+  return 1;
+}
+
+/* For the check of host code's writes (port_gx_state.h). */
+unsigned port_gx_shadow_bytes(void) {
+  return sizeof(GXData);
+}
+
+void port_gx_shadow_save(void *to) {
+  __builtin_memcpy(to, __GXData, sizeof(GXData));
+}
+
+unsigned port_gx_simulate(const PortGxWrite *w, unsigned count, const void *before, PortGxRegister *out,
+                          unsigned *differ) {
+  static GXData d;
+  unsigned n, i, bad = 0;
+
+  if (count > 64) {
+    *differ = 0;
+    return 0;
+  }
+  __builtin_memcpy(&d, before, sizeof d);
+  n = port_gx_merge(&d, w, count, out);
+  for (i = 0; i < 16; i++) {
+    bad |= (d.tevc[i] != __GXData->tevc[i]) ? PORT_GX_DIFFER_TEVC : 0;
+    bad |= (d.teva[i] != __GXData->teva[i]) ? PORT_GX_DIFFER_TEVA : 0;
+    bad |= (d.texmapId[i] != __GXData->texmapId[i]) ? PORT_GX_DIFFER_TEXMAP : 0;
+  }
+  for (i = 0; i < 8; i++) {
+    bad |= (d.tref[i] != __GXData->tref[i]) ? PORT_GX_DIFFER_TREF : 0;
+    bad |= (d.tImage0[i] != __GXData->tImage0[i]) ? PORT_GX_DIFFER_IMAGE : 0;
+    bad |= (d.tMode0[i] != __GXData->tMode0[i]) ? PORT_GX_DIFFER_MODE : 0;
+  }
+  for (i = 0; i < 2; i++) {
+    bad |= (d.ambColor[i] != __GXData->ambColor[i]) ? PORT_GX_DIFFER_AMB : 0;
+    bad |= (d.matColor[i] != __GXData->matColor[i]) ? PORT_GX_DIFFER_MAT : 0;
+  }
+  bad |= (d.cmode0 != __GXData->cmode0) ? PORT_GX_DIFFER_CMODE0 : 0;
+  bad |= (d.peCtrl != __GXData->peCtrl) ? PORT_GX_DIFFER_PECTRL : 0;
+  bad |= (d.genMode != __GXData->genMode) ? PORT_GX_DIFFER_GENMODE : 0;
+  bad |= (d.matIdxA != __GXData->matIdxA) ? PORT_GX_DIFFER_MATIDX : 0;
+  bad |= (d.tevTcEnab != __GXData->tevTcEnab) ? PORT_GX_DIFFER_TCENAB : 0;
+  bad |= (d.nextTexRgn != __GXData->nextTexRgn || d.nextTexRgnCI != __GXData->nextTexRgnCI) ? PORT_GX_DIFFER_REGION : 0;
+  *differ = bad;
+  return n;
+}
+#endif
 
 void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
 
@@ -39,6 +309,20 @@ void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
   GX_WRITE_U8(vtxfmt | type);
   GX_WRITE_U16(nverts);
 }
+
+#ifdef PORT_GUEST
+/* GXBegin without its command: for a draw that host code then writes whole (port/host/ninja_fast.c). */
+void __GXBeginState(void) {
+
+  if (__GXData->dirtyState != 0) {
+    __GXSetDirtyState();
+  }
+
+  if (*(u32 *)&__GXData->vNumNot == 0) {
+    __GXSendFlushPrim();
+  }
+}
+#endif
 
 void __GXSendFlushPrim(void) {
   u32 i;

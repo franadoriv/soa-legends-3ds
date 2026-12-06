@@ -329,18 +329,18 @@ void GXGetTexObjLODAll(const GXTexObj *to, GXTexFilter *min_filt, GXTexFilter *m
                        GXAnisotropy *max_aniso) {
   const __GXTexObjInt *t = (const __GXTexObjInt *)to;
 
-  *min_filt = HW2GXFiltConv[GET_REG_FIELD(t->mode0, 3, 5)];
-  *mag_filt = GET_REG_FIELD(t->mode0, 1, 4);
-  *min_lod = (f32)(u32)GET_REG_FIELD(t->mode1, 8, 0) / 16.0f;
-  *max_lod = (f32)(u32)GET_REG_FIELD(t->mode1, 8, 8) / 16.0f;
+  GX_OUT_U32(min_filt, HW2GXFiltConv[GET_REG_FIELD(t->mode0, 3, 5)]);
+  GX_OUT_U32(mag_filt, GET_REG_FIELD(t->mode0, 1, 4));
+  GX_OUT_F32(min_lod, (f32)(u32)GET_REG_FIELD(t->mode1, 8, 0) / 16.0f);
+  GX_OUT_F32(max_lod, (f32)(u32)GET_REG_FIELD(t->mode1, 8, 8) / 16.0f);
   {
     u32 b = GET_REG_FIELD(t->mode0, 8, 9);
     s16 c = b;
-    *lod_bias = (f32)(s8)c / 32.0f;
+    GX_OUT_F32(lod_bias, (f32)(s8)c / 32.0f);
   }
   *bias_clamp = GET_REG_FIELD(t->mode0, 1, 21);
   *do_edge_lod = !GET_REG_FIELD(t->mode0, 1, 8);
-  *max_aniso = GET_REG_FIELD(t->mode0, 2, 19);
+  GX_OUT_U32(max_aniso, GET_REG_FIELD(t->mode0, 2, 19));
 }
 
 void GXLoadTexObjPreLoaded(GXTexObj *obj, GXTexRegion *region, GXTexMapID id) {
@@ -348,6 +348,7 @@ void GXLoadTexObjPreLoaded(GXTexObj *obj, GXTexRegion *region, GXTexMapID id) {
   __GXTexObjInt *t = (__GXTexObjInt *)obj;
   __GXTexRegionInt *r = (__GXTexRegionInt *)region;
 
+  GX_TEXTURE_LOAD();
   SET_REG_FIELD(t->mode0, 8, 24, GXTexMode0Ids[id]);
   SET_REG_FIELD(t->mode1, 8, 24, GXTexMode1Ids[id]);
   SET_REG_FIELD(t->image0, 8, 24, GXTexImage0Ids[id]);
@@ -396,6 +397,7 @@ void GXLoadTlut(const GXTlutObj *tlut_obj, GXTlut tlut_name) {
   u32 tlut_offset;
   __GXTlutObjInt *t = (__GXTlutObjInt *)tlut_obj;
 
+  GX_TEXTURE_LOAD();
   r = (__GXTlutRegionInt *)__GXData->tlutRegionCallback(tlut_name);
 
   __GXFlushTextureState();
@@ -699,3 +701,72 @@ void __GXSetTmemConfig(u32 config) {
     break;
   }
 }
+
+#ifdef PORT_GX_HOST
+#include "../../../../port/include/port_gx_state.h"
+
+static void port_gx_put(PortGxWrite *w, unsigned kind, unsigned reg, u32 value, u32 mask) {
+  w->kind = (unsigned char)kind;
+  w->unused = 0;
+  w->reg = (unsigned short)reg;
+  w->value = value;
+  w->mask = mask;
+}
+
+/* What GXLoadTexObj writes for the texture object GXInitTexObj (or GXInitTexObjCI) and GXInitTexObjLOD make from
+ * `s` (port_gx_state.h): the texture's registers, its TMEM region's (PORT_GX_REGION, taken when the writes are
+ * applied, as the region callback would take it), its palette's (PORT_GX_TLUT) and the shadow's image and mode. */
+unsigned port_gx_texture_writes(PortGxWrite *w, const PortGxTexture *s) {
+  GXTexObj obj;
+  __GXTexObjInt *t = (__GXTexObjInt *)&obj;
+  unsigned n = 0, id = s->map & 7;
+
+  if (s->ci) {
+    GXInitTexObjCI(&obj, s->image, s->width, s->height, (GXCITexFmt)s->format, (GXTexWrapMode)s->wrap_s,
+                   (GXTexWrapMode)s->wrap_t, s->mipmap, s->tlut);
+  } else {
+    GXInitTexObj(&obj, s->image, s->width, s->height, s->format, (GXTexWrapMode)s->wrap_s,
+                 (GXTexWrapMode)s->wrap_t, s->mipmap);
+  }
+  GXInitTexObjLOD(&obj, (GXTexFilter)s->min_filter, (GXTexFilter)s->mag_filter, s->min_lod, s->max_lod, s->lod_bias,
+                  s->bias_clamp, s->edge_lod, (GXAnisotropy)s->max_aniso);
+  SET_REG_FIELD(t->mode0, 8, 24, GXTexMode0Ids[id]);
+  SET_REG_FIELD(t->mode1, 8, 24, GXTexMode1Ids[id]);
+  SET_REG_FIELD(t->image0, 8, 24, GXTexImage0Ids[id]);
+  SET_REG_FIELD(t->image3, 8, 24, GXTexImage3Ids[id]);
+  port_gx_put(w + n++, PORT_GX_BP, t->mode0 >> 24, t->mode0 & 0xFFFFFF, 0);
+  port_gx_put(w + n++, PORT_GX_BP, t->mode1 >> 24, t->mode1 & 0xFFFFFF, 0);
+  port_gx_put(w + n++, PORT_GX_BP, t->image0 >> 24, t->image0 & 0xFFFFFF, 0);
+  port_gx_put(w + n++, PORT_GX_REGION, id, t->fmt == GX_TF_C4 || t->fmt == GX_TF_C8 || t->fmt == GX_TF_C14X2, 0);
+  port_gx_put(w + n++, PORT_GX_BP, t->image3 >> 24, t->image3 & 0xFFFFFF, 0);
+  if (!(t->flags & 2)) {
+    port_gx_put(w + n++, PORT_GX_TLUT, id, t->tlutName, 0);
+  }
+  port_gx_put(w + n++, PORT_GX_TEXTURE, id, t->image0, t->mode0);
+  return n;
+}
+
+/* GXLoadTexObj's region (the default region callback's choice, made on the shadow `d`) and its two registers. */
+int port_gx_region_by_map(void); /* GXInit.c */
+
+unsigned port_gx_region_registers(GXData *d, unsigned id, unsigned ci, PortGxRegister *out, unsigned n) {
+  __GXTexRegionInt *r = (__GXTexRegionInt *)(port_gx_region_by_map() ? (ci ? &d->TexRegionsCI[id & 3] : &d->TexRegions[id & 7])
+                                             : ci ? &d->TexRegionsCI[d->nextTexRgnCI++ & 3]
+                                                  : &d->TexRegions[d->nextTexRgn++ & 7]);
+
+  SET_REG_FIELD(r->image1, 8, 24, GXTexImage1Ids[id & 7]);
+  SET_REG_FIELD(r->image2, 8, 24, GXTexImage2Ids[id & 7]);
+  out[n].unit = 0x61, out[n++].value = r->image1;
+  out[n].unit = 0x61, out[n++].value = r->image2;
+  return n;
+}
+
+/* GXLoadTexObj's palette register, from the palette region the callback gives. */
+unsigned port_gx_tlut_registers(unsigned id, unsigned name, PortGxRegister *out, unsigned n) {
+  __GXTlutRegionInt *r = (__GXTlutRegionInt *)__GXData->tlutRegionCallback(name);
+
+  SET_REG_FIELD(r->tlutObj.tlut, 8, 24, GXTexTlutIds[id & 7]);
+  out[n].unit = 0x61, out[n++].value = r->tlutObj.tlut;
+  return n;
+}
+#endif

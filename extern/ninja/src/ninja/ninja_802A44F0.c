@@ -8,6 +8,33 @@
  * `opt_propagation off` fits equally well. */
 #pragma opt_dead_assignments off
 
+#ifdef PORT_GUEST
+/* fn_802A49F4's strips in host code (port/host/ninja_fast.c, SOAL_NINJA_STRIPS). */
+extern int port_ninja_strips(void);
+extern s16* port_ninja_strip(u32 format, u32 count, s16* p, NjPosNrm* v, u32 skip);
+extern s16* port_ninja_strip_set(u32 format, u32 strips, s16* p, NjPosNrm* v, u32 skip, s32 flip);
+extern u32 port_ninja_strip_result(void);
+/* A model's strip chunk from its mesh (port/host/ninja_native.c); the slots a strip chunk drawn the faithful
+ * way reads, made first when a model drawn natively skipped them. */
+extern s32 port_nm_active(void);
+extern s16* port_nm_strips(u32 format, u32 strips, s16* p, u32 skip, s32 flip);
+extern u32 port_nm_strip_result(void);
+extern void port_nm_make(s16* p, u32 strips, u32 skip);
+/* Measuring aids (ninja_native.c, SOAL_NJ_PROBE). */
+extern s32 port_nj_probe(void);
+extern s32 port_gx_native_ready(void);
+extern void __GXBeginState(void);
+/* The strip vertex format memo (ninja_native.c, SOAL_NJ_VERTEX_MEMO): fn_802A49F4's vertex descriptor and format
+ * not set again when they are set already. */
+extern s32 port_nj_vertex_same(u32 fmt);
+extern void port_nj_vertex_set(u32 fmt);
+#define NJ_VERTEX_SAME(fmt) port_nj_vertex_same(fmt)
+#define NJ_VERTEX_SET(fmt) port_nj_vertex_set(fmt)
+#else
+#define NJ_VERTEX_SAME(fmt) 0
+#define NJ_VERTEX_SET(fmt)
+#endif
+
 void fn_802A44F0(s16* p, NjColVtx* v, u32 hdr, s32 side) {
     s32 len;
     s32 total;
@@ -171,21 +198,60 @@ void fn_802A49F4(s16* p, NjPosNrm* v, s32 hdr, s32 side, f32 scale) {
     f32 x, y, z;
     f32 nx, ny, nz;
 
-    fn_8029B1E0(GX_DIRECT, GX_DIRECT, GX_INDEX16);
+#ifdef PORT_GUEST
+    if (port_nj_probe() == 12 && !port_gx_native_ready()) return;
+#endif
+    fmt = scale == 65.0f ? GX_VTXFMT2 : GX_VTXFMT3;
+    if (!NJ_VERTEX_SAME(fmt)) {
+        fn_8029B1E0(GX_DIRECT, GX_DIRECT, GX_INDEX16);
+        if (fmt == GX_VTXFMT2) {
+            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
+        } else {
+            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_TEX0, GX_TEX_ST, GX_S16, 10);
+        }
+        NJ_VERTEX_SET(fmt);
+    }
     nuv = (hdr >> 14) & 3;
     hdr &= 0x3fff;
     total = 0;
-    if (scale == 65.0f) {
-        fmt = GX_VTXFMT2;
-        GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
-        GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
-        GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
-    } else {
-        fmt = GX_VTXFMT3;
-        GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
-        GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
-        GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_TEX0, GX_TEX_ST, GX_S16, 10);
+#ifdef PORT_GUEST
+    /* The whole set as one strip (port/host/ninja_fast.c): the culling of the strips of positive length,
+     * the others turned round, then the culling the last strip left. */
+    if (port_ninja_strips()) {
+        u32 front = lbl_803008C0[side][lbl_80347E20], back = lbl_80300898[side][lbl_80347E20];
+        s32 flip = front != back;
+        u32 drawn;
+        s16* end;
+        if (!flip || ((front ^ back) == 3 && front != 0 && back != 0)) {
+            GXSetCullMode(front);
+            if (port_nj_probe() == 13 && port_gx_native_ready()) {
+                __GXBeginState();
+                return;
+            }
+            end = NULL;
+            if (port_nm_active()) {
+                end = port_nm_strips(fmt, hdr, p, nuv, flip);
+                if (end) drawn = port_nm_strip_result();
+            }
+            if (!end) {
+                port_nm_make(p, hdr, nuv);
+                end = port_ninja_strip_set(fmt, hdr, p, v, nuv, flip);
+                if (end) drawn = port_ninja_strip_result();
+            }
+            if (end) {
+                if ((drawn >> 31) && flip) GXSetCullMode(back);
+                lbl_80347EF0 += drawn & 0x7FFFFFFF;
+                return;
+            }
+            cull = front;
+        }
     }
+    port_nm_make(p, hdr, nuv);
+#endif
     do {
         len = *p++;
         if (len < 0) {
@@ -203,6 +269,12 @@ void fn_802A49F4(s16* p, NjPosNrm* v, s32 hdr, s32 side, f32 scale) {
             }
         }
         total += len;
+#ifdef PORT_GUEST
+        if (port_ninja_strips()) { /* the same GXSetArray, GXBegin and vertices */
+            p = port_ninja_strip(fmt, len, p, v, nuv);
+            continue;
+        }
+#endif
         GXSetArray(GX_VA_TEX0, p + 1, 6);
         GXBegin(GX_TRIANGLESTRIP, fmt, len);
         i = 0;

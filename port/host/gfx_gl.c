@@ -561,6 +561,9 @@ void gfx_gl_point(const GfxVertex *a)
 
 /* -- the frame buffer ------------------------------------------------------------------------------- */
 
+/* Only the 3DS's back end sends Ninja's shadows to the stencil (ninja_native.h); here they go the console's way. */
+void gfx_gl_stencil(int mode) { (void)mode; }
+
 /* GXSetCopyClear's colour and depth into a rectangle, under the colour, alpha and depth write
  * controls (gfx_fifo.c does the same for the software frame buffer). */
 void gfx_gl_clear(int left, int top, int width, int height)
@@ -685,5 +688,6 @@ void gfx_gl_read(int left, int top, int width, int height, int depth)
     (void)left; (void)top; (void)width; (void)height; (void)depth;
 }
 void gfx_gl_present(int left, int top, int width, int height) { (void)left; (void)top; (void)width; (void)height; }
+void gfx_gl_stencil(int mode) { (void)mode; }
 
 #endif

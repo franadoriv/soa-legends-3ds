@@ -8,6 +8,15 @@
 static __GXFifoObj DisplayListFifo;
 static volatile __GXFifoObj* OldCPUFifo;
 static GXData __savedGXdata;
+#ifdef PORT_GX_HOST
+extern u32 port_gx_matrix_loads; /* GXTransform.c: what a list held is not known after these */
+#define LIST_MATRICES_FORGET() (port_gx_matrix_loads++)
+void port_gx_list_called(void); /* gfx_fifo.c: what the registers hold is not known after a list's call */
+#define LIST_CALLED() port_gx_list_called()
+#else
+#define LIST_MATRICES_FORGET() ((void)0)
+#define LIST_CALLED() ((void)0)
+#endif
 
 void GXBeginDisplayList(void* list, u32 size) {
     __GXFifoObj* CPUFifo = (__GXFifoObj*)GXGetCPUFifo();
@@ -21,6 +30,7 @@ void GXBeginDisplayList(void* list, u32 size) {
         __GXSetDirtyState();
     }
 
+    LIST_MATRICES_FORGET();
     if (gx->dlSaveContext != 0) {
         memcpy(&__savedGXdata, gx, sizeof(__savedGXdata));
     }
@@ -46,6 +56,7 @@ u32 GXEndDisplayList(void) {
     u32 cpenable;
 
     CHECK_GXBEGIN(195, "GXEndDisplayList");
+    LIST_MATRICES_FORGET();
     ASSERTMSGLINE(196, gx->inDispList == TRUE, "GXEndDisplayList: no display list in progress");
     if (gx->dirtyState != 0) {
         __GXSetDirtyState();
@@ -78,6 +89,8 @@ u32 GXEndDisplayList(void) {
 
 void GXCallDisplayList(void* list, u32 nbytes) {
     CHECK_GXBEGIN(254, "GXCallDisplayList");
+    LIST_MATRICES_FORGET();
+    LIST_CALLED();
     ASSERTMSGLINE(255, !gx->inDispList, "GXCallDisplayList: display list already in progress");
     ASSERTMSGLINE(256, (nbytes & 0x1F) == 0, "GXCallDisplayList: nbytes is not 32 byte aligned");
     ASSERTMSGLINE(257, ((u32)list & 0x1F) == 0, "GXCallDisplayList: list is not 32 byte aligned");

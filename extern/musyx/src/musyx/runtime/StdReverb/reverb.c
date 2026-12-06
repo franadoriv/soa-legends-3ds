@@ -705,8 +705,18 @@ static void HandleReverb(s32 *sptr, SND_AUX_REVERBHI *rv, s32 k) {
 }
 #endif
 
+#ifdef PORT_GUEST
+/* The port's host code does it (port/host/reverb_native.c); 0: here. */
+extern int port_reverb_hi(u32 left, u32 right, u32 surround, u32 rev);
+#endif
+
 void ReverbHICallback(s32 *left, s32 *right, s32 *surround, SND_AUX_REVERBHI *rev) {
   u8 i;
+#ifdef PORT_GUEST
+  if (port_reverb_hi((u32)left, (u32)right, (u32)surround, (u32)rev)) {
+    return;
+  }
+#endif
 #if MUSY_TARGET == MUSY_TARGET_PC
   // TODO: i don't know why this is necessary yet...
   for (i = 0; i < 9; ++i) {
