@@ -22,8 +22,8 @@
 
 #define TICKS_PER_SECOND 268111856ull
 #define TICKS_PER_RETRACE (TICKS_PER_SECOND * 1001 / 60000)
-#define SOUND_BUFFERS 8
-#define SOUND_FRAMES 800 /* 25 ms each at 32 kHz */
+#define SOUND_BUFFERS_MOST 24
+#define SOUND_SPACE 6400 /* frames, 200 ms: the buffers all queued */
 
 void gfx_pica_close(void);
 void gfx_fifo_stop(void); /* port/host/gfx_fifo.c */
@@ -33,10 +33,156 @@ void port_3ds_remote_pad(PortPad *pad);
 extern int port_3ds_fps; /* screens_3ds.c: the frames a second shown */
 
 static int live = -1, sound_on, filling = -1;
-static unsigned filled, sound_written, sound_dropped;
-static ndspWaveBuf waves[SOUND_BUFFERS];
+static unsigned filled;
+static ndspWaveBuf waves[SOUND_BUFFERS_MOST];
+static int sound_buffers = 20;
+static unsigned sound_frames = 320; /* SOAL_SOUND_FRAMES */
 static int16_t *sound;
 static u64 due;
+
+/* The sound's way out, counted for the status (remote_3ds.c) and the log (every 600 retraces), by the game's thread:
+ * the buffers given to the DSP; of them, those given when it had nothing left to play (it had run dry: the speakers
+ * silent from the moment the last one ended) and that silence in all, in microseconds; the frames dropped because
+ * every buffer was queued; and how much the DSP still had to play as each buffer was given, by ranges: nothing, to
+ * 25 ms, to 50, to 100, more. */
+enum { SO_BUFFERS, SO_DRY, SO_SILENT_US, SO_DROPPED, SO_AHEAD, SO_COUNTS = SO_AHEAD + 5 };
+uint32_t port_3ds_sound_out[SO_COUNTS] __attribute__((aligned(32)));
+static u64 sound_end; /* when the DSP will have played all it was given, by the system's tick */
+
+/* What the DSP still has to play, in frames: the buffers queued and the rest of the one playing. */
+static unsigned sound_queued(void)
+{
+    unsigned total = 0;
+    int k;
+
+    for (k = 0; k < sound_buffers; k++) {
+        if (waves[k].status == NDSP_WBUF_QUEUED) total += sound_frames;
+        else if (waves[k].status == NDSP_WBUF_PLAYING) {
+            u32 at = ndspChnGetSamplePos(0);
+            total += at < sound_frames ? sound_frames - at : 0;
+        }
+    }
+    return total;
+}
+
+/* A buffer is given to the DSP: counted. */
+static void sound_given(void)
+{
+    u64 now = svcGetSystemTick();
+    unsigned queued = sound_queued(), ms = queued / 32, range;
+
+    port_3ds_sound_out[SO_BUFFERS]++;
+    if (!queued && sound_end) {
+        static unsigned logged;
+        uint32_t us = now > sound_end ? (uint32_t)((now - sound_end) * 1000000 / TICKS_PER_SECOND) : 0;
+        port_3ds_sound_out[SO_DRY]++;
+        port_3ds_sound_out[SO_SILENT_US] += us;
+        if (logged < 100 && (us >= 20000 || logged < 30) && port_setting_number("SOAL_SOUND_LOG", 1)) {
+            logged++;
+            port_log("sound: the DSP ran dry, silent %.1f ms before retrace %u (%u blocks due and not played)", us / 1000.0,
+                     port_frame, (unsigned)(port_sound_blocks[PORT_SOUND_DUE] - port_sound_blocks[PORT_SOUND_PLAYED]));
+        }
+    }
+    range = !queued ? 0 : ms < 25 ? 1 : ms < 50 ? 2 : ms < 100 ? 3 : 4;
+    port_3ds_sound_out[SO_AHEAD + range]++;
+    sound_end = now + (u64)(queued + sound_frames) * TICKS_PER_SECOND / 32000;
+}
+
+/* The sound's clock (sound.c): SOAL_SOUND_CLOCK=1, the default, gives the mixer as many blocks at each retrace as
+ * keep SOAL_SOUND_AHEAD ms (default 80) on their way to the speakers (queued on the DSP, in the buffer being
+ * filled, due and not yet mixed or played), so that the sound goes on at the DSP's pace whatever the game's; 0 lets
+ * the retraces keep the time as on the PC (a video frame's sound each), which repeats exactly but runs dry whenever
+ * the game is slower than 59.94 retraces a second. */
+static int sound_clock = -1;
+static unsigned sound_ahead; /* frames */
+
+int port_live_sound_blocks(unsigned pending)
+{
+    unsigned level;
+
+    if (!port_live_open() || !sound_on || port_fast) return -1;
+    if (sound_clock < 0) {
+        long ms = port_setting_number("SOAL_SOUND_AHEAD", 80);
+        sound_clock = port_setting_number("SOAL_SOUND_CLOCK", 1) != 0;
+        sound_ahead = (unsigned)(ms < 10 ? 10 : ms > 200 ? 200 : ms) * 32;
+        port_log("the sound's time kept by %s", sound_clock ? "the speakers (SOAL_SOUND_CLOCK)" : "the retraces");
+    }
+    if (!sound_clock) return -1;
+    level = sound_queued() + (filling >= 0 ? filled : 0) + pending * 160;
+    return level >= sound_ahead ? 0 : (int)((sound_ahead - level + 159) / 160);
+}
+
+/* Every 600 retraces, the log's line of the sound's way out since the last. */
+static void sound_log(void)
+{
+    static uint32_t last[SO_COUNTS], last_blocks[PORT_SOUND_COUNTS], last_frame;
+    uint32_t now[SO_COUNTS], blocks[PORT_SOUND_COUNTS], d[SO_COUNTS];
+    unsigned retraces = port_frame - last_frame;
+    int k;
+
+    memcpy(now, port_3ds_sound_out, sizeof now);
+    memcpy(blocks, port_sound_blocks, sizeof blocks);
+    for (k = 0; k < SO_COUNTS; k++) d[k] = now[k] - last[k];
+    if (retraces) {
+        port_log("sound, retraces %u-%u: blocks due %lu, played %lu, behind %.1f a retrace (at most %lu); out: %lu buffers, "
+                 "dry %lu times, silent %lu ms, %lu frames dropped; ahead at a buffer: nothing %lu, to 25 ms %lu, to 50 "
+                 "%lu, to 100 %lu, more %lu", last_frame, port_frame,
+                 (unsigned long)(blocks[PORT_SOUND_DUE] - last_blocks[PORT_SOUND_DUE]),
+                 (unsigned long)(blocks[PORT_SOUND_PLAYED] - last_blocks[PORT_SOUND_PLAYED]),
+                 (double)(blocks[PORT_SOUND_BEHIND] - last_blocks[PORT_SOUND_BEHIND]) / retraces,
+                 (unsigned long)blocks[PORT_SOUND_BEHIND_MOST], (unsigned long)d[SO_BUFFERS], (unsigned long)d[SO_DRY],
+                 (unsigned long)d[SO_SILENT_US] / 1000, (unsigned long)d[SO_DROPPED], (unsigned long)d[SO_AHEAD],
+                 (unsigned long)d[SO_AHEAD + 1], (unsigned long)d[SO_AHEAD + 2], (unsigned long)d[SO_AHEAD + 3],
+                 (unsigned long)d[SO_AHEAD + 4]);
+    }
+    port_sound_blocks[PORT_SOUND_BEHIND_MOST] = 0;
+    memcpy(last, now, sizeof last);
+    memcpy(last_blocks, blocks, sizeof last_blocks);
+    last_frame = port_frame;
+}
+
+/* Every 600 retraces, the pace since the last: retraces a second, the frames shown by the time since the one before
+ * (gfx_pica.c), and the game's thread's time a retrace: its work and what it waited for (the drawing thread, the
+ * mix, the disc), and the drawing thread's idle time, to find where the frame rate drops and why. */
+extern uint32_t gfx_pica_gaps[4];
+void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS]); /* sys_3ds.c */
+
+static void pace_log(void)
+{
+    static uint32_t last_gaps[4], last_frame;
+    static uint64_t last_game[PORT_TIME_KINDS], last_draw[PORT_TIME_KINDS];
+    static u64 last_tick;
+    uint64_t game[PORT_TIME_KINDS], draw[PORT_TIME_KINDS], work = 0;
+    uint32_t gaps[4];
+    u64 now = svcGetSystemTick();
+    double ms = 1000.0 / TICKS_PER_SECOND / (port_frame > last_frame ? port_frame - last_frame : 1);
+    int k;
+
+    for (k = 0; k < 4; k++) gaps[k] = __atomic_load_n(&gfx_pica_gaps[k], __ATOMIC_RELAXED);
+    port_3ds_time_spent(0, game);
+    port_3ds_time_spent(1, draw);
+    for (k = 0; k < PORT_TIME_KINDS; k++) {
+        if (k != PORT_TIME_PACE && k != PORT_TIME_GX_WAIT && k != PORT_TIME_SOUND && k != PORT_TIME_IO_WAIT) {
+            work += game[k] - last_game[k];
+        }
+    }
+    if (last_tick && now > last_tick) {
+        port_log("pace, retraces %u-%u: %.1f retraces a second; frames apart: to 35 ms %lu, to 51 %lu, to 68 %lu, more %lu; "
+                 "game thread a retrace: work %.1f ms, waiting for the drawing thread %.1f, the mix %.1f, the disc %.1f; "
+                 "drawing thread idle %.1f", last_frame, port_frame,
+                 (port_frame - last_frame) * (double)TICKS_PER_SECOND / (now - last_tick),
+                 (unsigned long)(gaps[0] - last_gaps[0]), (unsigned long)(gaps[1] - last_gaps[1]),
+                 (unsigned long)(gaps[2] - last_gaps[2]), (unsigned long)(gaps[3] - last_gaps[3]), work * ms,
+                 (game[PORT_TIME_GX_WAIT] - last_game[PORT_TIME_GX_WAIT]) * ms,
+                 (game[PORT_TIME_SOUND] - last_game[PORT_TIME_SOUND]) * ms,
+                 (game[PORT_TIME_IO_WAIT] - last_game[PORT_TIME_IO_WAIT]) * ms,
+                 (draw[PORT_TIME_PACE] - last_draw[PORT_TIME_PACE]) * ms);
+    }
+    memcpy(last_gaps, gaps, sizeof gaps);
+    memcpy(last_game, game, sizeof game);
+    memcpy(last_draw, draw, sizeof draw);
+    last_frame = port_frame, last_tick = now;
+}
 
 static void open_sound(void)
 {
@@ -48,7 +194,12 @@ static void open_sound(void)
         port_log("no sound: the DSP does not start (is sdmc:/3ds/dspfirm.cdc there?)");
         return;
     }
-    sound = linearAlloc(SOUND_BUFFERS * SOUND_FRAMES * 4);
+    /* Buffers of SOAL_SOUND_FRAMES (320 by default, 10 ms; 800 the earlier 25 ms), 200 ms of them in all. */
+    sound_frames = (unsigned)port_setting_number("SOAL_SOUND_FRAMES", 320);
+    if (sound_frames < SOUND_SPACE / SOUND_BUFFERS_MOST) sound_frames = SOUND_SPACE / SOUND_BUFFERS_MOST;
+    if (sound_frames > SOUND_SPACE / 4) sound_frames = SOUND_SPACE / 4;
+    sound_buffers = (int)(SOUND_SPACE / sound_frames);
+    sound = linearAlloc(sound_buffers * sound_frames * 4);
     if (!sound) {
         port_log("no sound: no linear memory for its buffers");
         ndspExit();
@@ -63,12 +214,12 @@ static void open_sound(void)
     mix[0] = mix[1] = 1.0f; /* left to the left, right to the right */
     ndspChnSetMix(0, mix);
     memset(waves, 0, sizeof waves);
-    for (k = 0; k < SOUND_BUFFERS; k++) {
-        waves[k].data_vaddr = sound + k * SOUND_FRAMES * 2;
-        waves[k].nsamples = SOUND_FRAMES;
+    for (k = 0; k < sound_buffers; k++) {
+        waves[k].data_vaddr = sound + k * sound_frames * 2;
+        waves[k].nsamples = sound_frames;
     }
     sound_on = 1;
-    port_log("sound through the DSP: %d buffers of %d ms", SOUND_BUFFERS, SOUND_FRAMES / 32);
+    port_log("sound through the DSP: %d buffers of %u frames", sound_buffers, sound_frames);
 }
 
 int port_live_open(void)
@@ -89,6 +240,62 @@ int port_live_open(void)
     return 1;
 }
 
+/* The largest of a thread's kinds of time between two looks, at most four of a millisecond or more, onto `text`. */
+static int largest_kinds(char *text, int n, int size, const char *const *kinds, const uint64_t *spent,
+                         const uint64_t *last, int skip)
+{
+    uint32_t shown = skip >= 0 ? 1u << skip : 0;
+    int round, k;
+
+    for (round = 0; round < 4; round++) {
+        int best = -1;
+        for (k = 0; k < PORT_TIME_KINDS; k++) {
+            if (!(shown >> k & 1) && (best < 0 || spent[k] - last[k] > spent[best] - last[best])) best = k;
+        }
+        if (spent[best] - last[best] < TICKS_PER_SECOND / 1000) break;
+        shown |= 1u << best;
+        n += snprintf(text + n, size - n, " %s %.0f", kinds[best], (spent[best] - last[best]) * 1000.0 / TICKS_PER_SECOND);
+        if (n >= size) return size - 1;
+    }
+    return n;
+}
+
+/* A retrace that took long (more than 100 ms of wall time since the last, a scene's loading most often: the sound ran
+ * dry in such retraces) is logged with what the game's thread did meanwhile, its four largest kinds of work and waits
+ * (port_time.h; "game" is what no other kind took), and the drawing thread's, its idle time left out. At most 300
+ * lines a run. */
+static void long_retrace(u64 now)
+{
+    static const char *const kinds[PORT_TIME_KINDS] = {
+        "game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
+        "model", "vertices", "strips", "material", "texture-state", "motion", "lists", "io-wait", "tree", "tree-vertices",
+        "decode", "files"};
+    static const char *const drawing[PORT_TIME_KINDS] = { /* remote_3ds.c */
+        "parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list",
+        "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21",
+        "kind22"};
+    static uint64_t last[PORT_TIME_KINDS], last_drawing[PORT_TIME_KINDS];
+    static u64 last_now;
+    static unsigned logged;
+    uint64_t spent[PORT_TIME_KINDS], spent_drawing[PORT_TIME_KINDS];
+
+    port_3ds_time_spent(0, spent);
+    port_3ds_time_spent(1, spent_drawing);
+    if (last_now && now - last_now > TICKS_PER_SECOND / 10 && logged < 300) {
+        char text[320];
+        int n = snprintf(text, sizeof text, "a long retrace: %.0f ms before retrace %u; the game's thread:",
+                         (now - last_now) * 1000.0 / TICKS_PER_SECOND, port_frame);
+        n = largest_kinds(text, n, sizeof text, kinds, spent, last, -1);
+        n += snprintf(text + n, sizeof text - n, "; the drawing thread:");
+        if (n < (int)sizeof text) largest_kinds(text, n, sizeof text, drawing, spent_drawing, last_drawing, PORT_TIME_PACE);
+        logged++;
+        port_log("%s", text);
+    }
+    memcpy(last, spent, sizeof last);
+    memcpy(last_drawing, spent_drawing, sizeof last_drawing);
+    last_now = now;
+}
+
 /* Called once per retrace; the picture is the GPU's (gfx_pica.c). Waits until a 59.94th of a second has
  * passed since the last call, unless the game is late, as it is in heavy scenes. */
 void port_live_frame(const uint8_t *rgb)
@@ -98,6 +305,7 @@ void port_live_frame(const uint8_t *rgb)
     (void)rgb;
     if (!port_live_open()) return;
     now = svcGetSystemTick();
+    long_retrace(now);
     if (port_fast) {
         due = now;
         return;
@@ -108,18 +316,27 @@ void port_live_frame(const uint8_t *rgb)
          * retrace after every heavy one sleep (3 ms a retrace in the 3D scenes). */
         due = now - TICKS_PER_SECOND / 4;
     } else if (now < due) {
-        port_time_push(PORT_TIME_PACE);
-        svcSleepThread((s64)((due - now) * 1000000000ull / TICKS_PER_SECOND));
-        port_time_pop();
+        /* While it waits, the sound's interrupts are delivered as the sound thread mixes (port_host.h,
+         * port_sound_poll): in light scenes the game's thread spends most of a retrace here, and the audio blocks
+         * waited for the next retrace, one a retrace, far fewer than the speakers play. */
+        while (now < due) {
+            if (port_sound_ready) port_sound_deliver();
+            now = svcGetSystemTick();
+            if (now >= due) break;
+            port_time_push(PORT_TIME_PACE);
+            port_sys_sound_mixed_wait((due - now) * 1000000000ull / TICKS_PER_SECOND);
+            port_time_pop();
+            now = svcGetSystemTick();
+        }
     }
-    if (port_frame % 600 == 0 && port_trace("time")) {
-        port_log("live: frame %u: sound %u buffers to the DSP, %u frames dropped", port_frame, sound_written,
-                 sound_dropped);
+    if (port_frame % 600 == 0) {
+        if (sound_on) sound_log();
+        pace_log();
     }
 }
 
-/* 32 kHz stereo frames, left then right, into buffers of 25 ms queued on the DSP as they fill; when all
- * are queued, what does not fit is dropped. */
+/* 32 kHz stereo frames, left then right, into buffers of SOAL_SOUND_FRAMES (10 ms) queued on the DSP as they fill;
+ * when all are queued (200 ms), what does not fit is dropped. */
 void port_live_sound(const int16_t *frames, unsigned count)
 {
     unsigned i;
@@ -128,21 +345,21 @@ void port_live_sound(const int16_t *frames, unsigned count)
     for (i = 0; i < count; i++) {
         if (filling < 0) {
             int k;
-            for (k = 0; k < SOUND_BUFFERS; k++) {
+            for (k = 0; k < sound_buffers; k++) {
                 if (waves[k].status == NDSP_WBUF_FREE || waves[k].status == NDSP_WBUF_DONE) break;
             }
-            if (k == SOUND_BUFFERS) {
-                sound_dropped += count - i;
+            if (k == sound_buffers) {
+                port_3ds_sound_out[SO_DROPPED] += count - i;
                 return;
             }
             filling = k, filled = 0;
         }
-        sound[(filling * SOUND_FRAMES + filled) * 2] = frames[2 * i];
-        sound[(filling * SOUND_FRAMES + filled) * 2 + 1] = frames[2 * i + 1];
-        if (++filled == SOUND_FRAMES) {
-            DSP_FlushDataCache(waves[filling].data_pcm16, SOUND_FRAMES * 4);
+        sound[(filling * sound_frames + filled) * 2] = frames[2 * i];
+        sound[(filling * sound_frames + filled) * 2 + 1] = frames[2 * i + 1];
+        if (++filled == sound_frames) {
+            DSP_FlushDataCache(waves[filling].data_pcm16, sound_frames * 4);
+            sound_given();
             ndspChnWaveBufAdd(0, &waves[filling]);
-            sound_written++;
             filling = -1;
         }
     }

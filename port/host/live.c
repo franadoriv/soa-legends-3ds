@@ -186,6 +186,13 @@ void port_live_frame(const uint8_t *rgb)
     if (port_trace("time")) QueryPerformanceCounter(&last_end);
 }
 
+/* The retraces keep the sound's time here (sound.c). */
+int port_live_sound_blocks(unsigned pending)
+{
+    (void)pending;
+    return -1;
+}
+
 /* Sound as it leaves the mixer: 32 kHz stereo frames, left then right. Buffers of 25 ms are handed
  * to the system as they fill; when all are still playing, the sound that does not fit is dropped. */
 void port_live_sound(const int16_t *frames, unsigned count)
@@ -383,6 +390,7 @@ void port_live_rumble(int on)
 int port_live_open(void) { return 0; }
 void port_live_frame(const uint8_t *rgb) { (void)rgb; }
 void port_live_sound(const int16_t *frames, unsigned count) { (void)frames; (void)count; }
+int port_live_sound_blocks(unsigned pending) { (void)pending; return -1; }
 void port_live_pad(PortPad *pad) { memset(pad, 0, sizeof *pad); }
 void port_live_rumble(int on) { (void)on; }
 void port_live_title(const char *note) { (void)note; }

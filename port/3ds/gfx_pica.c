@@ -1082,6 +1082,24 @@ static uint16_t pack565(unsigned r, unsigned g, unsigned b, unsigned a, GPU_TEXC
     return (uint16_t)((r * 31 + 127) / 255 << 11 | (g * 31 + 127) / 255 << 6 | (b * 31 + 127) / 255 << 1 | (a ? 1 : 0));
 }
 
+/* A CMPR block's four colours in the PICA's format (the last transparent when the first two are in rising order). */
+static void cmpr_colors(const uint8_t *q, GPU_TEXCOLOR to, uint16_t colors[4])
+{
+    unsigned c0 = be16(q), c1 = be16(q + 2), rgb[4][3], c, k;
+
+    for (c = 0; c < 2; c++) {
+        unsigned v = c ? c1 : c0, r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
+        rgb[c][0] = r << 3 | r >> 2, rgb[c][1] = g << 2 | g >> 4, rgb[c][2] = b << 3 | b >> 2;
+    }
+    for (k = 0; k < 3; k++) {
+        unsigned a = rgb[0][k], b = rgb[1][k];
+        rgb[2][k] = c0 > c1 ? (a * 5 + b * 3) >> 3 : (a + b) >> 1;
+        rgb[3][k] = c0 > c1 ? (b * 5 + a * 3) >> 3 : rgb[2][k];
+    }
+    for (c = 0; c < 4; c++) colors[c] = pack565(rgb[c][0], rgb[c][1], rgb[c][2], 1, to);
+    if (c0 <= c1 && to == GPU_RGBA5551) colors[3] = (uint16_t)(colors[3] & ~1u);
+}
+
 /* The texture into the PICA's layout: 8x8 tiles in Z order; its rows from the top down (texture_flip 1) or
  * from the bottom up (0, as citro2d is read); the coordinates count rows from the bottom (put()). Padding to
  * a power of two stays transparent black. Which is right is not settled: on the user's New 3DS (2026-12-03)
@@ -1090,16 +1108,126 @@ static uint16_t pack565(unsigned r, unsigned g, unsigned b, unsigned a, GPU_TEXC
  * rows top down. SOAL_PICA_TEXFLIP turns the rows (1) or the columns (2) round from that. */
 static int texture_flip;
 
+/* One level of a texture converted the general way: each of the game's tiles decoded into `tile`, then its texels put
+ * one by one in their places among the PICA's 8x8 tiles. Returns where the next level's bytes start. */
+static const uint8_t *convert_level(const GfxTexture *t, const uint8_t *source, unsigned w, unsigned h,
+                                    unsigned level_width, unsigned level_height, GPU_TEXCOLOR to, const uint16_t *palette,
+                                    uint8_t *level_out)
+{
+    unsigned bits = texel_bits(to), tw, th, bytes, tx, ty, x, y, i, n, tiles_across = level_width >> 3;
+    uint32_t tile[64];
+
+    gfx_texture_tile(t->format, &tw, &th, &bytes);
+    n = tw * th;
+    for (ty = 0; ty < h; ty += th) {
+        for (tx = 0; tx < w; tx += tw, source += bytes) {
+            const uint8_t *q = source;
+            switch (t->format) {
+            case 0x0:
+                for (i = 0; i < n; i++) {
+                    unsigned v = q[i / 2] >> (i & 1 ? 0 : 4) & 15;
+                    tile[i] = v << 4 | v;
+                }
+                break;
+            case 0x1: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[i] << 8 | q[i]; break;
+            case 0x2: for (i = 0; i < n; i++) tile[i] = (uint32_t)(q[i] & 15) << 4 | q[i] >> 4; break;
+            case 0x3: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[2 * i + 1] << 8 | q[2 * i]; break;
+            case 0x4: for (i = 0; i < n; i++) tile[i] = be16(q + 2 * i); break;
+            case 0x5: for (i = 0; i < n; i++) tile[i] = rgb5a3_to(be16(q + 2 * i), to); break;
+            case 0x6:
+                for (i = 0; i < n; i++) {
+                    tile[i] = (uint32_t)q[2 * i + 1] << 24 | (uint32_t)q[32 + 2 * i] << 16 |
+                              (uint32_t)q[33 + 2 * i] << 8 | q[2 * i];
+                }
+                break;
+            case 0x8: for (i = 0; i < n; i++) tile[i] = palette[q[i / 2] >> (i & 1 ? 0 : 4) & 15]; break;
+            case 0x9: for (i = 0; i < n; i++) tile[i] = palette[q[i]]; break;
+            case 0xA: for (i = 0; i < n; i++) tile[i] = palette[be16(q + 2 * i) & 0x3FFF]; break;
+            case 0xE: { /* four 4x4 blocks of two colours and sixteen 2-bit choices */
+                unsigned block, k;
+                for (block = 0; block < 4; block++, q += 8) {
+                    unsigned bx = (block & 1) * 4, by = (block >> 1) * 4;
+                    uint16_t colors[4];
+                    cmpr_colors(q, to, colors);
+                    for (k = 0; k < 16; k++) {
+                        tile[(by + k / 4) * 8 + bx + (k & 3)] = colors[q[4 + k / 4] >> (6 - 2 * (k & 3)) & 3];
+                    }
+                }
+                break;
+            }
+            default: for (i = 0; i < n; i++) tile[i] = 0xFF00FFFF; break;
+            }
+            for (y = 0; y < th && ty + y < h; y++) {
+                unsigned row = texture_flip & 1 ? ty + y : level_height - 1 - (ty + y);
+                size_t row_base = (size_t)(row >> 3) * tiles_across * 64;
+                const uint8_t *order = &morton[(row & 7) * 8];
+                for (x = 0; x < tw && tx + x < w; x++) {
+                    unsigned column = texture_flip & 2 ? level_width - 1 - (tx + x) : tx + x;
+                    size_t at = row_base + (column >> 3) * 64 + order[column & 7];
+                    uint32_t v = tile[y * tw + x];
+                    if (bits == 32) ((uint32_t *)level_out)[at] = v;
+                    else if (bits == 16) ((uint16_t *)level_out)[at] = (uint16_t)v;
+                    else level_out[at] = (uint8_t)v;
+                }
+            }
+        }
+    }
+    return source;
+}
+
+/* CMPR to a 16-bit format when the level is made of whole 8x8 tiles, as the game's textures are: the console's tile
+ * and the PICA's cover the same texels, so each block's texels go straight to their places in the PICA's tile
+ * (cmpr_place, made for the rows' and columns' turns) with no tile in between. About ten instructions a texel against
+ * some forty: the scenes' first frames convert a hundred and more textures at once, and the game's thread waited for
+ * that (2026-12-08: up to 250 ms at a scene change of the attract demo). `SOAL_PICA_CMPR_CHECK=1` converts each such
+ * level the general way too and compares (a testing aid, logged every 600 frames). */
+static uint8_t cmpr_place[4][16]; /* by block of the console's tile and texel of the block: the texel in the PICA's */
+static int cmpr_check = -1;
+static uint32_t cmpr_levels, cmpr_checked, cmpr_differ;
+
+static void cmpr_places(void)
+{
+    unsigned block, k;
+    for (block = 0; block < 4; block++) {
+        for (k = 0; k < 16; k++) {
+            unsigned x = (block & 1) * 4 + (k & 3), y = (block >> 1) * 4 + k / 4;
+            unsigned row = texture_flip & 1 ? y : 7 - y, column = texture_flip & 2 ? 7 - x : x;
+            cmpr_place[block][k] = morton[row * 8 + column];
+        }
+    }
+}
+
+static const uint8_t *cmpr_level(const uint8_t *source, unsigned w, unsigned h, unsigned level_width,
+                                 unsigned level_height, GPU_TEXCOLOR to, uint16_t *out)
+{
+    unsigned tiles_across = level_width >> 3, tiles_down = level_height >> 3, tx, ty, block, k;
+
+    for (ty = 0; ty < h >> 3; ty++) {
+        unsigned row_tile = texture_flip & 1 ? ty : tiles_down - 1 - ty;
+        for (tx = 0; tx < w >> 3; tx++) {
+            unsigned column_tile = texture_flip & 2 ? tiles_across - 1 - tx : tx;
+            uint16_t *tile = out + ((size_t)row_tile * tiles_across + column_tile) * 64;
+            for (block = 0; block < 4; block++, source += 8) {
+                const uint8_t *place = cmpr_place[block];
+                uint32_t choices = be32(source + 4);
+                uint16_t colors[4];
+                cmpr_colors(source, to, colors);
+                for (k = 0; k < 16; k++) tile[place[k]] = colors[choices >> (30 - 2 * k) & 3];
+            }
+        }
+    }
+    return source;
+}
+
 /* 0 when the texture is not in the game's memory. */
 static int upload(GfxTexture *t, PicaTexture *p)
 {
     uint8_t *out = p->tex.data;
     const uint8_t *source = texture_source(t, p->levels);
     GPU_TEXCOLOR to = p->tex.fmt;
-    unsigned bits = texel_bits(to), tw, th, bytes, tx, ty, x, y, i, n, w, h, level;
+    unsigned i, level;
     uint32_t size = texture_bytes(&p->tex);
     static uint16_t palette[16384];
-    uint32_t tile[64];
     Staging *staging = NULL;
 
     if (!source) return 0;
@@ -1122,77 +1250,35 @@ static int upload(GfxTexture *t, PicaTexture *p)
                        : t->tlut_format == 1 ? (uint16_t)v : rgb5a3_to(v, to);
         }
     }
-    gfx_texture_tile(t->format, &tw, &th, &bytes);
-    n = tw * th;
+    if (cmpr_check < 0) cmpr_check = port_setting_number("SOAL_PICA_CMPR_CHECK", 0) != 0;
     /* Each level after the one before, in the game's memory as in the PICA's (C3D_TexGetImagePtr). */
     for (level = 0; level < p->levels; level++) {
-        unsigned level_width = p->width >> level, level_height = p->height >> level, tiles_across = level_width >> 3;
+        unsigned level_width = p->width >> level, level_height = p->height >> level;
         uint8_t *level_out = C3D_TexGetImagePtr(&p->tex, out, (int)level, NULL);
-        w = t->width >> level, h = t->height >> level;
-        for (ty = 0; ty < h; ty += th) {
-            for (tx = 0; tx < w; tx += tw, source += bytes) {
-                const uint8_t *q = source;
-                switch (t->format) {
-                case 0x0:
-                    for (i = 0; i < n; i++) {
-                        unsigned v = q[i / 2] >> (i & 1 ? 0 : 4) & 15;
-                        tile[i] = v << 4 | v;
-                    }
-                    break;
-                case 0x1: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[i] << 8 | q[i]; break;
-                case 0x2: for (i = 0; i < n; i++) tile[i] = (uint32_t)(q[i] & 15) << 4 | q[i] >> 4; break;
-                case 0x3: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[2 * i + 1] << 8 | q[2 * i]; break;
-                case 0x4: for (i = 0; i < n; i++) tile[i] = be16(q + 2 * i); break;
-                case 0x5: for (i = 0; i < n; i++) tile[i] = rgb5a3_to(be16(q + 2 * i), to); break;
-                case 0x6:
-                    for (i = 0; i < n; i++) {
-                        tile[i] = (uint32_t)q[2 * i + 1] << 24 | (uint32_t)q[32 + 2 * i] << 16 |
-                                  (uint32_t)q[33 + 2 * i] << 8 | q[2 * i];
-                    }
-                    break;
-                case 0x8: for (i = 0; i < n; i++) tile[i] = palette[q[i / 2] >> (i & 1 ? 0 : 4) & 15]; break;
-                case 0x9: for (i = 0; i < n; i++) tile[i] = palette[q[i]]; break;
-                case 0xA: for (i = 0; i < n; i++) tile[i] = palette[be16(q + 2 * i) & 0x3FFF]; break;
-                case 0xE: { /* four 4x4 blocks of two colours and sixteen 2-bit choices */
-                    unsigned block, k, c;
-                    for (block = 0; block < 4; block++, q += 8) {
-                        unsigned c0 = be16(q), c1 = be16(q + 2), bx = (block & 1) * 4, by = (block >> 1) * 4;
-                        unsigned rgb[4][3];
-                        uint16_t colors[4];
-                        for (c = 0; c < 2; c++) {
-                            unsigned v = c ? c1 : c0, r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
-                            rgb[c][0] = r << 3 | r >> 2, rgb[c][1] = g << 2 | g >> 4, rgb[c][2] = b << 3 | b >> 2;
-                        }
-                        for (k = 0; k < 3; k++) {
-                            unsigned a = rgb[0][k], b = rgb[1][k];
-                            rgb[2][k] = c0 > c1 ? (a * 5 + b * 3) >> 3 : (a + b) >> 1;
-                            rgb[3][k] = c0 > c1 ? (b * 5 + a * 3) >> 3 : rgb[2][k];
-                        }
-                        for (c = 0; c < 4; c++) colors[c] = pack565(rgb[c][0], rgb[c][1], rgb[c][2], 1, to);
-                        if (c0 <= c1) colors[3] = to == GPU_RGBA5551 ? (uint16_t)(colors[3] & ~1u) : colors[3];
-                        for (k = 0; k < 16; k++) {
-                            tile[(by + k / 4) * 8 + bx + (k & 3)] = colors[q[4 + k / 4] >> (6 - 2 * (k & 3)) & 3];
+        const uint8_t *next;
+        unsigned w = t->width >> level, h = t->height >> level;
+        if (t->format == 0xE && texel_bits(to) == 16 && w >= 8 && h >= 8 && !(w & 7) && !(h & 7)) {
+            next = cmpr_level(source, w, h, level_width, level_height, to, (uint16_t *)level_out);
+            cmpr_levels++;
+            if (cmpr_check) {
+                uint32_t level_bytes = level_width * level_height * 2;
+                uint8_t *other = calloc(1, level_bytes);
+                if (other) { /* the padding: zeros in both (upload's memset, calloc) */
+                    convert_level(t, source, w, h, level_width, level_height, to, palette, other);
+                    cmpr_checked++;
+                    if (memcmp(other, level_out, level_bytes)) {
+                        if (cmpr_differ++ < 10) {
+                            port_log("PICA: CMPR %08X %ux%u level %u converted otherwise by the direct way",
+                                     t->address, t->width, t->height, level);
                         }
                     }
-                    break;
-                }
-                default: for (i = 0; i < n; i++) tile[i] = 0xFF00FFFF; break;
-                }
-                for (y = 0; y < th && ty + y < h; y++) {
-                    unsigned row = texture_flip & 1 ? ty + y : level_height - 1 - (ty + y);
-                    size_t row_base = (size_t)(row >> 3) * tiles_across * 64;
-                    const uint8_t *order = &morton[(row & 7) * 8];
-                    for (x = 0; x < tw && tx + x < w; x++) {
-                        unsigned column = texture_flip & 2 ? level_width - 1 - (tx + x) : tx + x;
-                        size_t at = row_base + (column >> 3) * 64 + order[column & 7];
-                        uint32_t v = tile[y * tw + x];
-                        if (bits == 32) ((uint32_t *)level_out)[at] = v;
-                        else if (bits == 16) ((uint16_t *)level_out)[at] = (uint16_t)v;
-                        else level_out[at] = (uint8_t)v;
-                    }
+                    free(other);
                 }
             }
+        } else {
+            next = convert_level(t, source, w, h, level_width, level_height, to, palette, level_out);
         }
+        source = next;
     }
     GSPGPU_FlushDataCache(out, size);
     if (staging) {
@@ -4127,6 +4213,11 @@ void gfx_gl_present(int left, int top, int width, int height)
                  (unsigned long)hot_kb, (unsigned long)hot_vram);
         memset(&vram_stats, 0, sizeof vram_stats);
     }
+    if (frames % 600 == 0 && cmpr_check > 0) {
+        port_log("PICA: frame %lu: CMPR levels converted the direct way %lu, checked %lu, differing %lu",
+                 (unsigned long)frames, (unsigned long)cmpr_levels, (unsigned long)cmpr_checked,
+                 (unsigned long)cmpr_differ);
+    }
     if (frames % 600 == 0 && fog_draws) {
         port_log("PICA: frame %lu: fog on %lu draws, %lu of them without it (three textures or six stages)",
                  (unsigned long)frames, (unsigned long)fog_draws, (unsigned long)fog_missed);
@@ -4208,6 +4299,7 @@ int gfx_gl_start(void)
     with_textures = port_setting_number("SOAL_PICA_TEX", 1) != 0;
     gfx_texture_transient = 1; /* each texture once, in the PICA's copy (gfx_tex.c) */
     texture_flip = (int)port_setting_number("SOAL_PICA_TEXFLIP", 0) ^ 1;
+    cmpr_places();
     cull_setting = (int)port_setting_number("SOAL_PICA_CULL", 1);
     split_setting = port_setting_number("SOAL_PICA_SPLIT", 32768);
     split_bytes = split_setting > 0 ? (uint32_t)split_setting : 0;

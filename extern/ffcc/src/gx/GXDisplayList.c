@@ -19,7 +19,12 @@ void port_gx_list_called(void); /* gfx_fifo.c: what the registers hold is not kn
 extern unsigned int port_gx_native_pending;
 void port_gx_native_sync(void);
 #define LIST_NATIVE_SYNC() (port_gx_native_pending ? port_gx_native_sync() : (void)0)
+/* The sound's interrupts that are due, delivered as a list is called (port_host.h, port_sound_poll). */
+extern volatile int port_sound_ready;
+void port_sound_deliver(void);
+#define LIST_SOUND_POLL() (port_sound_ready ? port_sound_deliver() : (void)0)
 #else
+#define LIST_SOUND_POLL() ((void)0)
 #define LIST_NATIVE_SYNC() ((void)0)
 #define LIST_MATRICES_FORGET() ((void)0)
 #define LIST_CALLED() ((void)0)
@@ -102,6 +107,7 @@ unsigned int port_gx_list_calls, port_gx_list_call_bytes;
 #endif
 
 void GXCallDisplayList(void* list, u32 nbytes) {
+    LIST_SOUND_POLL();
 #ifdef PORT_GUEST
     port_gx_list_calls++;
     port_gx_list_call_bytes += nbytes;

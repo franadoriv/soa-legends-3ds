@@ -70,6 +70,7 @@ void port_3ds_end_forced(void);                       /* sys_3ds.c */
 void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS]);
 extern uint32_t gfx_pica_frames_shown;              /* gfx_pica.c */
 extern uint32_t gfx_pica_gaps[4];                  /* gfx_pica.c */
+extern uint32_t port_3ds_sound_out[9];             /* live_3ds.c: buffers, dry, silent us, dropped, ahead by range */
 
 static Thread thread;
 static volatile int stopping, restart_wanted;
@@ -307,25 +308,27 @@ static void status(int client)
     uint32_t retrace;
     double ms, rate = 0.0;
     u64 now = svcGetSystemTick();
-    char text[2048];
+    char text[3072];
 
     struct mallinfo heap = mallinfo(); /* newlib's: not under the heap's lock, so a close reading */
 
     static const char *const kinds[3][PORT_TIME_KINDS] = {
         {"game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
          "model", "vertices", "strips", "material", "texture-state", "motion", "lists", "io-wait", "tree",
-         "tree-vertices", "decode"},
+         "tree-vertices", "decode", "files"},
         {"parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list",
-         "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21"},
+         "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21",
+         "kind22"},
         /* the last: gfx_pica.c, SOAL_PICA_TIMES */
         {"idle", "draw", "work", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
-         "kind11", "kind12", "kind13", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21"}};
+         "kind11", "kind12", "kind13", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21",
+         "kind22"}};
     static const char *const names[3] = {"", "; drawing thread:", "; sound thread:"};
     enum { PIPE_BYTES = PORT_COUNT_KINDS, TYPED, DROPPED, COUNTS }; /* the game thread's, in port_wg_quick */
     static uint64_t last_spent[3][PORT_TIME_KINDS];
     static uint32_t last_counts[COUNTS], last_frames;
-    static uint32_t last_gaps[4];
-    uint32_t gaps[4];
+    static uint32_t last_gaps[4], last_out[9], last_blocks[PORT_SOUND_COUNTS];
+    uint32_t gaps[4], out[9], blocks[PORT_SOUND_COUNTS];
     uint64_t spent[3][PORT_TIME_KINDS];
     uint32_t counts[COUNTS], frames = __atomic_load_n(&gfx_pica_frames_shown, __ATOMIC_RELAXED);
     size_t used;
@@ -339,6 +342,8 @@ static void status(int client)
     port_3ds_time_spent(2, spent[2]);
     for (k = 0; k < PORT_COUNT_KINDS; k++) counts[k] = __atomic_load_n(&port_counts[k], __ATOMIC_RELAXED);
     for (k = 0; k < 4; k++) gaps[k] = __atomic_load_n(&gfx_pica_gaps[k], __ATOMIC_RELAXED);
+    for (k = 0; k < 9; k++) out[k] = __atomic_load_n(&port_3ds_sound_out[k], __ATOMIC_RELAXED);
+    for (k = 0; k < PORT_SOUND_COUNTS; k++) blocks[k] = __atomic_load_n(&port_sound_blocks[k], __ATOMIC_RELAXED);
     counts[PIPE_BYTES] = __atomic_load_n(&port_wg_quick.pipe_bytes, __ATOMIC_RELAXED);
     counts[TYPED] = __atomic_load_n(&port_wg_quick.typed_commands, __ATOMIC_RELAXED);
     counts[DROPPED] = __atomic_load_n(&port_wg_quick.dropped, __ATOMIC_RELAXED);
@@ -373,6 +378,19 @@ static void status(int client)
                                      "more %lu", (unsigned long)(gaps[0] - last_gaps[0]), (unsigned long)(gaps[1] - last_gaps[1]),
                                      (unsigned long)(gaps[2] - last_gaps[2]), (unsigned long)(gaps[3] - last_gaps[3]));
         }
+        if (used < sizeof text) { /* the sound's blocks (sound.c) and its way out (live_3ds.c) */
+            used += (size_t)snprintf(text + used, sizeof text - used, "; sound: blocks due %lu, played %lu, behind %.1f; "
+                                     "out: buffers %lu, dry %lu, silent %.0f ms, dropped %lu, ahead at a buffer: nothing %lu, "
+                                     "to 25 ms %lu, to 50 %lu, to 100 %lu, more %lu",
+                                     (unsigned long)(blocks[PORT_SOUND_DUE] - last_blocks[PORT_SOUND_DUE]),
+                                     (unsigned long)(blocks[PORT_SOUND_PLAYED] - last_blocks[PORT_SOUND_PLAYED]),
+                                     (double)(blocks[PORT_SOUND_BEHIND] - last_blocks[PORT_SOUND_BEHIND]) / (retrace - last_retrace),
+                                     (unsigned long)(out[0] - last_out[0]), (unsigned long)(out[1] - last_out[1]),
+                                     (out[2] - last_out[2]) / 1000.0, (unsigned long)(out[3] - last_out[3]),
+                                     (unsigned long)(out[4] - last_out[4]), (unsigned long)(out[5] - last_out[5]),
+                                     (unsigned long)(out[6] - last_out[6]), (unsigned long)(out[7] - last_out[7]),
+                                     (unsigned long)(out[8] - last_out[8]));
+        }
         if (pmu_on > 0 && last_pmu[0] && used < sizeof text) {
             double n = (double)(retrace - last_retrace) * 1000.0;
             used += (size_t)snprintf(text + used, sizeof text - used, "; core %d a retrace: cycles %.0f k, event %u %.0f k, "
@@ -383,6 +401,8 @@ static void status(int client)
     }
     memcpy(last_spent, spent, sizeof spent);
     memcpy(last_gaps, gaps, sizeof gaps);
+    memcpy(last_out, out, sizeof out);
+    memcpy(last_blocks, blocks, sizeof blocks);
     memcpy(last_pmu, pmu, sizeof pmu);
     memcpy(last_counts, counts, sizeof counts);
     last_frames = frames;

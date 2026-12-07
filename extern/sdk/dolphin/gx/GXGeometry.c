@@ -326,6 +326,7 @@ unsigned int port_gx_begin_count, port_gx_flush_count;
 
 void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
 
+  GX_SOUND_POLL();
   GX_COUNT_BEGIN();
   GX_NATIVE_SYNC();
   if (__GXData->dirtyState != 0) {

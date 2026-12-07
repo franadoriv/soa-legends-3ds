@@ -52,7 +52,13 @@ void port_gx_native_sync(void);
 extern int port_gx_setters_counted; /* set by GXInit: the setters count */
 #define GX_MATERIAL_WRITE() (GX_NATIVE_SYNC(), port_gx_material_writes++)
 #define GX_VERTEX_WRITE() (port_gx_vertex_writes++)
+/* The sound's interrupts that are due, delivered at the start of a draw or of a display list called (port_host.h,
+ * port_sound_poll). */
+extern volatile int port_sound_ready;
+void port_sound_deliver(void);
+#define GX_SOUND_POLL() (port_sound_ready ? port_sound_deliver() : (void)0)
 #else
+#define GX_SOUND_POLL() ((void)0)
 #define GX_NATIVE_SYNC() ((void)0)
 #define GX_MATERIAL_WRITE() ((void)0)
 #define GX_VERTEX_WRITE() ((void)0)

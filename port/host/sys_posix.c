@@ -43,6 +43,8 @@ int port_sys_sound_thread(void (*run)(void))
 }
 void port_sys_sound_sleep(void) {}
 void port_sys_sound_wake(void) {}
+void port_sys_sound_mixed(void) {}
+void port_sys_sound_mixed_wait(uint64_t ns) { (void)ns; }
 
 /* The disc's reads are made in the call here (dvd.c). */
 int port_sys_io_thread(void (*run)(void))

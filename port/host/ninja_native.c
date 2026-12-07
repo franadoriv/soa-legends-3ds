@@ -1625,6 +1625,7 @@ static int model_begin(const uint8_t *vlist, const uint8_t *plist, const uint8_t
 int port_nm_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
                   const uint8_t *scale, uint32_t type)
 {
+    port_sound_poll(); /* the sound's interrupts that are due (port_host.h): a model is a place the game passes often */
     return model_begin(vlist, plist, matrix, base, scale, type, 0, 1);
 }
 

@@ -123,6 +123,23 @@ void port_deliver(void)
     delivering = 0;
 }
 
+/* For logs: 1 when the game's interrupts could be delivered now (enabled, none being delivered), 2 when they are
+ * enabled but an interrupt is being delivered, 0 when the game has them disabled. */
+int port_interrupts_state(void)
+{
+    return !interrupts ? 0 : delivering ? 2 : 1;
+}
+
+volatile int port_sound_ready; /* port_host.h */
+int port_sound_on_thread(void); /* sound.c */
+
+void port_sound_deliver(void)
+{
+    if (delivering || !interrupts || port_sound_on_thread()) return;
+    port_sound_ready = 0;
+    port_deliver();
+}
+
 int OSDisableInterrupts(void)
 {
     int old = interrupts;

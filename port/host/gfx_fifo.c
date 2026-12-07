@@ -1108,6 +1108,13 @@ static void publish(void)
     if (ring_handed != ring_written) store_release(&ring_published, ring_handed = ring_written);
 }
 
+/* While the game's thread waits for the drawing thread, the sound goes on (sound.c port_sound_keep). */
+static void wait_pause(void)
+{
+    if (!on_drawing_thread) port_sound_keep();
+    port_sys_pause();
+}
+
 /* The framing thread waits until the drawing thread has executed everything handed over. */
 static void drain(void)
 {
@@ -1115,7 +1122,7 @@ static void drain(void)
     publish();
     if (load_acquire(&ring_read) == ring_written) return;
     port_time_push(PORT_TIME_GX_WAIT);
-    while (load_acquire(&ring_read) != ring_written) port_sys_pause();
+    while (load_acquire(&ring_read) != ring_written) wait_pause();
     port_time_pop();
 }
 
@@ -1137,7 +1144,7 @@ static uint8_t *ring_reserve(uint32_t bytes)
         RING_BYTES - (ring_written - (ring_seen = load_acquire(&ring_read))) < need) {
         publish();
         port_time_push(PORT_TIME_GX_WAIT);
-        while (RING_BYTES - (ring_written - (ring_seen = load_acquire(&ring_read))) < need) port_sys_pause();
+        while (RING_BYTES - (ring_written - (ring_seen = load_acquire(&ring_read))) < need) wait_pause();
         port_time_pop();
     }
     if (at + bytes > RING_BYTES) {
@@ -1902,7 +1909,7 @@ static void wait_until_read(uint32_t count)
     publish();
     if ((int32_t)(load_acquire(&ring_read) - count) >= 0) return;
     port_time_push(PORT_TIME_GX_WAIT);
-    while ((int32_t)(load_acquire(&ring_read) - count) < 0) port_sys_pause();
+    while ((int32_t)(load_acquire(&ring_read) - count) < 0) wait_pause();
     port_time_pop();
 }
 

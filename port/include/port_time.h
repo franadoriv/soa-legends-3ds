@@ -17,6 +17,8 @@ enum { PORT_TIME_GAME, PORT_TIME_DRAW, PORT_TIME_SOUND, PORT_TIME_STATE, PORT_TI
        PORT_TIME_TREE, PORT_TIME_TREE_VERTICES,
        /* the game's thread: the game's LZSS decoder of files read in the background (akFIO.c), timed always */
        PORT_TIME_DECODE,
+       /* the game's thread: looking up a disc file on the SD card (dvd.c), which waits for the file service */
+       PORT_TIME_FILES,
        PORT_TIME_KINDS };
 
 void port_time_guest_push(int kind);

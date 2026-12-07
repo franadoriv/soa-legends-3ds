@@ -121,6 +121,8 @@ static void reader_main(void)
     }
 }
 
+int port_interrupts_state(void); /* os.c */
+
 static int read_made(uint32_t number)
 {
     return (int32_t)(__atomic_load_n(&reads_made, __ATOMIC_ACQUIRE) - number) > 0;
@@ -235,12 +237,12 @@ static void open_test(void)
     }
 }
 
+static int entry_new(const char *guest);
+
 static int entry_for(const char *path)
 {
-    char guest[256], host[512];
-    uint32_t bytes;
-    int i, directory;
-    const char *sct_root, *target;
+    char guest[256];
+    int i;
     static int tested;
 
     if (!tested++ && port_setting_number("SOAL_DVD_OPEN_TEST", 0)) open_test();
@@ -248,6 +250,20 @@ static int entry_for(const char *path)
     for (i = 0; i < entry_count; i++) {
         if (same_name(entries[i].guest, guest)) return i;
     }
+    port_time_push(PORT_TIME_FILES);
+    i = entry_new(guest);
+    port_time_pop();
+    return i;
+}
+
+/* A file met for the first time: looked up on the host. */
+static int entry_new(const char *guest)
+{
+    char host[512];
+    uint32_t bytes;
+    int i, directory;
+    const char *sct_root, *target;
+
     sct_root = port_setting("SOAL_SCT_DIR", NULL);
     target = guest;
     if (sct_root) {
@@ -329,6 +345,29 @@ void port_dvd_pump(void)
         polls = 0;
     } else if (port_frame != poll_frame) {
         poll_frame = port_frame, polls = 0;
+    }
+    /* Reads due and not yet made are waited for here, before the list is walked: the sound goes on meanwhile
+     * (port_sound_keep delivers the sound's interrupts, whose handlers may ask for reads and pump again). The wait in
+     * the walk below is then only for a read a handler's pump left behind. */
+    for (i = 0; i < pending_count; i++) {
+        if (pending_end[i] <= now_millis() && !read_made(pending_read[i]) && strict_reads()) {
+            uint32_t number = pending_read[i];
+            double start = port_sys_seconds(), waited_ms;
+            int state = port_interrupts_state();
+            port_time_push(PORT_TIME_IO_WAIT);
+            while (!read_made(number)) {
+                port_sound_keep();
+                if (!read_made(number)) port_sys_sound_mixed_wait(1000000);
+            }
+            port_time_pop();
+            waited_ms = (port_sys_seconds() - start) * 1e3;
+            stat_waits++, stat_wait_us += (uint32_t)(waited_ms * 1e3);
+            if (waited_ms > 50.0) {
+                static const char *const states[3] = {"disabled", "enabled", "enabled, one being delivered"};
+                port_log("DVD: the game waited %.0f ms for a read at retrace %u, its interrupts %s", waited_ms,
+                         port_frame, states[state]);
+            }
+        }
     }
     for (i = 0; i < pending_count; i++) {
         if (pending_end[i] <= now_millis() && !read_made(pending_read[i]) && strict_reads()) {

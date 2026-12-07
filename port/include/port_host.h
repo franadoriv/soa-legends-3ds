@@ -158,6 +158,10 @@ void port_sys_pause(void); /* a short wait, in a loop that waits for the other t
 int port_sys_sound_thread(void (*run)(void));
 void port_sys_sound_sleep(void);
 void port_sys_sound_wake(void);
+/* The sound thread has mixed a list (sound.c); the game's thread, waiting for the next retrace's time (live_3ds.c),
+ * waits for that too, at most `ns` nanoseconds, to deliver its interrupt meanwhile. */
+void port_sys_sound_mixed(void);
+void port_sys_sound_mixed_wait(uint64_t ns);
 /* A thread for the disc's reads (dvd.c), which waits on the system's storage while the game goes on; 0
  * where there is none (the reads are then made in the call). It sleeps in port_sys_io_sleep until
  * port_sys_io_wake. */
@@ -177,6 +181,9 @@ void port_live_frame(const uint8_t *rgb); /* once per retrace: show 640x480 R G 
  * scene of SOAL_SCENE runs (debug.c). */
 extern int port_fast;
 void port_live_sound(const int16_t *frames, unsigned count); /* 32 kHz stereo frames, left then right */
+/* How many audio blocks (160 frames, 5 ms) the speakers want now, `pending` being those due and not yet played;
+ * -1 when the retraces keep the sound's time, as everywhere but a live 3DS (sound.c). */
+int port_live_sound_blocks(unsigned pending);
 void port_live_pad(PortPad *pad);        /* the controller now */
 void port_live_rumble(int on);           /* the controller's motor */
 void port_live_title(const char *note);  /* a note after the window's title, or none (NULL) */
@@ -196,10 +203,26 @@ void port_deliver(void);               /* run the queued events, if interrupts a
 /* audio.c, sound.c */
 uint8_t *port_aram(uint32_t *size);    /* the audio RAM */
 void port_sound_frame(void);           /* a video frame of time has passed */
+void port_sound_keep(void);            /* the game's thread waits for something else: the speakers' clock goes on */
 /* A command list is being mixed on the sound thread; port_sound_settle: 1 when it is done (its interrupt
  * is then first in the queue), waiting for that if asked; 0 when not yet. */
 extern int port_sound_busy;
 int port_sound_settle(int wait);
+/* Set by the sound thread when it has mixed a list: its "done" interrupt and the next audio block are due. Places the
+ * game's thread passes often (the start of a draw, of a display list called, of a Ninja model) deliver them then, if
+ * the game has interrupts enabled (os.c), as the console's interrupts came during its drawing, and not only when the
+ * game enables interrupts again or at the next retrace: a block waited for one of those, and the sound reached the
+ * speakers in bursts with gaps between them. */
+extern volatile int port_sound_ready;
+void port_sound_deliver(void);
+static inline void port_sound_poll(void)
+{
+    if (port_sound_ready) port_sound_deliver();
+}
+/* sound.c's count of the audio blocks (5 ms each): due by the clock, handed to the speakers, and, summed at
+ * every retrace, those due and not yet handed over; the most of those at a retrace since the last look. */
+enum { PORT_SOUND_DUE, PORT_SOUND_PLAYED, PORT_SOUND_BEHIND, PORT_SOUND_BEHIND_MOST, PORT_SOUND_COUNTS };
+extern uint32_t port_sound_blocks[PORT_SOUND_COUNTS];
 
 /* gfx_fifo.c */
 void port_video_frame(void);           /* the same, for the video file */

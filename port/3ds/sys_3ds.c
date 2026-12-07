@@ -41,6 +41,7 @@
 #define MAX_RETRACES 100000
 
 int port_main(void); /* port/host/main.c's main, renamed by the build */
+uint32_t port_card_id(int32_t channel); /* card.c */
 void port_3ds_live_close(void); /* live_3ds.c */
 void port_3ds_remote_start(const char *self); /* remote_3ds.c */
 void port_3ds_remote_close(void);
@@ -256,7 +257,7 @@ void port_sys_pause(void)
  * a priority below that thread (SOAL_SOUND_PRIORITY too, if given): it runs while the drawing thread waits for work
  * (port_sys_pause). On a 3DS without that core, the second core as above. */
 static void (*sound_run)(void);
-static LightEvent sound_event;
+static LightEvent sound_event, mixed_event; /* the thread's work given; a list mixed (port_sys_sound_mixed) */
 
 static void sound_main(void *unused)
 {
@@ -276,8 +277,9 @@ int port_sys_sound_thread(void (*run)(void))
         svcGetThreadPriority(&game, CUR_THREAD_HANDLE);
         priority = port_setting_number("SOAL_SOUND_PRIORITY", game < 0x3F ? game + 1 : 0x3F);
         if (priority < 0x18 || priority > 0x3F) priority = 0x3F;
-        sound_run = run;
         LightEvent_Init(&sound_event, RESET_ONESHOT);
+        LightEvent_Init(&mixed_event, RESET_ONESHOT);
+        sound_run = run;
         if (threadCreate(sound_main, NULL, 0x8000, (s32)priority, 2, true)) {
             port_log("sound thread on the third core, priority 0x%lX", priority);
             return 1;
@@ -290,8 +292,9 @@ int port_sys_sound_thread(void (*run)(void))
         port_log("no time on the second core (APT_SetAppCpuTimeLimit: %08lX)", (unsigned long)result);
         return 0;
     }
-    sound_run = run;
     LightEvent_Init(&sound_event, RESET_ONESHOT);
+    LightEvent_Init(&mixed_event, RESET_ONESHOT);
+    sound_run = run;
     priority = port_setting_number("SOAL_SOUND_PRIORITY", 0x3F);
     if (priority < 0x18 || priority > 0x3F) priority = 0x3F;
     if (!threadCreate(sound_main, NULL, 0x8000, (s32)priority, 1, true)) {
@@ -310,6 +313,17 @@ void port_sys_sound_sleep(void)
 void port_sys_sound_wake(void)
 {
     LightEvent_Signal(&sound_event);
+}
+
+void port_sys_sound_mixed(void)
+{
+    LightEvent_Signal(&mixed_event);
+}
+
+void port_sys_sound_mixed_wait(uint64_t ns)
+{
+    if (sound_run) LightEvent_WaitTimeout(&mixed_event, (s64)ns);
+    else svcSleepThread((s64)ns);
 }
 
 /* The disc's reads (dvd.c) on a thread of their own, on the game's core and above it in priority: it spends
@@ -682,6 +696,11 @@ static unsigned split_bucket(const char *name)
     return hash % SPLIT_BUCKETS;
 }
 
+/* 1: found in its bucket; 0: its folder is not split; -1: its folder is split and the file is not in its bucket. The
+ * last is final: the split moves only files, the disc's split folders (battle, bchara, beff, field, sound) hold no
+ * folders, and their plain folders, emptied, are slow to read: a FAT folder keeps its deleted entries, and reading
+ * field/ walked about 1,900 of them, 0.39 s on the game's thread (the sound ran dry) at each new missing name's
+ * first lookup. */
 static int split_find(const char *root, const char *path, char *host, size_t size, uint32_t *bytes, int *directory)
 {
     char folder[512];
@@ -694,12 +713,14 @@ static int split_find(const char *root, const char *path, char *host, size_t siz
     if (!name || name == path || !name[1] || strncmp(root, "sdmc:/", 6) != 0) return 0;
     n = (size_t)snprintf(folder, sizeof folder, "%s-split/", root);
     for (i = 0; path + i < name && n < sizeof folder - 4; i++) folder[n++] = (char)tolower((unsigned char)path[i]);
+    folder[n] = '\0';
+    if (!folder_named(folder)) return 0;
     snprintf(folder + n, sizeof folder - n, "/%02u", split_bucket(name + 1));
     f = folder_named(folder);
-    if (!f) return 0;
+    if (!f) return -1;
     key.name = (char *)(name + 1);
     found = bsearch(&key, f->entries, (size_t)f->count, sizeof *f->entries, compare_entries);
-    if (!found || found->kind != 1) return 0;
+    if (!found || found->kind != 1) return -1;
     snprintf(host, size, "%s/%s", folder, found->name);
     *bytes = found->bytes;
     *directory = 0;
@@ -712,7 +733,9 @@ int port_sys_find_file(const char *root, const char *path, char *host, size_t si
     const FolderEntry *found = NULL;
     struct stat info;
 
-    if (split_find(root, path, host, size, bytes, directory)) return 1;
+    int split = split_find(root, path, host, size, bytes, directory);
+
+    if (split) return split > 0;
     snprintf(host, size, "%s", root);
     snprintf(rest, sizeof rest, "%s", path);
     for (token = strtok_r(rest, "/", &save); token; token = strtok_r(NULL, "/", &save)) {
@@ -958,6 +981,9 @@ int main(int argc, char **argv)
         if (strncmp(root, "sdmc:/", 6) == 0) disc_split(root, port_setting_number("SOAL_DISC_SPLIT", 0) < 0);
         port_3ds_bottom_show(); /* the picture again if the split showed its progress */
     }
+    /* The card's image read now (card.c, at its first use): reading 2 MB from the SD card takes about half a second,
+     * which on the game's thread, at the title, was half a second of silence. */
+    port_card_id(0);
     start_tick = last_tick = svcGetSystemTick();
     return port_main();
 }

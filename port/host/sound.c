@@ -107,25 +107,64 @@ static void play(uint32_t address, uint32_t length)
 
 /* -- the audio interface ---------------------------------------------------------------------------- */
 
+uint32_t port_sound_blocks[PORT_SOUND_COUNTS] __attribute__((aligned(32))); /* port_host.h */
+
 /* One block has been played: the one registered last starts, and the game is told, so that it
  * registers the block after it. */
 static void block_finished(void)
 {
+    port_sound_blocks[PORT_SOUND_PLAYED]++;
     if (!dma_running) return;
     play(dma_address, dma_length);
     if (dma_callback) dma_callback();
 }
 
+/* The blocks due at a retrace. By the retraces' clock, a video frame's worth: a run repeats exactly. On a live 3DS
+ * (port_live_sound_blocks), as many as keep the speakers' queue at its mark: the sound goes on at its own pace when
+ * the game is slower than the console, as the console's audio interface did, instead of a video frame's worth of
+ * sound for each of fewer frames a second. */
 void port_sound_frame(void)
 {
     /* A video frame is 1001/60000 s, a block 160/32000 s: 3.3367 blocks per frame. */
     static uint64_t due;
+    uint32_t behind = port_sound_blocks[PORT_SOUND_DUE] - port_sound_blocks[PORT_SOUND_PLAYED];
+    int wanted = dma_running ? port_live_sound_blocks(behind) : -1;
 
+    port_sound_blocks[PORT_SOUND_BEHIND] += behind;
+    if (behind > port_sound_blocks[PORT_SOUND_BEHIND_MOST]) port_sound_blocks[PORT_SOUND_BEHIND_MOST] = behind;
+    if (wanted >= 0) {
+        while (wanted-- > 0) port_post(block_finished), port_sound_blocks[PORT_SOUND_DUE]++;
+        return;
+    }
     due += (uint64_t)SAMPLE_RATE * 1001;
     while (due >= (uint64_t)BLOCK_FRAMES * 60000) {
         due -= (uint64_t)BLOCK_FRAMES * 60000;
-        if (dma_running) port_post(block_finished);
+        if (dma_running) port_post(block_finished), port_sound_blocks[PORT_SOUND_DUE]++;
     }
+}
+
+/* While the game's thread waits for something that is not the game (a disc read due, dvd.c; the drawing thread,
+ * gfx_fifo.c), the speakers' clock goes on: the blocks they want are posted (looked at once a millisecond at most),
+ * and those mixed meanwhile delivered, as the console's interrupts would come during such a wait. Only on the game's
+ * thread; nothing when the retraces keep the sound's time (x86). */
+void port_sound_keep(void)
+{
+    static double last;
+    double now;
+    uint32_t behind;
+    int wanted;
+
+    if (!dma_running) return;
+    port_sound_poll();
+    now = port_sys_seconds();
+    if (now - last < 0.001) return;
+    last = now;
+    behind = port_sound_blocks[PORT_SOUND_DUE] - port_sound_blocks[PORT_SOUND_PLAYED];
+    wanted = port_live_sound_blocks(behind);
+    if (wanted < 0) return;
+    while (wanted-- > 0) port_post(block_finished), port_sound_blocks[PORT_SOUND_DUE]++;
+    /* Not only when a mix is done: with none under way, the blocks just posted would wait for the next retrace. */
+    port_sound_deliver();
 }
 
 void AIInit(void *stack) { (void)stack; }
@@ -222,17 +261,29 @@ static void run_effect(uint32_t handler, uint32_t work, uint32_t user)
     port_time_pop();
 }
 
+static _Thread_local int on_sound_thread;
+
+int port_sound_on_thread(void) { return on_sound_thread; }
+
 static void sound_thread(void)
 {
     uint32_t done = 0;
 
+    on_sound_thread = 1;
     for (;;) {
         const SoundJob *job;
+        int mixed;
         while (load_acquire(&jobs_written.count) == done) port_sys_sound_sleep();
         job = &jobs[done % JOBS];
-        if (job->kind == JOB_MIX) mix(job->list, job->size);
+        mixed = job->kind == JOB_MIX;
+        if (mixed) mix(job->list, job->size);
         else run_effect(job->handler, job->work, job->user);
         __atomic_store_n(&jobs_done.count, ++done, __ATOMIC_RELEASE);
+        /* port_host.h: the game's thread delivers its interrupt at the next poll (after the count, which it reads) */
+        if (mixed) {
+            __atomic_store_n(&port_sound_ready, 1, __ATOMIC_RELEASE);
+            port_sys_sound_mixed();
+        }
     }
 }
 

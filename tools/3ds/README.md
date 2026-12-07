@@ -80,7 +80,14 @@ the fog's colour; draws whose combiners take all three units or all six stages g
 processor's work (AX's mixing, MusyX's reverb and chorus) on a thread of its own on the second core, in the share of its
 time `SOAL_CORE1_SHARE` gives (percent, default 40); `SOAL_SOUND_CORE=2` puts that thread on the New 3DS's third core
 instead, below the drawing thread, where it runs while that thread waits for work. `SOAL_AX_CHECK=1` (a testing aid)
-mixes each voice's millisecond also the way the mixer did before and logs how many differ. The faster ways below are on
+mixes each voice's millisecond also the way the mixer did before and logs how many differ. The sound keeps the
+speakers' time (`SOAL_SOUND_CLOCK`, default 1): each retrace asks for as many 5 ms blocks as keep `SOAL_SOUND_AHEAD`
+milliseconds (default 80) on their way out, whatever the frame rate, and mixed blocks are handed to the game where it
+passes often and while it waits for the disc or the drawing thread; `=0` makes a video frame's worth of sound a retrace,
+as the GameCube does (the x86 build always does, so its runs repeat exactly). The output goes to the DSP in buffers of
+`SOAL_SOUND_FRAMES` frames (default 320, 10 ms); the log counts the times it ran dry and the silence in all
+(`SOAL_SOUND_LOG=0` leaves out the line for each). `SOAL_PICA_CMPR_CHECK=1` (a testing aid) converts each CMPR texture
+also the general way and logs any difference from the direct conversion. The faster ways below are on
 by default, and each `=0` takes the slower way, closer to the GameCube's: `SOAL_PICA_HALF` draws into a 400x240 target,
 the console's picture halved as it is drawn (0: twice that, halved by the display transfer); `SOAL_NM_WALK` walks the
 poly lists of Ninja's models in host code; `SOAL_NINJA_NATIVE` draws their strips from meshes the port keeps;

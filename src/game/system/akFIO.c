@@ -421,7 +421,9 @@ s32 akFioRead(akFioFile *file)
     file->tokenFlags = 0;
     file->readState = 6;
     file->decodeState = 1;
+    port_time_guest_push(PORT_TIME_DECODE); /* the port: its time in the console's status */
     akFioDecompressLzss(file);
+    port_time_guest_pop();
     file->status = 4;
     return file->alignedOutputSize;
 }
@@ -562,43 +564,59 @@ stop:
 
 void akFioDecompressLzss(akFioFile *file)
 {
+    /* The port: the decoder's state in locals, written back to the file's record once at the end (the console's code
+     * read and wrote it there at every byte, through akFioReadCompressedByte): the same bytes out, the same state left,
+     * the drive's reads made as akFioReadCompressedByte makes them. Loads decode whole files here, on the game's
+     * thread: on the 3DS about 90 ms at each of the opening's loads before, 40 to 70 now (the status's "decode"). */
     u8 *output = file->outputBuffer;
+    u8 *window = file->window;
+    u8 *input = file->inputBuffer;
+    s32 inputSize = file->inputSize;
+    s32 inputOffset = file->inputOffset;
+    u32 inputBufferOffset = file->inputBufferOffset;
+    s32 nextReadOffset = file->nextReadOffset;
+    u32 outputOffset = file->outputOffset;
+    u32 windowWriteIndex = file->windowWriteIndex;
+    u32 tokenFlags = file->tokenFlags;
     u8 value;
     u8 referenceOffsetLow;
     u8 referenceLengthAndOffsetHigh;
     s32 windowReadIndex;
     s32 copyIndex;
     s32 copyLengthMinusOne;
+
+#define AKFIO_NEXT_BYTE(target)                                                                                           do {                                                                                                                      if (inputOffset >= inputSize) {                                                                                           goto done;                                                                                                        }                                                                                                                     inputBufferOffset &= 0x1FFFF;                                                                                         if (inputBufferOffset == 0) {                                                                                             u32 readLength = (nextReadOffset + 0x20000 < inputSize) ? 0x20000 : inputSize - nextReadOffset;                       readLength = (readLength + 31) & ~31;                                                                                 DVDReadAsyncPrio(file->dvdFileInfoPrefix, input, readLength, nextReadOffset, 0, 2);                                   while (DVDGetCommandBlockStatus(file->dvdFileInfoPrefix) != 0) {                                                          mainPollResetRequest(0);                                                                                              if (dvdGetDriveErrorIndex() != -1) {                                                                                      sysRunErrorScreen();                                                                                              }                                                                                                                 }                                                                                                                     nextReadOffset += readLength;                                                                                     }                                                                                                                     (target) = input[inputBufferOffset++];                                                                                inputOffset++;                                                                                                    } while (0)
+
     for (;;) {
-        if (((file->tokenFlags >>= 1) & 0x100) == 0) {
-            if (akFioReadCompressedByte(file, &value) == 0) {
-                return;
-            }
-            file->tokenFlags = value | 0xFF00;
+        if (((tokenFlags >>= 1) & 0x100) == 0) {
+            AKFIO_NEXT_BYTE(value);
+            tokenFlags = value | 0xFF00;
         }
-        if (file->tokenFlags & 1) {
-            if (akFioReadCompressedByte(file, &value) == 0) {
-                return;
-            }
-            output[file->outputOffset++] = value;
-            file->window[file->windowWriteIndex++] = value;
-            file->windowWriteIndex &= 0xFFF;
+        if (tokenFlags & 1) {
+            AKFIO_NEXT_BYTE(value);
+            output[outputOffset++] = value;
+            window[windowWriteIndex++] = value;
+            windowWriteIndex &= 0xFFF;
         } else {
-            if (akFioReadCompressedByte(file, &referenceOffsetLow) == 0) {
-                return;
-            }
-            if (akFioReadCompressedByte(file, &referenceLengthAndOffsetHigh) == 0) {
-                return;
-            }
+            AKFIO_NEXT_BYTE(referenceOffsetLow);
+            AKFIO_NEXT_BYTE(referenceLengthAndOffsetHigh);
             windowReadIndex = referenceOffsetLow | ((referenceLengthAndOffsetHigh & 0xF0) << 4);
             copyLengthMinusOne = (referenceLengthAndOffsetHigh & 0xF) + 2;
             for (copyIndex = 0; copyIndex <= copyLengthMinusOne; copyIndex++) {
-                value = file->window[(windowReadIndex + copyIndex) & 0xFFF];
-                output[file->outputOffset++] = value;
-                file->window[file->windowWriteIndex++] = value;
-                file->windowWriteIndex &= 0xFFF;
+                value = window[(windowReadIndex + copyIndex) & 0xFFF];
+                output[outputOffset++] = value;
+                window[windowWriteIndex++] = value;
+                windowWriteIndex &= 0xFFF;
             }
         }
     }
+#undef AKFIO_NEXT_BYTE
+done:
+    file->inputOffset = inputOffset;
+    file->inputBufferOffset = inputBufferOffset;
+    file->nextReadOffset = nextReadOffset;
+    file->outputOffset = outputOffset;
+    file->windowWriteIndex = windowWriteIndex;
+    file->tokenFlags = tokenFlags;
 }
 
