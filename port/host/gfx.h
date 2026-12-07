@@ -249,6 +249,8 @@ typedef struct GfxTextureCounts {
 } GfxTextureCounts;
 extern GfxTextureCounts gfx_texture_counts;
 const uint32_t *gfx_texture_pixels(GfxTexture *t);
+/* A picture of the port's own written again over a texture the game may have loaded again (gfx_tex.c). */
+void gfx_texture_replace_again(const GfxTexture *t);
 /* A format's tile (texels across and down, and its bytes), and a texture's bytes in the game's memory. */
 void gfx_texture_tile(unsigned format, unsigned *tw, unsigned *th, unsigned *bytes);
 uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format);

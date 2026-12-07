@@ -119,7 +119,8 @@ The bottom screen shows one picture and nothing else: `build/art/bottom.png` whe
 
 Game textures can be replaced by pictures of the port's own (`gfx_tex.c`): when the texture cache meets a texture
 whose bytes sum to a picture's, the picture's bytes, in the game's own encoding, are written over the texture in the
-game's memory, so every draw after uses it. `python tools/3ds/texture.py DUMP PICTURE.png` makes such a file from a PNG
+game's memory, so every draw after uses it; they are written again before the GPU reads a texture of that size and
+format (the game may have loaded its own bytes again where the cache's quick check does not look). `python tools/3ds/texture.py DUMP PICTURE.png` makes such a file from a PNG
 of the texture's size, into `build/art/textures/` (I4, I8, IA4, IA8, RGB565, RGB5A3 and RGBA8; not CMPR or the
 formats with a palette). run.py and `remote.py send` pack that folder into the RomFS's `textures/`, which the program
 reads (the log names each picture's first uses); the PC build reads a folder given by `SOAL_TEXTURES=FOLDER` (none by

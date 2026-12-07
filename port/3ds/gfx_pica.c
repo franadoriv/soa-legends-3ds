@@ -1256,6 +1256,7 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
         too_big++;
         return NULL;
     }
+    gfx_texture_replace_again(t); /* the bytes about to be read may be the game's again */
     source = texture_source(t, levels);
     if (!source && levels > 1) source = texture_source(t, levels = 1); /* levels past the game's memory */
     if (!source) return NULL;

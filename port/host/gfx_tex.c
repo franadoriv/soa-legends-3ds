@@ -225,6 +225,27 @@ static int replace(uint8_t *source, uint32_t size, unsigned width, unsigned heig
     return 0;
 }
 
+/* Before a back end reads a texture's bytes from the game's memory again (gfx_pica.c's upload, after its copy was given
+ * up for room): the game may have loaded the texture's own bytes again since the cache last summed them (most of the
+ * time the cache compares only a sample, which may be the same for both), and a replaced texture must not go up with
+ * the game's bytes. A full sum, only for textures of a size and format some picture of the port's own has. */
+void gfx_texture_replace_again(const GfxTexture *t)
+{
+    uint32_t size;
+    uint8_t *source;
+    int k;
+
+    if (replacement_count < 0) load_replacements();
+    for (k = 0; k < replacement_count; k++) {
+        const Replacement *r = &replacements[k];
+        if (r->width == t->width && r->height == t->height && r->format == t->format) break;
+    }
+    if (k == replacement_count) return;
+    size = source_size(t->width, t->height, t->format);
+    source = (uint8_t *)gfx_ram(t->address, size);
+    if (source) replace(source, size, t->width, t->height, t->format, sum_of(source, size, 0));
+}
+
 static uint32_t rgb565(unsigned v)
 {
     unsigned r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;

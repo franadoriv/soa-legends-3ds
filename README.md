@@ -4,13 +4,16 @@ A native port of *Skies of Arcadia Legends* (GameCube, USA, `GEAE8P`) to the New
 decompiled C source. The aim is the whole game, playable, at 30 frames a second. The code is free to change
 wherever that aim needs it: it was written for the GameCube and is being reworked for the 3DS.
 
-![The title screen on a New 3DS](docs/title-3ds.png)
+![The title screen on a New 3DS](docs/console.jpg)
 
-The title screen on a New 3DS (its top screen, 400x240). The "3DS" under the logo is a picture of the port's own put
-over the game's texture (`tools/3ds/texture.py`); that picture is not in the repository.
+![The title screen on a New 3DS, the top screen's own picture](docs/title-3ds.png)
 
-**No game content is included**, but for the screenshot above. You need your own copy of the game. The build reads the executable and
-the game's files from your disc image, and the console reads them from its SD card.
+The title screen on a New 3DS: a photo, and the top screen's own picture (400x240). The "3DS" under the logo is a
+picture of the port's own put over the game's texture (`tools/3ds/texture.py`); that picture is not in the repository.
+The bottom screen shows a parchment of the port's own.
+
+**No game content is included**, but for the two pictures above. You need your own copy of the game. The build
+reads the executable and the game's files from your disc image, and the console reads them from its SD card.
 
 ## Status
 Work in progress. The game boots on a New 3DS and runs with its graphics, sound, buttons and memory card.
