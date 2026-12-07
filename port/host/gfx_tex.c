@@ -153,21 +153,27 @@ uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format)
 #define TEXTURES_DEFAULT ""
 #endif
 
-/* Pictures of the port's own in place of some of the game's textures (SOAL_TEXTURES=FOLDER; on a 3DS the RomFS's
- * textures/ by default, which run.py packs from build/art/textures/). A file named F-WxH-SUM.bin (hexadecimal format,
- * width x height, the sum_of of the game's bytes) holds a texture in the game's own encoding, the same format and size;
- * tools/3ds/texture.py makes them. When the cache meets a texture of that format and size whose bytes sum to SUM, the
- * file's bytes are written over it in the game's memory: every way of drawing it then sees them, and the cache takes it
- * for a texture whose contents changed. Not for CMPR or the formats with a palette. None of these pictures are in the
- * repository:
- * they are made from the game's own. */
+/* Pictures of the port's own for some of the game's textures (SOAL_TEXTURES=FOLDER; on a 3DS the RomFS's textures/ by
+ * default, which run.py fills through tools/3ds/texture.py --pack). Two kinds of file, F the format in hexadecimal, WxH
+ * the texture's size, SUM the sum_of of the game's bytes:
+ * - F-WxH-SUM.bin, a whole texture in the game's own encoding (made from the game's own picture: kept in build/art,
+ *   never in the repository). Not for CMPR or the formats with a palette.
+ * - F-WxH-SUM+X+Y+LWxLH.rgba, a layer: LW x LH texels of RGBA8 (alpha not mixed into the colour) laid over the texture
+ *   with their top left corner at (X, Y). Only for RGB565, RGB5A3 and RGBA8. The layers' pictures are the port's own
+ *   (port/3ds/textures/list.txt): no part of the game's picture is needed.
+ * When the cache meets a texture of that format and size whose bytes sum to SUM, the pictures are written over it in the
+ * game's memory: every way of drawing it then sees them, and the cache takes it for a texture whose contents changed. */
 typedef struct Replacement {
-    uint32_t sum, size;
+    uint32_t sum, size;                 /* the game's texture: the sum of its bytes, their count */
     unsigned width, height, format, used;
-    uint8_t *bytes;
+    unsigned x, y, layer_width, layer_height; /* a layer: put over the texture at (x, y); 0 x 0: the whole texture */
+    uint8_t *bytes;                     /* the whole texture in its encoding, or the layer's RGBA8 (alpha not mixed in) */
 } Replacement;
 static Replacement *replacements;
 static int replacement_count = -1;
+
+static uint32_t rgb565(unsigned v);
+static uint32_t rgb5a3(unsigned v);
 
 static void load_replacements(void)
 {
@@ -179,26 +185,39 @@ static void load_replacements(void)
     replacement_count = 0;
     if (!folder || !*folder || !(dir = opendir(folder))) return;
     while ((entry = readdir(dir)) != NULL) {
-        unsigned format, width, height, sum;
+        unsigned format, width, height, sum, x = 0, y = 0, layer_width = 0, layer_height = 0;
+        uint32_t bytes;
         int end = 0;
         Replacement *grown, *r;
         FILE *file;
-        if (sscanf(entry->d_name, "%x-%ux%u-%8x.bin%n", &format, &width, &height, &sum, &end) != 4 ||
-            entry->d_name[end] || format >= 8 || !width || !height || width > 1024 || height > 1024)
+        if (sscanf(entry->d_name, "%x-%ux%u-%8x.bin%n", &format, &width, &height, &sum, &end) == 4 &&
+            !entry->d_name[end]) {
+            if (format >= 8) continue;
+        } else if (sscanf(entry->d_name, "%x-%ux%u-%8x+%u+%u+%ux%u.rgba%n", &format, &width, &height, &sum, &x, &y,
+                          &layer_width, &layer_height, &end) == 8 && !entry->d_name[end]) {
+            /* a layer: only for the colour formats, inside the texture */
+            if ((format != 4 && format != 5 && format != 6) || !layer_width || !layer_height || x >= width ||
+                y >= height || layer_width > width - x || layer_height > height - y)
+                continue;
+        } else {
             continue;
+        }
+        if (!width || !height || width > 1024 || height > 1024) continue;
         grown = realloc(replacements, (size_t)(replacement_count + 1) * sizeof *replacements);
         if (!grown) break;
         replacements = grown;
         r = &replacements[replacement_count];
         memset(r, 0, sizeof *r);
         r->sum = sum, r->width = width, r->height = height, r->format = format;
+        r->x = x, r->y = y, r->layer_width = layer_width, r->layer_height = layer_height;
         r->size = source_size(width, height, format);
-        r->bytes = malloc(r->size);
+        bytes = layer_width ? (uint32_t)layer_width * layer_height * 4 : r->size;
+        r->bytes = malloc(bytes);
         snprintf(path, sizeof path, "%s/%s", folder, entry->d_name);
         file = r->bytes ? fopen(path, "rb") : NULL;
         if (file) {
-            if (fread(r->bytes, 1, r->size, file) == r->size && fgetc(file) == EOF) replacement_count++;
-            else port_log("textures: %s is not %u bytes: left out", path, (unsigned)r->size);
+            if (fread(r->bytes, 1, bytes, file) == bytes && fgetc(file) == EOF) replacement_count++;
+            else port_log("textures: %s is not %u bytes: left out", path, (unsigned)bytes);
             fclose(file);
         }
         if (&replacements[replacement_count] == r) free(r->bytes);
@@ -207,22 +226,69 @@ static void load_replacements(void)
     port_log("textures: %d pictures of the port's own in %s", replacement_count, folder);
 }
 
-/* Writes the replacement over the texture at `source` if there is one for it; 1 when it did. */
+/* A layer put over a texture of a colour format in the game's memory: each texel under it decoded, the layer's texel
+ * laid over it by its alpha, and encoded again (RGB5A3 as tools/3ds/texture.py does: opaque from alpha 0xE0). */
+static void lay_over(uint8_t *source, const Replacement *r)
+{
+    unsigned tiles_across = (r->width + 3) / 4, lx, ly;
+
+    for (ly = 0; ly < r->layer_height; ly++) {
+        for (lx = 0; lx < r->layer_width; lx++) {
+            const uint8_t *top = r->bytes + ((size_t)ly * r->layer_width + lx) * 4;
+            unsigned x = r->x + lx, y = r->y + ly, i = (y % 4) * 4 + x % 4, tile = (y / 4) * tiles_across + x / 4;
+            unsigned ta = top[3], under, da, oa, c[3], k;
+            uint8_t *at = source + (size_t)tile * (r->format == 6 ? 64 : 32) + 2 * i;
+            uint32_t was;
+            if (!ta) continue;
+            if (r->format == 6) {
+                was = GFX_RGBA(at[1], at[32], at[33], at[0]);
+            } else {
+                unsigned v = (unsigned)at[0] << 8 | at[1];
+                was = r->format == 4 ? rgb565(v) : rgb5a3(v);
+            }
+            da = was >> 24;
+            under = 255 - ta;
+            oa = ta + (da * under + 127) / 255;
+            for (k = 0; k < 3; k++) {
+                unsigned d = was >> (8 * k) & 0xFF;
+                c[k] = oa ? (top[k] * ta * 255 + d * da * under + oa * 255 / 2) / (oa * 255) : 0;
+                if (c[k] > 255) c[k] = 255;
+            }
+            if (r->format == 6) {
+                at[0] = (uint8_t)oa, at[1] = (uint8_t)c[0], at[32] = (uint8_t)c[1], at[33] = (uint8_t)c[2];
+            } else {
+                unsigned v;
+                if (r->format == 4) v = (c[0] >> 3) << 11 | (c[1] >> 2) << 5 | c[2] >> 3;
+                else if (oa >= 0xE0) v = 0x8000 | (c[0] >> 3) << 10 | (c[1] >> 3) << 5 | c[2] >> 3;
+                else v = (oa >> 5) << 12 | (c[0] >> 4) << 8 | (c[1] >> 4) << 4 | c[2] >> 4;
+                at[0] = (uint8_t)(v >> 8), at[1] = (uint8_t)v;
+            }
+        }
+    }
+}
+
+/* Writes the port's pictures for the texture at `source` over it, if there are any: a whole texture first, then the
+ * layers. 1 when it did. */
 static int replace(uint8_t *source, uint32_t size, unsigned width, unsigned height, unsigned format, uint32_t sum)
 {
-    int k;
+    int k, pass, done = 0;
 
     if (replacement_count < 0) load_replacements();
-    for (k = 0; k < replacement_count; k++) {
-        Replacement *r = &replacements[k];
-        if (r->sum != sum || r->width != width || r->height != height || r->format != format || r->size != size)
-            continue;
-        memcpy(source, r->bytes, size);
-        if (r->used++ < 4)
-            port_log("textures: %ux%u format %X (sum %08X) replaced", width, height, format, (unsigned)sum);
-        return 1;
+    for (pass = 0; pass < 2; pass++) {
+        for (k = 0; k < replacement_count; k++) {
+            Replacement *r = &replacements[k];
+            if (r->sum != sum || r->width != width || r->height != height || r->format != format || r->size != size ||
+                !r->layer_width != !pass)
+                continue;
+            if (pass) lay_over(source, r);
+            else memcpy(source, r->bytes, size);
+            done = 1;
+            if (r->used++ < 4)
+                port_log("textures: %ux%u format %X (sum %08X) %s", width, height, format, (unsigned)sum,
+                         pass ? "with a layer" : "replaced");
+        }
     }
-    return 0;
+    return done;
 }
 
 /* Before a back end reads a texture's bytes from the game's memory again (gfx_pica.c's upload, after its copy was given

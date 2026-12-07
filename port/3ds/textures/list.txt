@@ -1,0 +1,8 @@
+# The port's own pictures laid over game textures at run time (port/host/gfx_tex.c; tools/3ds/texture.py --pack makes
+# the files the program reads). One a line: the picture (a PNG in this folder, with alpha), the game texture it goes
+# over (its format in hexadecimal, width x height, and the sum of its bytes as gfx_tex.c's sum_of gives it), and where
+# the picture's top left corner goes in that texture (texels from its top left). Only for the formats RGB565 (4),
+# RGB5A3 (5) and RGBA8 (6).
+#
+# The "3DS" under the title logo, in the title screen's atlas.
+title-3ds.png 5 1024x512 C39D43DF 496 199

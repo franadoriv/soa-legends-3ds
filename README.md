@@ -9,8 +9,8 @@ wherever that aim needs it: it was written for the GameCube and is being reworke
 ![The title screen on a New 3DS, the top screen's own picture](docs/title-3ds.png)
 
 The title screen on a New 3DS: a photo, and the top screen's own picture (400x240). The "3DS" under the logo is a
-picture of the port's own put over the game's texture (`tools/3ds/texture.py`); that picture is not in the repository.
-The bottom screen shows a parchment of the port's own.
+picture of the port's own (`port/3ds/textures/`), laid over the game's texture when the program runs. The bottom
+screen shows a parchment of the port's own.
 
 **No game content is included**, but for the two pictures above. You need your own copy of the game. The build
 reads the executable and the game's files from your disc image, and the console reads them from its SD card.
@@ -39,8 +39,9 @@ Also there:
 - the copies of the frame the change to a battle draws;
 - a debug menu over the top screen (L, R and START together) that holds the game while it is open, with a
   counter of the frames a second shown in the corner;
-- a picture of the port's own on the bottom screen, and game textures replaced by pictures of the port's own
-  (`tools/3ds/texture.py`; those made from the game's art stay out of the repository).
+- a picture of the port's own on the bottom screen, and pictures of the port's own laid over game textures or put
+  in their place (`port/3ds/textures/`, `tools/3ds/texture.py`; those made from the game's art stay out of the
+  repository).
 
 Known gaps: effects that copy the frame's depth or intensity into a texture get a constant one.
 
@@ -76,7 +77,7 @@ Known gaps: effects that copy the frame's depth or intensity into a texture get 
 | `port/host/` | the GameCube hardware and OS as the game uses it: graphics pipe, sound, disc, card, pad |
 | `port/guest/` | replacements for hand-written PowerPC routines |
 | `port/include/` | headers shared by the game and the port |
-| `port/3ds/` | the 3DS back end: system, GPU, sound, the vertex shader, the remote control server |
+| `port/3ds/` | the 3DS back end: system, GPU, sound, the vertex shader, the remote control server, the port's own pictures |
 | `tools/build/` | the build: `build_arm.py` (the 3DS program), `build.py`, `becc.py`, `clang_arm.py` |
 | `tools/3ds/` | putting the disc on the console, running and driving it: `run.py`, `remote.py` |
 | `tools/profile/` | instruction counts of the same program under QEMU, to find what costs |

@@ -117,16 +117,24 @@ The bottom screen shows one picture and nothing else: `build/art/bottom.png` whe
 `port/3ds/bottom.png` (320x240; build_arm.py makes it the program's data). Pictures made from the game's own art go in
 `build/art/`, outside the repository. A run that ends by itself (`SOAL_FRAMES`) writes its last lines there as text.
 
-Game textures can be replaced by pictures of the port's own (`gfx_tex.c`): when the texture cache meets a texture
-whose bytes sum to a picture's, the picture's bytes, in the game's own encoding, are written over the texture in the
-game's memory, so every draw after uses it; they are written again before the GPU reads a texture of that size and
-format (the game may have loaded its own bytes again where the cache's quick check does not look). `python tools/3ds/texture.py DUMP PICTURE.png` makes such a file from a PNG
-of the texture's size, into `build/art/textures/` (I4, I8, IA4, IA8, RGB565, RGB5A3 and RGBA8; not CMPR or the
-formats with a palette). run.py and `remote.py send` pack that folder into the RomFS's `textures/`, which the program
-reads (the log names each picture's first uses); the PC build reads a folder given by `SOAL_TEXTURES=FOLDER` (none by
-default). DUMP names the texture: a file the PC build writes for each texture it meets with `SOAL_TRACE=textures
-SOAL_DUMP=FOLDER` (`texture-RETRACE-ADDRESS-WxH-fF-sSUM.rgba`, its RGBA bytes), or the name's last part,
-`WxH-fF-sSUM`. These pictures are made from the game's textures: they stay in `build/`, never in the repository.
+Pictures of the port's own can go over game textures or in their place (`gfx_tex.c`): when the texture cache meets
+a texture whose bytes sum to a picture's, the picture is written over the texture in the game's memory, so every draw
+after uses it; it is written again before the GPU reads a texture of that size and format (the game may have loaded its
+own bytes again where the cache's quick check does not look). Two kinds:
+- layers over part of a texture, listed in `port/3ds/textures/list.txt` (the picture, a PNG with alpha in that folder;
+  the texture's format, size and sum; where the picture goes in it): the "3DS" under the title logo is one. The
+  program lays them over the game's own texels, so only the port's picture is in the repository. Only for RGB565,
+  RGB5A3 and RGBA8 textures.
+- whole textures: `python tools/3ds/texture.py DUMP PICTURE.png` makes one from a PNG of the texture's size, in the
+  texture's own encoding, into `build/art/textures/` (I4, I8, IA4, IA8, RGB565, RGB5A3 and RGBA8; not CMPR or the
+  formats with a palette). DUMP names the texture: a file the PC build writes for each texture it meets with
+  `SOAL_TRACE=textures SOAL_DUMP=FOLDER` (`texture-RETRACE-ADDRESS-WxH-fF-sSUM.rgba`, its RGBA bytes), or the name's
+  last part, `WxH-fF-sSUM`. These are made from the game's textures: they stay in `build/`, never in the repository.
+
+`python tools/3ds/texture.py --pack FOLDER` writes both into FOLDER as the program reads them (a layer as
+`F-WxH-SUM+X+Y+LWxLH.rgba`); run.py and `remote.py send` do that into the RomFS's `textures/`, which the program reads
+(the log names each picture's first uses). The PC build reads a folder given by `SOAL_TEXTURES=FOLDER` (none by
+default).
 
 ## From the PC: remote.py
 The program runs a server on TCP port 5001 (`remote_3ds.c`, a thread of its own; `SOAL_REMOTE=0` leaves

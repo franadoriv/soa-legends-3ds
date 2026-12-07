@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""A picture of the port's own in place of one of the game's textures (port/host/gfx_tex.c, SOAL_TEXTURES).
+"""The port's own pictures for the game's textures (port/host/gfx_tex.c, SOAL_TEXTURES).
 
     python tools/3ds/texture.py DUMP PICTURE.png
+    python tools/3ds/texture.py --pack FOLDER
 
-DUMP names the game's texture: a file the PC build dumped with SOAL_TRACE=textures and SOAL_DUMP=FOLDER
-(texture-RETRACE-ADDRESS-WxH-fF-sSUM.rgba), or just its last part, WxH-fF-sSUM. PICTURE is a PNG of the same width
-and height (with alpha where the format has it). The picture is encoded in the texture's own format (I4, I8, IA4,
-IA8, RGB565, RGB5A3 or RGBA8; not CMPR and not the formats with a palette) into build/art/textures/F-WxH-SUM.bin,
-which run.py packs into the console program's RomFS (textures/). The PC build reads such a folder with
-SOAL_TEXTURES=FOLDER.
+A picture in place of a whole texture: DUMP names the game's texture, a file the PC build dumped with
+SOAL_TRACE=textures and SOAL_DUMP=FOLDER (texture-RETRACE-ADDRESS-WxH-fF-sSUM.rgba), or just its last part,
+WxH-fF-sSUM. PICTURE is a PNG of the same width and height (with alpha where the format has it). The picture is encoded
+in the texture's own format (I4, I8, IA4, IA8, RGB565, RGB5A3 or RGBA8; not CMPR and not the formats with a palette)
+into build/art/textures/F-WxH-SUM.bin. Such pictures are made from the game's own textures: they stay in build/, never
+in the repository.
 
-These pictures are made from the game's own textures: they stay in build/, never in the repository.
+A layer over part of a texture: port/3ds/textures/list.txt names pictures of the port's own (in the repository) and
+where each goes in which texture; the program lays them over the game's bytes when it meets the texture, so no part of
+the game's picture is needed.
+
+--pack writes into FOLDER what the program reads: each layer of the list as F-WxH-SUM+X+Y+LWxLH.rgba (the picture's
+RGBA bytes) and every file of build/art/textures. run.py packs that into the console program's RomFS (textures/); the
+PC build reads such a folder with SOAL_TEXTURES=FOLDER.
 """
 import argparse
 import re
@@ -22,6 +29,7 @@ sys.path.insert(0, str(ROOT / "tools" / "build"))
 import png  # noqa: E402
 
 OUT = ROOT / "build" / "art" / "textures"
+LAYERS = ROOT / "port" / "3ds" / "textures"
 TILES = {0: (8, 8), 1: (8, 4), 2: (8, 4), 3: (4, 4), 4: (4, 4), 5: (4, 4), 6: (4, 4)}
 
 
@@ -70,11 +78,59 @@ def encode(pixels, width, height, fmt):
     return bytes(out)
 
 
+def layers():
+    """The layers of port/3ds/textures/list.txt: (file name, RGBA bytes) each."""
+    out = []
+    listing = LAYERS / "list.txt"
+    if not listing.is_file():
+        return out
+    for number, line in enumerate(listing.read_text(encoding="utf-8").splitlines(), 1):
+        words = line.split("#", 1)[0].split()
+        if not words:
+            continue
+        where = "%s:%d" % (listing.relative_to(ROOT).as_posix(), number)
+        if len(words) != 6:
+            sys.exit("%s: picture, format, WxH, sum, x, y" % where)
+        picture, fmt, size, total, x, y = words
+        fmt, (width, height), x, y = int(fmt, 16), map(int, size.lower().split("x")), int(x), int(y)
+        if fmt not in (4, 5, 6):
+            sys.exit("%s: layers only go over RGB565 (4), RGB5A3 (5) and RGBA8 (6)" % where)
+        got_width, got_height, pixels = png.read(LAYERS / picture)
+        if x + got_width > width or y + got_height > height:
+            sys.exit("%s: %s (%dx%d) does not fit at %d,%d" % (where, picture, got_width, got_height, x, y))
+        out.append(("%X-%dx%d-%08X+%d+%d+%dx%d.rgba" % (fmt, width, height, int(total, 16), x, y, got_width,
+                                                       got_height), bytes(pixels)))
+    return out
+
+
+def pack(folder):
+    """Writes the layers and build/art/textures into FOLDER, each file only when its bytes changed. Returns their
+    names."""
+    folder = Path(folder)
+    files = layers()
+    if OUT.is_dir():
+        files += [(path.name, path.read_bytes()) for path in sorted(OUT.iterdir())
+                  if path.suffix in (".bin", ".rgba") and path.is_file()]
+    for name, data in files:
+        target = folder / name
+        if not (target.is_file() and target.read_bytes() == data):
+            folder.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    return [name for name, _ in files]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("dump", help="the dumped texture's file name, or WxH-fF-sSUM")
-    parser.add_argument("picture", help="a PNG of the texture's size")
+    parser.add_argument("dump", nargs="?", help="the dumped texture's file name, or WxH-fF-sSUM")
+    parser.add_argument("picture", nargs="?", help="a PNG of the texture's size")
+    parser.add_argument("--pack", metavar="FOLDER", help="write the layers and build/art/textures into FOLDER")
     args = parser.parse_args()
+    if args.pack:
+        for name in pack(args.pack):
+            print(name)
+        return
+    if not args.picture:
+        parser.error("give DUMP and PICTURE, or --pack FOLDER")
     match = re.search(r"(\d+)x(\d+)-f([0-9A-Fa-f]+)-s([0-9A-Fa-f]{8})", Path(args.dump).name)
     if not match:
         sys.exit("%s: no WxH-fF-sSUM in the name" % args.dump)

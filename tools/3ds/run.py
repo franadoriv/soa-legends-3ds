@@ -6,7 +6,7 @@ reads (the list is that run's disc trace, build/arm-probe/runs/x86/dvd.txt) from
 sdmc:/3ds/soal/disc, put there once through the console's FTP server (ftpd) with --ftp; or, with
 --disc romfs, from the 3dsx's RomFS, sent every time (31.7 MB). Packs build/arm-probe/3ds/soal
 (build_arm.py --3ds) into a 3dsx with settings for compare.sh's pad input (and the port's own pictures for game
-textures, build/art/textures); sends it to the Homebrew
+textures: tools/3ds/texture.py --pack); sends it to the Homebrew
 Launcher, which must be waiting for 3dslink (Y); then reads the report the program serves on TCP port 5000
 when it ends, into build/arm-probe/3ds/report.tsv. Game files stay under the ignored build/ and on the
 user's SD card (3dslink saves the 3dsx in sdmc:/3ds/).
@@ -17,7 +17,6 @@ user's SD card (3dslink saves the 3dsx in sdmc:/3ds/).
 
 Run on Windows (it starts WSL for the toolchain) or in WSL."""
 import argparse
-import filecmp
 import os
 import shlex
 import shutil
@@ -27,10 +26,12 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import texture  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build" / "arm-probe" / "3ds"
 DISC = ROOT / "build" / "disc-extract"
-ART = ROOT / "build" / "art" / "textures"  # the port's own pictures for game textures (tools/3ds/texture.py)
 TRACE = ROOT / "build" / "arm-probe" / "runs" / "x86" / "dvd.txt"
 TOOLS = "$HOME/devkitpro-20260610/tools/bin"
 PORT = 5000
@@ -135,14 +136,9 @@ def pack(frames, disc, trace="dvd", live=False, extra=()):
     wanted = disc_files() if disc == "romfs" else set()
     for path in wanted:
         copy_if_changed(DISC / path, romfs / path)
-    # The port's own pictures, read in place of game textures (gfx_tex.c, romfs:/textures): compared by their bytes,
-    # since a new picture of a texture has the old one's size.
-    own = {Path("textures") / source.name: source for source in sorted(ART.glob("*.bin"))} if ART.is_dir() else {}
-    for relative, source in own.items():
-        target = romfs / relative
-        if not (target.is_file() and filecmp.cmp(source, target, shallow=False)):
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+    # The port's own pictures for game textures (gfx_tex.c, romfs:/textures): the layers of port/3ds/textures and
+    # build/art/textures (texture.py), written when their bytes changed.
+    own = {Path("textures") / name for name in texture.pack(romfs / "textures")}
     for path in sorted(romfs.rglob("*"), reverse=True):  # what an earlier list had and this one does not
         relative = path.relative_to(romfs)
         if (path.is_file() and relative not in wanted and relative not in own
