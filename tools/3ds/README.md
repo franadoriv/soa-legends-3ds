@@ -61,7 +61,7 @@ state or use the generic vertex path, respectively. `SOAL_NINJA_STRIPS=0` has th
 models' triangle strips to the pipe store by store, as it does on the PC, instead of host code writing
 each strip whole straight into the drawing thread's ring (on by default).
 `SOAL_PICA_HEAPFLUSH=1` flushes the whole linear heap at the end of the frame (default 0, forced to 1
-when splitting is off). `SOAL_STEREO=1` (default 0; needs `SOAL_PICA_HALF=1`) draws the top screen in
+when splitting is off). `SOAL_STEREO=1` (default 0; needs `SOAL_PICA_HALF`, on by default) draws the top screen in
 stereoscopic 3D while the 3D slider is up: each draw twice, once for each eye (400x240 each), the eye's
 picture moved by k (1 - D / w), 2D and clears on the screen's plane; with the slider down, one picture as
 without it. `SOAL_STEREO_PIXELS` (default 6) is each eye's shift for what is far away at full slider, in
@@ -76,15 +76,20 @@ the frame into textures (the change to a battle) as a constant texture: by defau
 the game asks, and the draws that read that texture read the copy (`SOAL_PICA_COPY_CHECK=1`, a measuring aid, logs what
 each copy wrote into its texture). `SOAL_PICA_FOG=0` (default 1) leaves out the game's fog. It is drawn with a ramp texture of the fog's curve on the
 third texture unit, its coordinate made per vertex from the depth, and a combiner stage after the game's that mixes in
-the fog's colour; draws whose combiners take all three units or all six stages go without it. `SOAL_SOUND_THREAD=1` (default 0) runs the sound
+the fog's colour; draws whose combiners take all three units or all six stages go without it. `SOAL_SOUND_THREAD` (default 1) runs the sound
 processor's work (AX's mixing, MusyX's reverb and chorus) on a thread of its own on the second core, in the share of its
 time `SOAL_CORE1_SHARE` gives (percent, default 40); `SOAL_SOUND_CORE=2` puts that thread on the New 3DS's third core
 instead, below the drawing thread, where it runs while that thread waits for work. `SOAL_AX_CHECK=1` (a testing aid)
-mixes each voice's millisecond also the way the mixer did before and logs how many differ. `SOAL_NM_CULL` (default 1;
-with `SOAL_NM_WALK=1 SOAL_NINJA_NATIVE=1`) leaves out the models' batches the screen shows nothing of: each batch has a
+mixes each voice's millisecond also the way the mixer did before and logs how many differ. The faster ways below are on
+by default, and each `=0` takes the slower way, closer to the GameCube's: `SOAL_PICA_HALF` draws into a 400x240 target,
+the console's picture halved as it is drawn (0: twice that, halved by the display transfer); `SOAL_NM_WALK` walks the
+poly lists of Ninja's models in host code; `SOAL_NINJA_NATIVE` draws their strips from meshes the port keeps;
+`SOAL_NM_PICA` hands the walk's state to the drawing thread without the GX library; `SOAL_NM_TREE` draws the models of
+Ninja's other drawer (object trees) from meshes too (it needs the two before it). `SOAL_NM_CULL` (default 1;
+with `SOAL_NM_WALK` and `SOAL_NINJA_NATIVE`) leaves out the models' batches the screen shows nothing of: each batch has a
 box for each of its bones, and it is not drawn when every box is beyond one same edge of the picture or of the depth
 range (the log counts them every 600 retraces). `SOAL_NJ_MOTION=0` (default 1) leaves the motion of a model's nodes
-(linear keys) to the game's code instead of host code; `SOAL_NM_CHUNK_MEMO=0` (default 1; with `SOAL_NM_PICA=1`) has the
+(linear keys) to the game's code instead of host code; `SOAL_NM_CHUNK_MEMO=0` (default 1; with `SOAL_NM_PICA`) has the
 walk make each texture and strip material again instead of taking it from what the same inputs gave before. `SOAL_PICTURE_WIDTH` (default 400) is the picture's width on the top
 screen, 320 (the console's 4:3, black at the sides) to 400 (all of it): the 3D scene is seen wider at the same scale, as
 by a wider camera, not stretched; what the game draws in 2D stays 4:3 in the middle, but flat draws across its whole

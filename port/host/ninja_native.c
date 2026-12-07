@@ -30,8 +30,8 @@
  * place (texture coordinates that scroll, vertices it deforms); a model that changes is converted again,
  * and one that keeps changing stays on the faithful way.
  *
- * SOAL_NINJA_NATIVE=1 asks for it (default off); it needs the drawing thread, the typed way and the host
- * transforms (a 3DS). */
+ * SOAL_NINJA_NATIVE (on by default on the 3DS, off elsewhere); it needs the drawing thread, the typed way and the
+ * host transforms (a 3DS). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,7 +57,13 @@
  * link has this value (an implicit one would name record 4095: a chunk of 4096 records or more gets explicit links). */
 #define SLOT_RECORDS 0xFFFFFFFFu
 
-#define NATIVE_DEFAULT 0 /* off until it pays (AGENTS.md) */
+/* The native ways' default: on on the 3DS, where they pay; elsewhere the faithful ways (the PC's reference). The same
+ * for SOAL_NM_TREE here and SOAL_NM_WALK and SOAL_NM_PICA in nm_state.c. */
+#ifdef __3DS__
+#define NATIVE_DEFAULT 1
+#else
+#define NATIVE_DEFAULT 0
+#endif
 
 int port_ninja_fast(void);
 void port_ninja_pairs(uint32_t count, uint8_t *d, const uint8_t *s, uint32_t stride, const uint8_t *matrix);
@@ -1622,7 +1628,7 @@ int port_nm_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *mat
     return model_begin(vlist, plist, matrix, base, scale, type, 0, 1);
 }
 
-/* fn_80287C14, before its vertex chunks (SOAL_NM_TREE, default 0; it needs SOAL_NM_WALK and SOAL_NINJA_NATIVE): 1 when
+/* fn_80287C14, before its vertex chunks (SOAL_NM_TREE, on on the 3DS; it needs SOAL_NM_WALK and SOAL_NINJA_NATIVE): 1 when
  * the model is drawn natively, its chunks of type 0x2A then met and not transformed (meet_records) and its poly list
  * walked in host code (nm_state.c port_nm_walk_tree), which draws its strips from meshes whose vertices carry the
  * records' colours. Only a model whose list that walk takes now (port_nm_tree_walkable); `type` is the vertex type the
@@ -1634,7 +1640,7 @@ int port_nm_tree_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t
 {
     int native;
     if (trees < 0) {
-        trees = port_setting_number("SOAL_NM_TREE", 0) != 0;
+        trees = port_setting_number("SOAL_NM_TREE", NATIVE_DEFAULT) != 0;
         if (trees) port_log("Ninja's other drawer's models (fn_80287C14) drawn from meshes (SOAL_NM_TREE)");
     }
     current = NULL;

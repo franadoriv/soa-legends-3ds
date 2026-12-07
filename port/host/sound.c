@@ -17,8 +17,8 @@
  * reverb and the chorus (salHandleAuxProcessing), follow it there in order. The next audio block waits
  * in the event queue until the list is mixed, as the next interrupt on the console comes long after.
  * The game's thread waits for that thread only when many blocks are waiting, or before the effects'
- * state changes (port_sound_quiet). Off unless SOAL_SOUND_THREAD=1: that core's time is the system's
- * services' too (sys_3ds.c). */
+ * state changes (port_sound_quiet). SOAL_SOUND_THREAD: on by default on the 3DS (that core's time is the
+ * system's services' too, sys_3ds.c, so it runs in a share of it), off elsewhere. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -239,7 +239,11 @@ static void sound_thread(void)
 static int use_thread(void)
 {
     if (threaded < 0) {
+#ifdef __3DS__
+        threaded = port_setting_number("SOAL_SOUND_THREAD", 1) && port_sys_sound_thread(sound_thread);
+#else
         threaded = port_setting_number("SOAL_SOUND_THREAD", 0) && port_sys_sound_thread(sound_thread);
+#endif
         if (threaded) port_log("the sound processor's work runs on a thread of its own (SOAL_SOUND_THREAD)");
     }
     return threaded;

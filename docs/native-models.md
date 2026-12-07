@@ -51,7 +51,7 @@ execution for immediate draws of rigid textured models, the rest faithful (count
 lists; (4) untextured strips, skinned models, kept lists 4/5, 0x2A and env; (5) the derived PICA state kept per state
 pair on the drawing thread; (6) lights sent when the light table changes (today they are loaded at every object).
 
-## What is built (SOAL_NINJA_NATIVE, default 0)
+## What is built (SOAL_NINJA_NATIVE, on by default on the 3DS)
 - The hook is `port_nm_model` in draw_model and `port_nm_strips` in fn_802A49F4 (only the textured strips of type
   0x29, drawn straight away; a model drawn while a display list is recorded stays faithful: "not ready").
 - Not the symbolic slot map of §3.1 but chains: each slot keeps the links that wrote it since its last store (a link: a

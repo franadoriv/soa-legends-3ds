@@ -40,7 +40,8 @@ extern const uint32_t port_pica_shader_size;
 
 /* The target: the top screen's 400x240 twice over, in the screen's own orientation, the console's 640
  * columns in the middle of the 800, halved by the display transfer. SOAL_PICA_HALF=1: the screen's own
- * 400x240, the console's picture halved as it is drawn, a quarter of the pixels for the GPU to fill. */
+ * 400x240, the console's picture halved as it is drawn, a quarter of the pixels for the GPU to fill (the default;
+ * 0 the larger target). */
 static int half;
 /* Stereoscopic 3D (SOAL_STEREO=1; needs SOAL_PICA_HALF=1 and SOAL_PICA_SPLIT): the target holds both eyes, 400x240
  * each (in its own orientation 240 across, the eyes one after the other down its 800). While the 3D slider is up each
@@ -4064,7 +4065,7 @@ int gfx_gl_start(void)
     split_setting = port_setting_number("SOAL_PICA_SPLIT", 32768);
     split_bytes = split_setting > 0 ? (uint32_t)split_setting : 0;
     heap_flush = !split_bytes || port_setting_number("SOAL_PICA_HEAPFLUSH", 0) != 0;
-    half = port_setting_number("SOAL_PICA_HALF", 0) != 0;
+    half = port_setting_number("SOAL_PICA_HALF", 1) != 0;
     stereo = port_setting_number("SOAL_STEREO", 0) != 0;
     mips_on = port_setting_number("SOAL_PICA_MIPS", 1) != 0;
     if (stereo && (!half || !split_bytes)) {

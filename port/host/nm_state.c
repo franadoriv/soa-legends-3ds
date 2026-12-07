@@ -509,7 +509,11 @@ static int walking = -1; /* SOAL_NM_WALK */
 
 int port_nm_walking(void)
 {
+#ifdef __3DS__
+    if (walking < 0) walking = port_setting_number("SOAL_NM_WALK", 1) != 0; /* off elsewhere: the PC's reference */
+#else
     if (walking < 0) walking = port_setting_number("SOAL_NM_WALK", 0) != 0;
+#endif
     return walking;
 }
 static struct {
@@ -659,7 +663,7 @@ static void memo_set(const PortGxWrite *w, unsigned count)
     memo.sent = port_gx_bp_sent();
 }
 
-/* -- Ninja's strip state kept from the GX library (SOAL_NM_PICA, default 0; ninja_native.h, NM_STATE) -------------
+/* -- Ninja's strip state kept from the GX library (SOAL_NM_PICA, on on the 3DS; ninja_native.h, NM_STATE) ---------
  * With the setting on, the walk does not apply a textured strip material, the texture of map 0, a blend or the culling
  * to the GX library: it keeps their writes here (`port_gx_native_pending` says which), and a strip drawn from a mesh
  * (port_nm_strips) gets them in an NM_STATE before its NM_DRAW, sent again only when they differ from the last one the
@@ -708,7 +712,11 @@ static struct {
  * draw from a mesh can go into (the ring, or a display list only this program's framer reads). */
 static __attribute__((noinline)) void nat_setting(void)
 {
+#ifdef __3DS__
+    native_on = port_setting_number("SOAL_NM_PICA", 1) != 0 && port_gx_setters_counted;
+#else
     native_on = port_setting_number("SOAL_NM_PICA", 0) != 0 && port_gx_setters_counted;
+#endif
     if (native_on) port_log("Ninja's strip state kept from the GX library (SOAL_NM_PICA)");
 }
 

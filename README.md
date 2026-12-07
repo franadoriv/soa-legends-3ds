@@ -13,20 +13,18 @@ A new game has been followed by scripted input through the opening scenes, the f
 on the ship after it, and saved to and loaded from the memory card. It has not been played through: towns,
 the field, the world map and most menus have not been checked yet.
 
-Speed on a New 3DS, in retraces a second (the display's 60 is the game's full 30 frames a second), with
-the settings below:
+Speed on a New 3DS, in retraces a second (the display's 60 is the game's full 30 frames a second):
 - the first battle and the title screen: 60, the attract demo's lighter scenes 58 to 60;
 - the new game's story scenes (retraces 4600-11400): 57.6;
 - the attract demo's busiest scene (retraces 4100-4700): 54.3.
 
-These need the faster ways turned on; by default the program still takes the slower ones, closer to the
-GameCube's. Give them to `run.py --live` or `remote.py send` (they stay in the program's RomFS):
-```
---set SOAL_SOUND_THREAD=1 --set SOAL_PICA_HALF=1 --set SOAL_NM_WALK=1 --set SOAL_NINJA_NATIVE=1 --set SOAL_NM_PICA=1 --set SOAL_NM_TREE=1
-```
+The faster ways that give these speeds are on by default on the console. Each can be turned off for a
+comparison with the slower way, closer to the GameCube's, by a setting given to `run.py --live` or
+`remote.py send` (`--set NAME=0`; `tools/3ds/README.md` lists them).
+
 Also there:
 - the picture uses the whole top screen (400 pixels wide, the 3D scene seen wider, the 2D kept 4:3);
-- stereoscopic 3D with the 3D slider (`--set SOAL_STEREO=1`, with `SOAL_PICA_HALF=1`);
+- stereoscopic 3D with the 3D slider (`--set SOAL_STEREO=1`);
 - mipmaps and fog (the fog made per vertex, not per pixel);
 - the copies of the frame the change to a battle draws;
 - a debug menu on the bottom screen (L, R and START together).

@@ -95,7 +95,7 @@ extern float port_nm_cull_wide;
  * where the stencil is past 0x80, that is where more volumes were entered than left. */
 #define NM_STENCIL 0xF7
 enum { NM_STENCIL_OFF, NM_STENCIL_CLEAR, NM_STENCIL_VOLUMES, NM_STENCIL_SHADOW };
-/* Ninja's strip state without the GX library (nm_state.c, SOAL_NM_PICA, default 0). The host walk keeps a textured
+/* Ninja's strip state without the GX library (nm_state.c, SOAL_NM_PICA, on by default on the 3DS). The host walk keeps a textured
  * strip material, the texture of map 0, the blend and the culling it sets to itself and hands them to the drawing
  * thread with the draws that use them; the GX library gets them only when something else would see them (a GX setter
  * of those registers, a draw, a display list begun, ended or called: GX_NATIVE_SYNC in GXPriv.h). The ring command
