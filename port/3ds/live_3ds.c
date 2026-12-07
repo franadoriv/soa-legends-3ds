@@ -10,7 +10,9 @@
  * Buttons by their names: A, B, X, Y, START; L and R are L and R; ZL and ZR are Z; the control pad is the
  * control pad; the circle pad is the main stick; the C stick of a New 3DS is the C stick, at full tilt.
  * SELECT and START together end the run (sys_3ds.c). The touch screen, which the game does not use,
- * turns the picture, the textures or the culled faces round, for trials (gfx_pica_toggle). */
+ * turns the picture, the textures or the culled faces round, for trials (gfx_pica_toggle). L, R and START
+ * together open the debug menu on the bottom screen (below); START does not reach the game while L and R
+ * are both held. */
 #include <3ds.h>
 
 #include <stdio.h>
@@ -27,6 +29,8 @@
 void gfx_pica_close(void);
 void gfx_fifo_stop(void); /* port/host/gfx_fifo.c */
 const char *gfx_pica_toggle(int which);
+void gfx_pica_picture_width(int width);
+int gfx_pica_picture_width_now(void);
 void port_3ds_remote_pad(PortPad *pad);
 
 static int live = -1, sound_on, filling = -1;
@@ -81,7 +85,8 @@ int port_live_open(void)
     if (!live) return 0;
     open_sound();
     due = svcGetSystemTick();
-    printf("\x1b[4;0Htouch the left, middle or right third:\nturn the picture, the textures, the faces");
+    printf("\x1b[4;0Htouch the left, middle or right third:\nturn the picture, the textures, the faces"
+           "\x1b[11;0HL+R+START: the debug menu");
     gfxFlushBuffers(); /* the console flushes on a newline */
     port_log("running live on the top screen");
     return 1;
@@ -155,17 +160,101 @@ static int8_t axis(int value)
     return (int8_t)(scaled > -15 && scaled < 15 ? 0 : scaled);
 }
 
+/* -- the debug menu --------------------------------------------------------------------------------- */
+
+/* On the bottom screen, opened and closed by L, R and START together (or B to close). While it is open the game
+ * gets no buttons, and after it closes none until every button is let go. Up and down pick an item, left and
+ * right (or A) change it. The buttons the PC holds (remote.py press) work it too. */
+#define MENU_ROW 13
+#define MENU_KEYS (KEY_L | KEY_R | KEY_START)
+#define BUTTON_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)
+enum { MENU_WIDTH, MENU_ITEMS };
+static int menu_open, menu_item, menu_quiet;
+
+static void menu_draw(void)
+{
+    int width = gfx_pica_picture_width_now(), row;
+
+    for (row = MENU_ROW; row < MENU_ROW + 6; row++) printf("\x1b[%d;0H\x1b[2K", row);
+    if (menu_open) {
+        printf("\x1b[%d;0H\x1b[36mdebug menu\x1b[0m", MENU_ROW);
+        printf("\x1b[%d;0H%c picture width: %d of 400%s", MENU_ROW + 2, menu_item == MENU_WIDTH ? '>' : ' ', width,
+               width == 320 ? " (4:3)" : width == 400 ? " (all)" : "");
+        printf("\x1b[%d;0Hup, down: item; left, right, A: change", MENU_ROW + 4);
+        printf("\x1b[%d;0HB or L+R+START: close", MENU_ROW + 5);
+    }
+    gfxFlushBuffers();
+}
+
+static void menu_change(int step)
+{
+    if (menu_item == MENU_WIDTH) {
+        int width = gfx_pica_picture_width_now() + 10 * step;
+        if (width > 400) width = 320; /* A goes round */
+        gfx_pica_picture_width(width);
+        port_log("debug menu: the picture %d pixels wide", gfx_pica_picture_width_now());
+    }
+    menu_draw();
+}
+
+/* Whether the menu takes the buttons this retrace (`held` now, `down` since the last). */
+static int menu_keys(u32 held, u32 down)
+{
+    if ((held & MENU_KEYS) == MENU_KEYS && (down & MENU_KEYS)) {
+        menu_open = !menu_open;
+        menu_quiet = 1;
+        menu_draw();
+        return 1;
+    }
+    if (!menu_open) {
+        if (menu_quiet && (held & BUTTON_KEYS)) return 1;
+        menu_quiet = 0;
+        return 0;
+    }
+    if (down & KEY_B) {
+        menu_open = 0;
+        menu_draw();
+        return 1;
+    }
+    if (down & KEY_DUP) menu_item = (menu_item + MENU_ITEMS - 1) % MENU_ITEMS, menu_draw();
+    if (down & KEY_DDOWN) menu_item = (menu_item + 1) % MENU_ITEMS, menu_draw();
+    if (down & KEY_DLEFT) menu_change(-1);
+    if (down & (KEY_DRIGHT | KEY_A)) menu_change(1);
+    return 1;
+}
+
+/* The console's button bits (PADStatus) as the 3DS's keys. */
+static u32 keys_of(unsigned buttons)
+{
+    static const struct { unsigned bit; u32 key; } map[] = {
+        {0x1000, KEY_START}, {0x0100, KEY_A}, {0x0200, KEY_B}, {0x0400, KEY_X}, {0x0800, KEY_Y}, {0x0010, KEY_ZR},
+        {0x0040, KEY_L}, {0x0020, KEY_R}, {0x0001, KEY_DLEFT}, {0x0002, KEY_DRIGHT}, {0x0004, KEY_DDOWN}, {0x0008, KEY_DUP}};
+    u32 keys = 0;
+    size_t i;
+
+    for (i = 0; i < sizeof map / sizeof map[0]; i++) {
+        if (buttons & map[i].bit) keys |= map[i].key;
+    }
+    return keys;
+}
+
 /* The controller in port 1, in the console's terms: the button bits of PADStatus, the sticks, the
  * triggers. */
 void port_live_pad(PortPad *pad)
 {
+    static u32 last;
     circlePosition circle;
-    u32 keys;
+    PortPad remote;
+    u32 keys, down;
 
     memset(pad, 0, sizeof *pad);
     if (!port_live_open()) return;
     hidScanInput();
-    keys = hidKeysHeld();
+    memset(&remote, 0, sizeof remote);
+    port_3ds_remote_pad(&remote); /* what the PC holds (remote_3ds.c) */
+    keys = hidKeysHeld() | keys_of(remote.buttons);
+    down = keys & ~last;
+    last = keys;
     if (hidKeysDown() & KEY_TOUCH) { /* trials of the picture's orientation (gfx_pica.c) */
         touchPosition touch;
         const char *line;
@@ -175,6 +264,8 @@ void port_live_pad(PortPad *pad)
         gfxFlushBuffers();
         port_log("touch: %s", line);
     }
+    if (menu_keys(keys, down)) return;
+    if ((keys & (KEY_L | KEY_R)) == (KEY_L | KEY_R)) keys &= ~(u32)KEY_START; /* the menu's, not the game's */
     if (keys & KEY_START) pad->buttons |= 0x1000;
     if (keys & KEY_A) pad->buttons |= 0x0100;
     if (keys & KEY_B) pad->buttons |= 0x0200;
@@ -192,7 +283,10 @@ void port_live_pad(PortPad *pad)
     pad->stick_y = axis(circle.dy);
     pad->c_x = (int8_t)(keys & KEY_CSTICK_RIGHT ? 100 : keys & KEY_CSTICK_LEFT ? -100 : 0);
     pad->c_y = (int8_t)(keys & KEY_CSTICK_UP ? 100 : keys & KEY_CSTICK_DOWN ? -100 : 0);
-    port_3ds_remote_pad(pad); /* what the PC holds (remote_3ds.c) */
+    if (remote.stick_x) pad->stick_x = remote.stick_x;
+    if (remote.stick_y) pad->stick_y = remote.stick_y;
+    if (remote.c_x) pad->c_x = remote.c_x;
+    if (remote.c_y) pad->c_y = remote.c_y;
 }
 
 void port_live_rumble(int on)

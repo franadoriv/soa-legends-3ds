@@ -883,6 +883,7 @@ void gfx_native_draw(const uint8_t *command)
         if (probe) return;
     }
 #ifdef __3DS__
+    if (gfx_pica_spans && gfx.gl) gfx_gl_span(0); /* a model, not a flat draw across the picture */
     /* NM_STATE's state straight onto the PICA, the registers left as they are */
     if ((flags & NM_NATIVE_STATE) && !gfx.skip_drawing && gfx.gl && gfx_pica_native_state) {
         if (gfx_native_swapped) gfx_native_restore();
@@ -911,6 +912,38 @@ void gfx_native_draw(const uint8_t *command)
     native_on_cpu(batch, m, flags, flags & NM_UNTEXTURED ? 0 : flags & NM_FORMAT3 ? 3 : 2);
 }
 
+#ifdef __3DS__
+/* Whether a draw is flat (an orthographic projection) and spans the console's whole width, pixel 0 to 640: a background,
+ * a fade or a bar, which gfx_pica.c stretches across a picture wider than the console's (gfx_gl_span). Only small draws
+ * with every attribute in the stream are looked at (decode then reads nothing else). */
+static int spans_width(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data)
+{
+    const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
+    float sx, ox, low = 1.0e30f, high = -1.0e30f;
+    unsigned i;
+    Raw raw;
+
+    if (!(p[6] & 1) || count < 3 || count > 8 || primitive > 4 || layout->pos != DIRECT) return 0;
+    if (layout->nrm > DIRECT || layout->col[0] > DIRECT || layout->col[1] > DIRECT) return 0;
+    for (i = 0; i < 8; i++) {
+        if (layout->tex[i] > DIRECT) return 0;
+    }
+    sx = gfx_float(viewport[0]);
+    ox = gfx_float(viewport[3]) - (float)((gfx.bp[0x59] & 0x3FF) * 2); /* less the scissor box offset */
+    for (i = 0; i < count; i++) {
+        const uint32_t *m;
+        float x;
+        data = decode(data, layout, &raw);
+        m = &gfx.xf_memory[raw.matrix[0] * 4];
+        x = gfx_float(m[0]) * raw.pos[0] + gfx_float(m[1]) * raw.pos[1] + gfx_float(m[2]) * raw.pos[2] + gfx_float(m[3]);
+        x = sx * (gfx_float(p[0]) * x + gfx_float(p[1])) + ox;
+        if (x < low) low = x;
+        if (x > high) high = x;
+    }
+    return low <= 1.0f && high >= 639.0f;
+}
+#endif
+
 /* GXGeometry.c, GXBegin: the primitive is the opcode's bits 3-5. */
 void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t *data)
 {
@@ -934,6 +967,7 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
         if (probe) return;
     }
 #ifdef __3DS__
+    if (gfx_pica_spans && gfx.gl) gfx_gl_span(spans_width(primitive, layout, count, data));
     gpu = gfx.gl && !port_trace("vertex") ? gfx_gl_gpu_draw(primitive) : 0;
     if (gpu && gfx_pica_draw && !gfx_check_vertex && !port_trace("draw") && !port_trace("caller") &&
         gfx_pica_draw(primitive, count, layout, data, given)) {

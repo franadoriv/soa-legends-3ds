@@ -575,6 +575,7 @@ static void meet_records(const NmChunk *c, const uint8_t *matrix)
  * of each drawer rounds another way, so a batch is only left out when it is clearly outside. An orthographic
  * projection: never. */
 float port_nm_cull_margin = 2.0f;
+float port_nm_cull_wide;
 int port_gx_view_identity(void);             /* GXTransform.c */
 int port_gx_view_shadow(uint32_t *words);    /* ... the library's last values, for a list being recorded */
 int port_gx_view_shadow_epoch(uint32_t *epoch);
@@ -586,7 +587,7 @@ static uint32_t view_differed; /* how often */
 typedef struct NmView {
     uint32_t words[NM_VIEW_WORDS];
     uint32_t epoch; /* view_now: the number its source gave with the words */
-    float margin;
+    float margin, wide;
     int valid, usable, depth, far;
     /* a point's pixel x times its w is xa x + xb z in view space: left of the picture when xa x + xl z < 0, right of
      * it when xa x + xr z > 0; the same for y; before the near plane when zn z + zd < 0, past the far one when
@@ -602,6 +603,7 @@ static void view_derive(NmView *v, const uint32_t *words)
 
     memcpy(v->words, words, sizeof v->words);
     v->margin = port_nm_cull_margin;
+    v->wide = port_nm_cull_wide;
     v->valid = 1;
     for (i = 0; i < 12; i++) memcpy(&f[i], &words[i < 6 ? i : i + 1], 4); /* the projection's six, the viewport's six */
     v->usable = words[6] == 0; /* GX_PERSPECTIVE */
@@ -613,8 +615,8 @@ static void view_derive(NmView *v, const uint32_t *words)
     ox = f[9] - (float)((words[13] & 0x3FF) * 2);
     oy = f[10] - (float)((words[13] >> 10 & 0x3FF) * 2);
     v->xa = f[6] * f[0];
-    v->xl = f[6] * f[1] - ox - v->margin;
-    v->xr = f[6] * f[1] - ox + 640.0f + v->margin;
+    v->xl = f[6] * f[1] - ox - v->margin - v->wide;
+    v->xr = f[6] * f[1] - ox + 640.0f + v->margin + v->wide;
     v->ya = f[7] * f[2];
     v->yt = f[7] * f[3] - oy - v->margin;
     v->yb = f[7] * f[3] - oy + 528.0f + v->margin;
@@ -680,7 +682,7 @@ static NmView *view_now(int listed)
     uint32_t epoch, words[NM_VIEW_WORDS];
 
     if (!(listed ? port_gx_view_shadow_epoch(&epoch) : port_gx_view_framed_epoch(&epoch))) return NULL;
-    if (!v->valid || v->epoch != epoch || v->margin != port_nm_cull_margin) {
+    if (!v->valid || v->epoch != epoch || v->margin != port_nm_cull_margin || v->wide != port_nm_cull_wide) {
         if (!(listed ? port_gx_view_shadow(words) : port_gx_view_framed(words))) return NULL;
         view_derive(v, words);
         v->epoch = epoch;
@@ -690,7 +692,10 @@ static NmView *view_now(int listed)
 
 static int view_test(NmView *v, const uint32_t *words, const NmBatch *b, const float *matrices, unsigned bones)
 {
-    if (!v->valid || v->margin != port_nm_cull_margin || memcmp(v->words, words, sizeof v->words)) view_derive(v, words);
+    if (!v->valid || v->margin != port_nm_cull_margin || v->wide != port_nm_cull_wide ||
+        memcmp(v->words, words, sizeof v->words)) {
+        view_derive(v, words);
+    }
     return v->usable && view_hides(v, b, matrices, bones);
 }
 

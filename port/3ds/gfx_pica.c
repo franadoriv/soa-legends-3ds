@@ -207,6 +207,18 @@ static uint32_t texture_upload;
 static int started, in_frame, cull_all, with_textures = 1, cull_setting = 1;
 static int mirrored;     /* the picture is shown mirrored once (SOAL_PICA_FLIP, the touch screen) */
 static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
+/* The picture's width on the top screen, 320 (the console's 4:3) to 400 of its pixels (SOAL_PICTURE_WIDTH, default 400;
+ * the debug menu, live_3ds.c: gfx_pica_picture_width). The GPU clips at the target's edges, not at the console's picture:
+ * only the scissor kept the sides out, so a wider scissor shows more of the scene to the left and right at the same
+ * scale, as a wider camera would. What the console draws in two dimensions stays 4:3 in the middle, but for flat draws
+ * that span the console's whole width without a picture on them (no texture, or textures of at most FLAT_TEXELS a side:
+ * backgrounds, fades, the bars of the story scenes, the shadows' quads; gfx_gl_span) and the clears of its whole width:
+ * those are stretched across. */
+static volatile int picture_width_wanted = 400;
+static int picture_side;            /* the target's columns left out on each side this frame */
+static float span_stretch = 1.0f;   /* this frame's picture width over the console's */
+static int span_draw;               /* gfx_gl_span: the next draws span the console's whole width */
+int gfx_pica_spans;                 /* gfx.h: span_stretch is not 1, gfx_draw.c asks about each flat draw */
 static uint32_t frames, dropped, too_big, no_memory;
 uint32_t gfx_pica_frames_shown; /* read by the counter on the bottom screen (sys_3ds.c), from another thread */
 
@@ -291,6 +303,8 @@ static Unit units[UNITS];
 static int unit_count;
 static unsigned unit_coords;
 static int unit_retry;
+static int units_flat;              /* every texture bound is at most FLAT_TEXELS a side: a colour, not a picture */
+#define FLAT_TEXELS 16
 static int ras_channel;             /* the lit channel the vertices carry as their colour */
 /* The transform unit's registers the transform and lighting are taken from (set_transform, native_batch): its own, or
  * those an NM_STATE stands for (native_state_batch, below). */
@@ -399,6 +413,44 @@ static void bind_window(void)
 
 static void copy_check(void);
 
+/* The picture's width for the frame that begins (picture_width_wanted). */
+static void picture_begin(void)
+{
+    int width = picture_width_wanted, extra;
+
+    if (width < 320) width = 320;
+    if (width > 400) width = 400;
+    extra = (width - 320) / 2 * (half ? 1 : 2); /* target columns each side */
+    if (picture_side != FRAME_LEFT - extra) gfx.state_changed = 1;
+    picture_side = FRAME_LEFT - extra;
+    span_stretch = (float)(TARGET_WIDTH - 2 * picture_side) / (float)(TARGET_WIDTH - 2 * FRAME_LEFT);
+    gfx_pica_spans = extra != 0;
+}
+
+/* The debug menu's (live_3ds.c) and the setting's: the picture `width` pixels wide on the top screen, 320 to 400. On the
+ * game thread: the test of Ninja's batches (ninja_native.c) widens at once, the picture at the drawing thread's next
+ * frame. */
+void gfx_pica_picture_width(int width)
+{
+    if (width < 320) width = 320;
+    if (width > 400) width = 400;
+    picture_width_wanted = width;
+    port_nm_cull_wide = (float)(width - 320); /* the console's pixels each side: twice the top screen's half */
+}
+
+int gfx_pica_picture_width_now(void)
+{
+    return picture_width_wanted;
+}
+
+/* gfx.h: asked by gfx_draw.c before each draw while the picture is wider than the console's (gfx_pica_spans). */
+void gfx_gl_span(int spans)
+{
+    if (spans == span_draw) return;
+    span_draw = spans;
+    gfx.state_changed = 1;
+}
+
 static void begin_frame(void)
 {
     if (in_frame) return;
@@ -414,9 +466,10 @@ static void begin_frame(void)
     free_retired_textures();
     C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, 0x00FFFFFF);
     C3D_FrameDrawOn(target);
-    /* Only the frame's 640 columns of the 800 (in the target's own orientation, rows 80 to 720); after
-     * C3D_FrameDrawOn, whose viewport turns the scissor off. */
-    C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, FRAME_LEFT, TARGET_HEIGHT, TARGET_WIDTH - FRAME_LEFT);
+    picture_begin();
+    /* Only the picture's columns (in the target's own orientation, rows; the console's 640 are 80 to 720 of the 800);
+     * after C3D_FrameDrawOn, whose viewport turns the scissor off. */
+    C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, picture_side, TARGET_HEIGHT, TARGET_WIDTH - picture_side);
     if (stereo) {
         float slider = stereo_slider >= 0.0f ? stereo_slider : osGet3DSliderState();
         eyes = slider > 0.0f ? 2 : 1;
@@ -483,12 +536,14 @@ static float end_frame(void)
 /* The console's clip space to the target's: the viewport (pixels = scale * clip + offset * w, depth in
  * 2^24ths), then the tilted orthographic projection over the target (halved with SOAL_PICA_HALF). */
 static uint32_t projection_stamp;
-static float projection_input[6];
+static float projection_input[7];
 static int projection_flip = -1;
 
-static void set_projection(float sx, float sy, float ox, float oy, float sz, float oz)
+/* `stretch`: the console's columns spread across that many times the width of its 4:3 picture, about the middle. */
+static void set_projection(float sx, float sy, float ox, float oy, float sz, float oz, float stretch)
 {
-    const float input[6] = {sx, sy, ox, oy, sz, oz};
+    const float input[7] = {sx, sy, ox, oy, sz, oz, stretch};
+    const float kx = PIXEL_SCALE * stretch, cx = (float)TARGET_WIDTH * 0.5f - 320.0f * kx; /* target x = kx x + cx */
     C3D_Mtx m;
     int i;
 
@@ -499,9 +554,9 @@ static void set_projection(float sx, float sy, float ox, float oy, float sz, flo
     Mtx_Zeros(&m);
     for (i = 0; i < 2; i++) {
         const C3D_FVec *row = &tilt.r[i];
-        m.r[i].x = row->x * sx * PIXEL_SCALE;
+        m.r[i].x = row->x * sx * kx;
         m.r[i].y = row->y * sy * PIXEL_SCALE;
-        m.r[i].w = row->x * (ox * PIXEL_SCALE + FRAME_LEFT) + row->y * oy * PIXEL_SCALE + row->w;
+        m.r[i].w = row->x * (ox * kx + cx) + row->y * oy * PIXEL_SCALE + row->w;
     }
     /* The PICA keeps 0 >= z >= -w and takes depth = -z / w (C3D_DepthMap below). */
     m.r[2].z = -sz / DEPTH_UNITS;
@@ -526,7 +581,7 @@ static void eye_view(int e)
 {
     u32 y = (u32)e * TARGET_WIDTH;
     C3D_SetViewport(0, y, TARGET_HEIGHT, TARGET_WIDTH);
-    C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, y + FRAME_LEFT, TARGET_HEIGHT, y + TARGET_WIDTH - FRAME_LEFT);
+    C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, y + picture_side, TARGET_HEIGHT, y + TARGET_WIDTH - picture_side);
 }
 
 /* Before a draw while the slider is up: the GPU's viewport, scissor and the shader's `eye` set for eye e (-1: no
@@ -558,8 +613,8 @@ static void eye_go(int e)
         x = shift[e][0], y = shift[e][1];
         if (gpu_eye != e) {
             u32 top = (u32)e * TARGET_WIDTH;
-            u32 scissor[3] = {GPU_SCISSOR_NORMAL, (top + FRAME_LEFT) << 16,
-                              (top + TARGET_WIDTH - FRAME_LEFT - 1) << 16 | (TARGET_HEIGHT - 1)};
+            u32 scissor[3] = {GPU_SCISSOR_NORMAL, (top + (u32)picture_side) << 16,
+                              (top + TARGET_WIDTH - (u32)picture_side - 1) << 16 | (TARGET_HEIGHT - 1)};
             GPUCMD_AddWrite(GPUREG_VIEWPORT_XY, top << 16);
             GPUCMD_AddIncrementalWrites(GPUREG_SCISSORTEST_MODE, scissor, 3);
             gpu_eye = e;
@@ -1529,6 +1584,7 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
     unit_count = 0;
     unit_coords = 0;
     unit_retry = 0;
+    units_flat = 1;
     for (i = 0; with_textures && i < state->stage_count; i++) {
         const GfxStage *stage = &state->stage[i];
         const GfxBinding *binding = &state->map[stage->tex_map & 7];
@@ -1555,6 +1611,7 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
             n->st[1][0] = 0.0f, n->st[1][1] = -scale[1] / (float)p->height, n->st[1][2] = 1.0f;
         }
         bound[unit_count] = (UnitBinding){p, binding};
+        if (copy || binding->texture->width > FLAT_TEXELS || binding->texture->height > FLAT_TEXELS) units_flat = 0;
         unit_coords |= 1u << units[unit_count].coord;
         unit_count++;
     }
@@ -1956,9 +2013,13 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
     GPU_BLENDFACTOR source = GPU_ONE, dest = GPU_ZERO;
     GPU_BLENDEQUATION equation = GPU_BLEND_ADD;
 
-    set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]), gfx_float(viewport[3]) - (float)state->offset_x,
-                   gfx_float(viewport[4]) - (float)state->offset_y, gfx_float(viewport[2]), gfx_float(viewport[5]));
     if (planned || !tev_slots[slot].count || unit_retry || env_committed != slot) environment(state, tev, slot);
+    /* after the environment, which says whether the draw reads a texture (unit_count) */
+    set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]), gfx_float(viewport[3]) - (float)state->offset_x,
+                   gfx_float(viewport[4]) - (float)state->offset_y, gfx_float(viewport[2]), gfx_float(viewport[5]),
+                   span_draw && (!unit_count || units_flat || stencil_mode == NM_STENCIL_CLEAR ||
+                                 stencil_mode == NM_STENCIL_SHADOW)
+                       ? span_stretch : 1.0f);
     set_transform();
 
     if (state->logic >= 0) {
@@ -3681,7 +3742,7 @@ void gfx_gl_clear(int left, int top, int width, int height)
     gfx_gl_flush();
     if (!mask || command_words() > COMMAND_LIMIT || !room_for(6)) return;
     state_emitted = 0;
-    set_projection(1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+    set_projection(1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, left <= 0 && left + width >= 640 ? span_stretch : 1.0f);
     plain_environment();
     set_alpha(7, 0);
     set_blend(GPU_BLEND_ADD, GPU_ONE, GPU_ZERO);
@@ -4000,6 +4061,7 @@ int gfx_gl_start(void)
     if (stereo) port_nm_cull_margin = 4.0f + 2.0f * stereo_pixels * (stereo_out > 1.0f ? stereo_out : 1.0f);
     /* A testing aid: the slider's place in hundredths, whatever the slider says (-1: the slider). */
     stereo_slider = (float)port_setting_number("SOAL_STEREO_SLIDER", -1) / 100.0f;
+    gfx_pica_picture_width((int)port_setting_number("SOAL_PICTURE_WIDTH", 400));
     if (!C3D_Init(COMMAND_BYTES)) {
         port_log("PICA: citro3d does not start: drawing in software");
         return 0;

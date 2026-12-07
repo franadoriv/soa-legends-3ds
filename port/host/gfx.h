@@ -185,6 +185,10 @@ typedef struct GfxLayout {
 /* Nonzero when the draw was consumed. Indexed data, if given, is in attribute order for each vertex. */
 extern int (*gfx_pica_draw)(unsigned primitive, unsigned count, const GfxLayout *layout, const uint8_t *data,
                             const uint8_t *indexed);
+/* gfx_pica.c: while the picture is wider than the console's (gfx_pica_spans), gfx_draw.c says before each draw whether it
+ * is a flat one that spans the console's whole width (gfx_gl_span), which the picture then stretches across. */
+extern int gfx_pica_spans;
+void gfx_gl_span(int spans);
 #endif
 
 unsigned gfx_vertex_size(unsigned format);

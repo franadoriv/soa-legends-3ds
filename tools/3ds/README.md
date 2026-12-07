@@ -83,8 +83,15 @@ instead, below the drawing thread, where it runs while that thread waits for wor
 mixes each voice's millisecond also the way the mixer did before and logs how many differ. `SOAL_NM_CULL` (default 1;
 with `SOAL_NM_WALK=1 SOAL_NINJA_NATIVE=1`) leaves out the models' batches the screen shows nothing of: each batch has a
 box for each of its bones, and it is not drawn when every box is beyond one same edge of the picture or of the depth
-range (the log counts them every 600 retraces). Touching the bottom screen's left, middle or right third toggles
-the picture, the textures or the culled side while the game runs, for trials; the bottom screen and the
+range (the log counts them every 600 retraces). `SOAL_PICTURE_WIDTH` (default 400) is the picture's width on the top
+screen, 320 (the console's 4:3, black at the sides) to 400 (all of it): the 3D scene is seen wider at the same scale, as
+by a wider camera, not stretched; what the game draws in 2D stays 4:3 in the middle, but flat draws across its whole
+width without a picture on them (backgrounds, fades, bars; no texture or textures of at most 16x16) and clears of its
+whole width are stretched across, so the logos' white and the fades cover the screen. L, R and START together open
+a debug menu on the bottom screen (and close it, as B does): up and down pick an item, left and right (or A) change
+it; the picture's width goes by 10 pixels. While it is open the game gets no buttons, and none after until every
+button is let go; `remote.py press L+R+START` opens it from the PC. Touching the bottom screen's left, middle or right
+third toggles the picture, the textures or the culled side while the game runs, for trials; the bottom screen and the
 log say what is set.
 
 ## From the PC: remote.py

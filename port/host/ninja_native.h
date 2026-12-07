@@ -83,6 +83,9 @@ int port_nm_cull_at_call(void);
 /* The test's margin in the console's pixels, each side: 2, more when the picture is drawn for two eyes
  * (gfx_pica.c, as far as an eye's picture is moved). */
 extern float port_nm_cull_margin;
+/* ... and to the left and right in the console's pixels, as far as a picture wider than the console's goes past its
+ * 640 (gfx_pica.c, SOAL_PICTURE_WIDTH). */
+extern float port_nm_cull_wide;
 
 /* Ninja's shadows on the 3DS (ninja_802A7680.c, port_nj_shadow): the console counts the shadow volumes in the
  * frame buffer's red, which it saves and restores with copies of the screen; here they are counted in the
