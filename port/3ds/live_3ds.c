@@ -9,10 +9,9 @@
  *
  * Buttons by their names: A, B, X, Y, START; L and R are L and R; ZL and ZR are Z; the control pad is the
  * control pad; the circle pad is the main stick; the C stick of a New 3DS is the C stick, at full tilt.
- * SELECT and START together end the run (sys_3ds.c). The touch screen, which the game does not use,
- * turns the picture, the textures or the culled faces round, for trials (gfx_pica_toggle). L, R and START
- * together open the debug menu on the bottom screen (below); START does not reach the game while L and R
- * are both held. */
+ * SELECT and START together end the run (sys_3ds.c). The touch screen, which the game does not use, shows a
+ * picture (screens_3ds.c). L, R and START together open the debug menu over the picture on the top screen
+ * (below); START does not reach the game while L and R are both held. */
 #include <3ds.h>
 
 #include <stdio.h>
@@ -28,10 +27,10 @@
 
 void gfx_pica_close(void);
 void gfx_fifo_stop(void); /* port/host/gfx_fifo.c */
-const char *gfx_pica_toggle(int which);
 void gfx_pica_picture_width(int width);
 int gfx_pica_picture_width_now(void);
 void port_3ds_remote_pad(PortPad *pad);
+extern int port_3ds_fps; /* screens_3ds.c: the frames a second shown */
 
 static int live = -1, sound_on, filling = -1;
 static unsigned filled, sound_written, sound_dropped;
@@ -85,9 +84,7 @@ int port_live_open(void)
     if (!live) return 0;
     open_sound();
     due = svcGetSystemTick();
-    printf("\x1b[4;0Htouch the left, middle or right third:\nturn the picture, the textures, the faces"
-           "\x1b[11;0HL+R+START: the debug menu");
-    gfxFlushBuffers(); /* the console flushes on a newline */
+    port_3ds_fps = port_setting_number("SOAL_FPS", 0) != 0;
     port_log("running live on the top screen");
     return 1;
 }
@@ -162,28 +159,41 @@ static int8_t axis(int value)
 
 /* -- the debug menu --------------------------------------------------------------------------------- */
 
-/* On the bottom screen, opened and closed by L, R and START together (or B to close). While it is open the game
- * gets no buttons, and after it closes none until every button is let go. Up and down pick an item, left and
- * right (or A) change it. The buttons the PC holds (remote.py press) work it too. */
-#define MENU_ROW 13
+/* A panel on the top screen over the last picture (screens_3ds.c), opened by L, R and START together and closed by
+ * them or by B. While it is open the game waits: the drawing thread and the GPU finish what they have, the sound
+ * stops where it is, and nothing runs on the game's thread but the menu. After it closes the game gets no buttons
+ * until every button is let go. Up and down pick an item, left and right (or A) change it. The buttons the PC holds
+ * (remote.py press) work it too: their clock goes on while the game waits. */
 #define MENU_KEYS (KEY_L | KEY_R | KEY_START)
 #define BUTTON_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)
-enum { MENU_WIDTH, MENU_ITEMS };
-static int menu_open, menu_item, menu_quiet;
+enum { MENU_WIDTH, MENU_FPS, MENU_ITEMS };
+static int menu_item, menu_quiet;
+
+int port_3ds_modal_begin(int eyes); /* screens_3ds.c */
+void port_3ds_modal_draw(const char *title, const char *const *labels, const char *const *values, int count,
+                         int selected, const char *help, const char *note);
+void port_3ds_modal_end(void);
+int gfx_pica_quiet(void);
+void gfx_fifo_drain(void); /* port/host/gfx_fifo.c */
+void port_3ds_remote_pause(void);
+const char *port_3ds_remote_where(void);
+int port_3ds_remote_wants_restart(void);
+
+static u32 keys_of(unsigned buttons);
 
 static void menu_draw(void)
 {
-    int width = gfx_pica_picture_width_now(), row;
+    static const char *const labels[MENU_ITEMS] = {"Picture width", "FPS counter"};
+    char width[24], note[48];
+    const char *values[MENU_ITEMS];
+    int w = gfx_pica_picture_width_now();
 
-    for (row = MENU_ROW; row < MENU_ROW + 6; row++) printf("\x1b[%d;0H\x1b[2K", row);
-    if (menu_open) {
-        printf("\x1b[%d;0H\x1b[36mdebug menu\x1b[0m", MENU_ROW);
-        printf("\x1b[%d;0H%c picture width: %d of 400%s", MENU_ROW + 2, menu_item == MENU_WIDTH ? '>' : ' ', width,
-               width == 320 ? " (4:3)" : width == 400 ? " (all)" : "");
-        printf("\x1b[%d;0Hup, down: item; left, right, A: change", MENU_ROW + 4);
-        printf("\x1b[%d;0HB or L+R+START: close", MENU_ROW + 5);
-    }
-    gfxFlushBuffers();
+    snprintf(width, sizeof width, "%d%s", w, w == 320 ? " (4:3)" : w == 400 ? " (all)" : "");
+    values[MENU_WIDTH] = width;
+    values[MENU_FPS] = port_3ds_fps > 0 ? "on" : "off";
+    if (port_3ds_remote_where()) snprintf(note, sizeof note, "remote %s", port_3ds_remote_where());
+    port_3ds_modal_draw("Debug menu", labels, values, MENU_ITEMS, menu_item, "D-pad: choose  A: change  B: close",
+                        port_3ds_remote_where() ? note : NULL);
 }
 
 static void menu_change(int step)
@@ -193,34 +203,73 @@ static void menu_change(int step)
         if (width > 400) width = 320; /* A goes round */
         gfx_pica_picture_width(width);
         port_log("debug menu: the picture %d pixels wide", gfx_pica_picture_width_now());
+    } else if (menu_item == MENU_FPS) {
+        port_3ds_fps = port_3ds_fps <= 0;
+        port_log("debug menu: the frames a second %s", port_3ds_fps ? "shown" : "hidden");
     }
-    menu_draw();
 }
 
-/* Whether the menu takes the buttons this retrace (`held` now, `down` since the last). */
+/* The menu, the game waiting, until it is closed. `last`: the keys held when it was opened. */
+static void menu_run(u32 last)
+{
+    int eyes;
+
+    gfx_fifo_drain();
+    eyes = gfx_pica_quiet();
+    if (!port_3ds_modal_begin(eyes)) {
+        port_log("debug menu: no memory for it, or the top screen is not BGR8");
+        return;
+    }
+    if (sound_on) ndspChnSetPaused(0, true);
+    port_log("debug menu: open at retrace %u, the game waiting", port_frame);
+    menu_draw();
+    for (;;) {
+        PortPad remote;
+        u32 keys, down;
+        int changed = 0;
+
+        gspWaitForVBlank();
+        port_3ds_remote_pause();
+        if (!aptMainLoop()) exit(4);
+        if (port_3ds_remote_wants_restart()) {
+            port_log("restarting, as the PC asked (remote.py), from the debug menu");
+            exit(5);
+        }
+        hidScanInput();
+        memset(&remote, 0, sizeof remote);
+        port_3ds_remote_pad(&remote);
+        keys = hidKeysHeld() | keys_of(remote.buttons);
+        down = keys & ~last;
+        last = keys;
+        if ((keys & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
+            port_log("stopped by SELECT and START in the debug menu");
+            exit(4);
+        }
+        if (((keys & MENU_KEYS) == MENU_KEYS && (down & MENU_KEYS)) || (down & KEY_B)) break;
+        if (down & KEY_DUP) menu_item = (menu_item + MENU_ITEMS - 1) % MENU_ITEMS, changed = 1;
+        if (down & KEY_DDOWN) menu_item = (menu_item + 1) % MENU_ITEMS, changed = 1;
+        if (down & KEY_DLEFT) menu_change(-1), changed = 1;
+        if (down & (KEY_DRIGHT | KEY_A)) menu_change(1), changed = 1;
+        if (changed) menu_draw();
+    }
+    port_3ds_modal_end();
+    if (sound_on) ndspChnSetPaused(0, false);
+    due = svcGetSystemTick(); /* no retraces to catch up on */
+    menu_quiet = 1;
+    port_log("debug menu: closed, the game goes on");
+}
+
+/* Whether the game gets no buttons this retrace (`held` now, `down` since the last): the menu opened and closed, or
+ * buttons still held from it. */
 static int menu_keys(u32 held, u32 down)
 {
     if ((held & MENU_KEYS) == MENU_KEYS && (down & MENU_KEYS)) {
-        menu_open = !menu_open;
-        menu_quiet = 1;
-        menu_draw();
+        menu_run(held);
         return 1;
     }
-    if (!menu_open) {
-        if (menu_quiet && (held & BUTTON_KEYS)) return 1;
-        menu_quiet = 0;
-        return 0;
-    }
-    if (down & KEY_B) {
-        menu_open = 0;
-        menu_draw();
-        return 1;
-    }
-    if (down & KEY_DUP) menu_item = (menu_item + MENU_ITEMS - 1) % MENU_ITEMS, menu_draw();
-    if (down & KEY_DDOWN) menu_item = (menu_item + 1) % MENU_ITEMS, menu_draw();
-    if (down & KEY_DLEFT) menu_change(-1);
-    if (down & (KEY_DRIGHT | KEY_A)) menu_change(1);
-    return 1;
+    if (menu_quiet && (held & BUTTON_KEYS)) return 1;
+    menu_quiet = 0;
+    return 0;
 }
 
 /* The console's button bits (PADStatus) as the 3DS's keys. */
@@ -255,15 +304,6 @@ void port_live_pad(PortPad *pad)
     keys = hidKeysHeld() | keys_of(remote.buttons);
     down = keys & ~last;
     last = keys;
-    if (hidKeysDown() & KEY_TOUCH) { /* trials of the picture's orientation (gfx_pica.c) */
-        touchPosition touch;
-        const char *line;
-        hidTouchRead(&touch);
-        line = gfx_pica_toggle(touch.px < 107 ? 0 : touch.px < 214 ? 1 : 2);
-        printf("\x1b[6;0H%-40.40s\n%-40.40s", line, line + (strlen(line) > 40 ? 40 : strlen(line)));
-        gfxFlushBuffers();
-        port_log("touch: %s", line);
-    }
     if (menu_keys(keys, down)) return;
     if ((keys & (KEY_L | KEY_R)) == (KEY_L | KEY_R)) keys &= ~(u32)KEY_START; /* the menu's, not the game's */
     if (keys & KEY_START) pad->buttons |= 0x1000;

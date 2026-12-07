@@ -264,11 +264,11 @@ def send(address, settings, do_pack, do_restart, trace):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("address", help="the console's address (the bottom screen shows it)")
+    parser.add_argument("address", help="the console's address (the debug menu shows it)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="the retrace and the pace")
     one = commands.add_parser("shot", help="a screenshot, as a PNG")
-    one.add_argument("--bottom", action="store_true", help="the bottom screen (the text console)")
+    one.add_argument("--bottom", action="store_true", help="the bottom screen (its picture)")
     one.add_argument("--out", help="the PNG to write (default build/arm-probe/3ds/shots/SCREEN-TIME.png)")
     one = commands.add_parser("press", help="hold buttons for some retraces")
     one.add_argument("names", help="A, B, X, Y, START, L, R, Z, UP, DOWN, LEFT, RIGHT, STICK_*, C_*; joined by +")

@@ -120,6 +120,27 @@ if N3DS:
             "const uint8_t port_pica_shader[] __attribute__((aligned(4))) = {\n%s\n};\n"
             "const uint32_t port_pica_shader_size = %d;\n" % (rows, len(data)))
     put("pica_shader.c", text)
+    # The bottom screen's picture (screens_3ds.c): build/art/bottom.png when there is one (made from the game's own
+    # art, so never in the repository), else port/3ds/bottom.png (the parchment alone). 320x240, as the screen's buffer
+    # holds it: BGR8, column by column from the left, each column from the bottom up.
+    sys.path.insert(0, str(ROOT / "tools" / "build"))
+    import png  # noqa: E402
+
+    source = ROOT / "build" / "art" / "bottom.png"
+    if not source.is_file():
+        source = ROOT / "port" / "3ds" / "bottom.png"
+    width, height, pixels = png.read(source)
+    assert (width, height) == (320, 240), "%s is %dx%d, not 320x240" % (source, width, height)
+    data = bytearray()
+    for x in range(320):
+        for y in range(239, -1, -1):
+            at = (y * 320 + x) * 4
+            data += bytes((pixels[at + 2], pixels[at + 1], pixels[at]))
+    rows = ",\n".join(",".join("%d" % byte for byte in data[i:i + 48]) for i in range(0, len(data), 48))
+    text = ("/* %s for the bottom screen, made by build_arm.py */\n#include <stdint.h>\n\n"
+            "const uint8_t port_bottom_picture[320 * 240 * 3] __attribute__((aligned(4))) = {\n%s\n};\n"
+            % (source.relative_to(ROOT).as_posix(), rows))
+    put("bottom_picture.c", text)
 
 sys.path.insert(0, str(ROOT / "tools" / "build"))
 spec = importlib.util.spec_from_file_location("port_build", ROOT / "tools" / "build" / "build.py")
@@ -132,8 +153,9 @@ if not X86:
     build.NM = "llvm-nm-18"
 if N3DS:
     build.GROUPS["host"][0].extend(["port/3ds/sys_3ds.c", "port/3ds/live_3ds.c",
-                                    "port/3ds/gfx_pica.c", "port/3ds/remote_3ds.c",
-                                    (patched / "pica_shader.c").relative_to(ROOT).as_posix()])
+                                    "port/3ds/gfx_pica.c", "port/3ds/remote_3ds.c", "port/3ds/screens_3ds.c",
+                                    (patched / "pica_shader.c").relative_to(ROOT).as_posix(),
+                                    (patched / "bottom_picture.c").relative_to(ROOT).as_posix()])
 if FZ:
     build.GROUPS["host"][0].append("tools/build/fz.c")
 sys.exit(build.main())

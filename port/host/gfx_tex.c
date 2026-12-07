@@ -4,6 +4,7 @@
  * A texture is identified by its address, size and format (and palette); the decoded copy is kept
  * and reused while a sum of the source bytes stays the same, since the game may rewrite a texture in
  * place. The formats are those of GXTexture.c (GXGetTexBufferSize gives the tile sizes). */
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -146,9 +147,83 @@ uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format)
  * 1 (always whole) elsewhere. */
 #ifdef __3DS__
 #define FULL_DEFAULT 16
+#define TEXTURES_DEFAULT "romfs:/textures"
 #else
 #define FULL_DEFAULT 1
+#define TEXTURES_DEFAULT ""
 #endif
+
+/* Pictures of the port's own in place of some of the game's textures (SOAL_TEXTURES=FOLDER; on a 3DS the RomFS's
+ * textures/ by default, which run.py packs from build/art/textures/). A file named F-WxH-SUM.bin (hexadecimal format,
+ * width x height, the sum_of of the game's bytes) holds a texture in the game's own encoding, the same format and size;
+ * tools/3ds/texture.py makes them. When the cache meets a texture of that format and size whose bytes sum to SUM, the
+ * file's bytes are written over it in the game's memory: every way of drawing it then sees them, and the cache takes it
+ * for a texture whose contents changed. Not for CMPR or the formats with a palette. None of these pictures are in the
+ * repository:
+ * they are made from the game's own. */
+typedef struct Replacement {
+    uint32_t sum, size;
+    unsigned width, height, format, used;
+    uint8_t *bytes;
+} Replacement;
+static Replacement *replacements;
+static int replacement_count = -1;
+
+static void load_replacements(void)
+{
+    const char *folder = port_setting("SOAL_TEXTURES", TEXTURES_DEFAULT);
+    DIR *dir;
+    struct dirent *entry;
+    char path[600];
+
+    replacement_count = 0;
+    if (!folder || !*folder || !(dir = opendir(folder))) return;
+    while ((entry = readdir(dir)) != NULL) {
+        unsigned format, width, height, sum;
+        int end = 0;
+        Replacement *grown, *r;
+        FILE *file;
+        if (sscanf(entry->d_name, "%x-%ux%u-%8x.bin%n", &format, &width, &height, &sum, &end) != 4 ||
+            entry->d_name[end] || format >= 8 || !width || !height || width > 1024 || height > 1024)
+            continue;
+        grown = realloc(replacements, (size_t)(replacement_count + 1) * sizeof *replacements);
+        if (!grown) break;
+        replacements = grown;
+        r = &replacements[replacement_count];
+        memset(r, 0, sizeof *r);
+        r->sum = sum, r->width = width, r->height = height, r->format = format;
+        r->size = source_size(width, height, format);
+        r->bytes = malloc(r->size);
+        snprintf(path, sizeof path, "%s/%s", folder, entry->d_name);
+        file = r->bytes ? fopen(path, "rb") : NULL;
+        if (file) {
+            if (fread(r->bytes, 1, r->size, file) == r->size && fgetc(file) == EOF) replacement_count++;
+            else port_log("textures: %s is not %u bytes: left out", path, (unsigned)r->size);
+            fclose(file);
+        }
+        if (&replacements[replacement_count] == r) free(r->bytes);
+    }
+    closedir(dir);
+    port_log("textures: %d pictures of the port's own in %s", replacement_count, folder);
+}
+
+/* Writes the replacement over the texture at `source` if there is one for it; 1 when it did. */
+static int replace(uint8_t *source, uint32_t size, unsigned width, unsigned height, unsigned format, uint32_t sum)
+{
+    int k;
+
+    if (replacement_count < 0) load_replacements();
+    for (k = 0; k < replacement_count; k++) {
+        Replacement *r = &replacements[k];
+        if (r->sum != sum || r->width != width || r->height != height || r->format != format || r->size != size)
+            continue;
+        memcpy(source, r->bytes, size);
+        if (r->used++ < 4)
+            port_log("textures: %ux%u format %X (sum %08X) replaced", width, height, format, (unsigned)sum);
+        return 1;
+    }
+    return 0;
+}
 
 static uint32_t rgb565(unsigned v)
 {
@@ -372,7 +447,12 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
         return &cache[i];
     }
     sum = sum_of(source, size, 0);
-    if (indexed) sum = palette_sum(format, tlut_offset, sum);
+    if (indexed) {
+        sum = palette_sum(format, tlut_offset, sum);
+    } else if (replacement_count && replace((uint8_t *)source, size, width, height, format, sum)) {
+        sum = sum_of(source, size, 0);
+        sample = size >= 1024 ? sample_of(source, size) : 0;
+    }
     if (i == cache_count) {
         created = 1;
         gfx_texture_counts.created++;
@@ -447,8 +527,9 @@ void gfx_texture_done(GfxTexture *t)
 }
 
 /* SOAL_TRACE=textures: the decoded textures a dumped frame used, as raw R, G, B, A bytes, for
- * comparison with an independent decoder ((the decomp's port tests) texture_check.py). The file name carries
- * the retrace, the address, the size and the format. */
+ * comparison with an independent decoder ((the decomp's port tests) texture_check.py) and to make pictures in their
+ * place (tools/3ds/texture.py). The file name carries the retrace, the address, the size, the format and the sum of the
+ * game's bytes (with the palette's for an indexed one). */
 void gfx_dump_textures(const char *directory)
 {
     char path[600];
@@ -459,8 +540,8 @@ void gfx_dump_textures(const char *directory)
         FILE *file;
         if (t->drawn != gfx.copies) continue; /* no triangle used it since the last frame buffer copy */
         if (!t->pixels) continue; /* not kept (gfx_texture_transient) */
-        snprintf(path, sizeof path, "%s/texture-%06u-%08X-%ux%u-f%X.rgba", directory, port_frame, t->address,
-                 t->width, t->height, t->format);
+        snprintf(path, sizeof path, "%s/texture-%06u-%08X-%ux%u-f%X-s%08X.rgba", directory, port_frame, t->address,
+                 t->width, t->height, t->format, (unsigned)t->sum);
         file = fopen(path, "wb");
         if (!file) continue;
         fwrite(t->pixels, 4, (size_t)t->width * t->height, file);

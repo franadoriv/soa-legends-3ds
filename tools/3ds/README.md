@@ -103,17 +103,33 @@ the screen's edges. Other flat draws are cut at the 4:3 edges, as on the console
 outside it). `SOAL_SPAN_EXTEND=0` (default 1) leaves layers, copies and plain pictures at 4:3 too, for comparisons.
 `SOAL_SPAN_CENSUS=1` (a measuring aid) logs each texture larger than 16x16 that a flat draw of the console's width
 reads, once, with its size, format, blend and the draw's extent, and every 600 retraces how many such draws there
-were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha there as PNG files. L, R and START
-together open
-a debug menu on the bottom screen (and close it, as B does): up and down pick an item, left and right (or A) change
-it; the picture's width goes by 10 pixels. While it is open the game gets no buttons, and none after until every
-button is let go; `remote.py press L+R+START` opens it from the PC. Touching the bottom screen's left, middle or right
-third toggles the picture, the textures or the culled side while the game runs, for trials; the bottom screen and the
-log say what is set.
+were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha there as PNG files.
+
+L, R and START together open the debug menu, a panel over the top screen's last picture darkened: the game waits
+while it is open (its retraces stop, the sound is paused) and goes on where it was when B, or L, R and START again,
+closes it. Up and down pick an item, left and right (or A) change it: the picture's width (by 10 pixels) and the
+counter of frames a second. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
+screen showed in the last second, in its top left corner; the game's full speed is 30. While the menu is open the game
+gets no buttons, and none after until every button is let go; `remote.py press L+R+START` opens it from the PC (presses
+from the PC count the retraces the menu waits too). The menu's foot shows the remote server's address.
+
+The bottom screen shows one picture and nothing else: `build/art/bottom.png` when that file exists, else
+`port/3ds/bottom.png` (320x240; build_arm.py makes it the program's data). Pictures made from the game's own art go in
+`build/art/`, outside the repository. A run that ends by itself (`SOAL_FRAMES`) writes its last lines there as text.
+
+Game textures can be replaced by pictures of the port's own (`gfx_tex.c`): when the texture cache meets a texture
+whose bytes sum to a picture's, the picture's bytes, in the game's own encoding, are written over the texture in the
+game's memory, so every draw after uses it. `python tools/3ds/texture.py DUMP PICTURE.png` makes such a file from a PNG
+of the texture's size, into `build/art/textures/` (I4, I8, IA4, IA8, RGB565, RGB5A3 and RGBA8; not CMPR or the
+formats with a palette). run.py and `remote.py send` pack that folder into the RomFS's `textures/`, which the program
+reads (the log names each picture's first uses); the PC build reads a folder given by `SOAL_TEXTURES=FOLDER` (none by
+default). DUMP names the texture: a file the PC build writes for each texture it meets with `SOAL_TRACE=textures
+SOAL_DUMP=FOLDER` (`texture-RETRACE-ADDRESS-WxH-fF-sSUM.rgba`, its RGBA bytes), or the name's last part,
+`WxH-fF-sSUM`. These pictures are made from the game's textures: they stay in `build/`, never in the repository.
 
 ## From the PC: remote.py
 The program runs a server on TCP port 5001 (`remote_3ds.c`, a thread of its own; `SOAL_REMOTE=0` leaves
-it out). The bottom screen shows its address.
+it out). The debug menu shows its address.
 ```
 python tools/3ds/remote.py CONSOLE_IP status              # retrace, ms a retrace, time by kind, build
 python tools/3ds/remote.py CONSOLE_IP shot [--bottom]     # PNG in build/arm-probe/3ds/shots/

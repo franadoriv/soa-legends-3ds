@@ -106,28 +106,8 @@ static u32 *retrace_ticks;
 static u32 retraces;
 static u64 start_tick, last_tick;
 
-extern uint32_t gfx_pica_frames_shown; /* gfx_pica.c */
-
-/* The counter on the bottom screen, once a second: the frames shown (the game draws one every other
- * retrace at full speed, 29.97 a second) and the retraces (59.94 at full speed). */
-static void show_rates(u64 now)
-{
-    static u64 since;
-    static u32 retraces_then, frames_then;
-    u32 frames = __atomic_load_n(&gfx_pica_frames_shown, __ATOMIC_RELAXED);
-    double seconds;
-
-    if (!since) {
-        since = now, retraces_then = retraces, frames_then = frames;
-        return;
-    }
-    seconds = (double)(now - since) / TICKS_PER_SECOND;
-    if (seconds < 1.0) return;
-    printf("\x1b[1;1H\x1b[2K\x1b[33m%5.1f fps\x1b[0m  %5.1f retraces a second  ", (frames - frames_then) / seconds,
-           (retraces - retraces_then) / seconds);
-    gfxFlushBuffers(); /* the console flushes on a newline */
-    since = now, retraces_then = retraces, frames_then = frames;
-}
+void port_3ds_bottom_show(void); /* screens_3ds.c */
+void port_3ds_text_screen(void);
 
 /* Once per retrace, from the copy of port/host/vi.c the build patches. */
 void port_console_retrace(uint32_t count)
@@ -146,13 +126,7 @@ void port_console_retrace(uint32_t count)
             for (;;) svcSleepThread(100000000LL);
         }
     }
-    show_rates(now);
     if (retraces % 60 == 0) {
-        u32 i, sum = 0;
-        for (i = retraces - 60; i < retraces && i < MAX_RETRACES; i++) sum += retrace_ticks[i];
-        printf("\x1b[2;0Hretrace %lu: %.1f ms each over the last 60  \n", (unsigned long)retraces,
-               sum / 60.0 / TICKS_PER_SECOND * 1000.0);
-        printf("elapsed %.0f s                              \n", (now - start_tick) / TICKS_PER_SECOND);
         hidScanInput();
         if (!aptMainLoop() || (hidKeysHeld() & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
             port_log("stopped by SELECT and START at retrace %lu", (unsigned long)retraces);
@@ -395,7 +369,7 @@ int port_3ds_sockets(void)
     if (state) return state > 0;
     buffer = memalign(0x1000, SOC_SIZE);
     state = buffer && socInit(buffer, SOC_SIZE) == 0 ? 1 : -1;
-    if (state < 0) printf("no network\n");
+    if (state < 0) port_log("no network");
     return state > 0;
 }
 
@@ -520,7 +494,8 @@ static void finish(void)
         fclose(log);
     }
     say("# done\n");
-    printf("\x1b[5;0Hfinished after %lu retraces\n", (unsigned long)retraces);
+    port_3ds_text_screen();
+    printf("\x1b[1;0Hsoal_3ds: finished after %lu retraces\n", (unsigned long)retraces);
     serve(); /* the remote server still answers meanwhile: log, shot, a new build and restart */
     port_3ds_remote_close();
     socExit();
@@ -788,6 +763,7 @@ static void folder_free(Folder *f)
 static void split_progress(const char *what, int moved, int failed, double start)
 {
     port_log("disc %s: %d files moved, %d failed, %.0f s", what, moved, failed, port_sys_seconds() - start);
+    port_3ds_text_screen(); /* minutes of work before the game starts: shown */
     printf("\x1b[2;0Hdisc %s: %d files, %.0f s   ", what, moved + failed, port_sys_seconds() - start);
 }
 
@@ -921,14 +897,19 @@ int main(int argc, char **argv)
 
     osSetSpeedupEnable(true);
     gfxInitDefault();
-    consoleInit(GFX_BOTTOM, NULL);
-    printf("\x1b[0;0Hsoal_3ds: the port; SELECT+START stops\n");
-    if (romfsInit() != 0) printf("no RomFS\n");
+    port_3ds_bottom_show();
+    if (romfsInit() != 0) {
+        port_3ds_text_screen();
+        printf("no RomFS\n");
+    }
     mkdir("sdmc:/3ds", 0777);
     mkdir(FOLDER, 0777);
     remove(FOLDER "/log-before.txt"); /* the log of the run before: what it said last, if it took the console down */
     rename(LOG_PATH, FOLDER "/log-before.txt");
-    if (!freopen(LOG_PATH, "w", stderr)) printf("cannot write %s\n", LOG_PATH);
+    if (!freopen(LOG_PATH, "w", stderr)) {
+        port_3ds_text_screen();
+        printf("cannot write %s\n", LOG_PATH);
+    }
     setvbuf(stderr, NULL, _IOLBF, 1024); /* line by line: the log keeps what came before a hang */
     {
         /* The program is built to load words from any address (tools/build/clang_arm.py, -munaligned-access): a
@@ -975,6 +956,7 @@ int main(int argc, char **argv)
     if (port_setting_number("SOAL_DISC_SPLIT", 0)) {
         const char *root = port_setting("SOAL_DISC", "");
         if (strncmp(root, "sdmc:/", 6) == 0) disc_split(root, port_setting_number("SOAL_DISC_SPLIT", 0) < 0);
+        port_3ds_bottom_show(); /* the picture again if the split showed its progress */
     }
     start_tick = last_tick = svcGetSystemTick();
     return port_main();

@@ -1119,6 +1119,13 @@ static void drain(void)
     port_time_pop();
 }
 
+/* The game's thread waits until the drawing thread has drawn everything handed over (the 3DS's debug menu, live_3ds.c,
+ * before the game waits for it). */
+void gfx_fifo_drain(void)
+{
+    drain();
+}
+
 /* `bytes` in a row in the ring, waiting for room if need be; NULL for more than half the ring. The
  * drawing thread's count is loaded again only when the one last loaded leaves too little room. */
 static uint8_t *ring_reserve(uint32_t bytes)

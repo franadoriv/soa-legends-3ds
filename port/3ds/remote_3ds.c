@@ -76,6 +76,7 @@ static volatile int stopping, restart_wanted;
 static int wifi_known;
 static LightLock lock;
 static uint32_t held_buttons, held_until;
+static char where[32]; /* the address and port listened on */
 static int8_t held_stick[4]; /* x, y, c x, c y */
 static char restart_arguments[ARGUMENT_BYTES] __attribute__((aligned(4)));
 static int server = -1;
@@ -95,13 +96,29 @@ static const struct {
     {"C_LEFT", 0, 2, -100},     {"C_RIGHT", 0, 2, 100},     {"C_DOWN", 0, 3, -100},   {"C_UP", 0, 3, 100},
 };
 
+/* The clock of what the PC holds: the retraces, and the retraces the game waited for the debug menu (live_3ds.c,
+ * port_3ds_remote_pause), so that presses end while the game waits too. */
+static uint32_t paused;
+
+void port_3ds_remote_pause(void)
+{
+    __atomic_add_fetch(&paused, 1, __ATOMIC_RELAXED);
+}
+
+static uint32_t clock_now(void)
+{
+    uint32_t now;
+    port_3ds_timing(&now, NULL);
+    return now + __atomic_load_n(&paused, __ATOMIC_RELAXED);
+}
+
 /* What the PC holds, added to the console's buttons (live_3ds.c's port_live_pad). */
 void port_3ds_remote_pad(PortPad *pad)
 {
     uint32_t now;
 
     if (!thread) return;
-    port_3ds_timing(&now, NULL);
+    now = clock_now();
     LightLock_Lock(&lock);
     if (now < held_until) {
         pad->buttons |= (uint16_t)held_buttons;
@@ -133,7 +150,7 @@ static int press(char *names, uint32_t frames, char *answer, size_t size)
         bits |= buttons[i].bits;
         if (buttons[i].axis >= 0) stick[buttons[i].axis] = (int8_t)buttons[i].value;
     }
-    port_3ds_timing(&now, NULL);
+    now = clock_now();
     LightLock_Lock(&lock);
     held_buttons = bits;
     memcpy(held_stick, stick, sizeof stick);
@@ -715,8 +732,14 @@ void port_3ds_remote_start(const char *self)
         server = -1;
         return;
     }
-    printf("\x1b[9;0Hremote: %s:%d\n", inet_ntoa(address), REMOTE_PORT);
-    port_log("remote: listening on %s:%d (remote.py)", inet_ntoa(address), REMOTE_PORT);
+    snprintf(where, sizeof where, "%s:%d", inet_ntoa(address), REMOTE_PORT);
+    port_log("remote: listening on %s (remote.py)", where);
+}
+
+/* Where the server listens (the debug menu shows it), or NULL. */
+const char *port_3ds_remote_where(void)
+{
+    return where[0] ? where : NULL;
 }
 
 void port_3ds_remote_close(void)

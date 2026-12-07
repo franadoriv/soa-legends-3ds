@@ -4,7 +4,12 @@ A native port of *Skies of Arcadia Legends* (GameCube, USA, `GEAE8P`) to the New
 decompiled C source. The aim is the whole game, playable, at 30 frames a second. The code is free to change
 wherever that aim needs it: it was written for the GameCube and is being reworked for the 3DS.
 
-**No game content is included.** You need your own copy of the game. The build reads the executable and
+![The title screen on a New 3DS](docs/title-3ds.png)
+
+The title screen on a New 3DS (its top screen, 400x240). The "3DS" under the logo is a picture of the port's own put
+over the game's texture (`tools/3ds/texture.py`); that picture is not in the repository.
+
+**No game content is included**, but for the screenshot above. You need your own copy of the game. The build reads the executable and
 the game's files from your disc image, and the console reads them from its SD card.
 
 ## Status
@@ -29,7 +34,10 @@ Also there:
 - stereoscopic 3D with the 3D slider (`--set SOAL_STEREO=1`);
 - mipmaps and fog (the fog made per vertex, not per pixel);
 - the copies of the frame the change to a battle draws;
-- a debug menu on the bottom screen (L, R and START together).
+- a debug menu over the top screen (L, R and START together) that holds the game while it is open, with a
+  counter of the frames a second shown in the corner;
+- a picture of the port's own on the bottom screen, and game textures replaced by pictures of the port's own
+  (`tools/3ds/texture.py`; those made from the game's art stay out of the repository).
 
 Known gaps: effects that copy the frame's depth or intensity into a texture get a constant one.
 

@@ -186,6 +186,9 @@ static void (*c3d_queue_finish)(gxCmdQueue_s *);
 static LightLock queue_finish_lock;
 static LightEvent frame_done;
 static int frame_pending;
+static int eyes_shown = 1; /* of the last frame shown: 2 with the right eye's buffer too */
+
+void port_3ds_overlay(int eyes); /* screens_3ds.c: the frames a second, before the buffers are shown */
 
 static C3D_RenderTarget *target;
 static DVLB_s *shader;
@@ -234,7 +237,7 @@ float gfx_pica_span_reach = 320.0f; /* gfx.h: the console's pixels from the midd
 static int scissor_side;            /* the columns left out for the draws now: picture_side, or FRAME_LEFT (flat ones) */
 static int gpu_side = -1;           /* stereo: the side of the scissor eye_go last wrote */
 static uint32_t frames, dropped, too_big, no_memory;
-uint32_t gfx_pica_frames_shown; /* read by the counter on the bottom screen (sys_3ds.c), from another thread */
+uint32_t gfx_pica_frames_shown; /* read by the remote server's status (remote_3ds.c), from another thread */
 
 /* A screenshot of an exact frame (remote_3ds.c, "shot top RETRACE"): the first frame shown that the game made at that
  * retrace or later, whatever the network's delays, so that runs can be compared picture for picture. The top screen's
@@ -394,6 +397,10 @@ static void queue_finished(gxCmdQueue_s *queue)
 {
     LightLock_Lock(&queue_finish_lock);
     if (queue->lastEntry == queue->numEntries) {
+        if (frame_pending) { /* the frame's transfers are done, its buffers not yet shown */
+            eyes_shown = present_eyes ? present_eyes : 1;
+            port_3ds_overlay(eyes_shown);
+        }
         c3d_queue_finish(queue);
         if (frame_pending) {
             frame_pending = 0;
@@ -4156,30 +4163,6 @@ static void make_tilt(void)
                   flip & 1 ? 0.0f : (float)TARGET_HEIGHT, flip & 1 ? (float)TARGET_HEIGHT : 0.0f, 0.0f, 1.0f, true);
 }
 
-/* For trials on the console (live_3ds.c, the touch screen): 0 turns the picture upside down, 1 the
- * textures' rows, 2 the faces that are culled. Returns a line saying how each stands. */
-const char *gfx_pica_toggle(int which)
-{
-    static char line[96];
-    int i;
-
-    if (which == 0) {
-        picture_flip ^= 1;
-        mirrored ^= 1;
-        make_tilt();
-    } else if (which == 1) {
-        texture_flip ^= 1;
-        for (i = 0; i < texture_count; i++) textures[i].version = ~textures[i].owner->version; /* upload again */
-        tev_slots[0].count = tev_slots[1].count = 0;
-    } else if (which == 2) {
-        cull_setting = -cull_setting;
-    }
-    gfx.state_changed = 1;
-    snprintf(line, sizeof line, "picture %s, textures %s, faces %s", picture_flip & 1 ? "flipped" : "as made",
-             texture_flip & 1 ? "top row first" : "bottom row first", cull_setting > 0 ? "as made" : "other side");
-    return line;
-}
-
 void gfx_pica_close(void)
 {
     if (!started) return;
@@ -4197,6 +4180,15 @@ void gfx_pica_close(void)
     gfx_pica_draw = NULL;
     free_retired_textures();
     started = 0;
+}
+
+/* The debug menu (live_3ds.c), the game waiting and the drawing thread idle (gfx_fifo_drain): waits until the GPU has
+ * shown the last frame, so that nothing writes the top screen's buffers or swaps them while the menu does. Returns that
+ * frame's eyes. */
+int gfx_pica_quiet(void)
+{
+    if (started && split_bytes && frames) LightEvent_Wait(&frame_done);
+    return eyes_shown;
 }
 
 int gfx_gl_start(void)
