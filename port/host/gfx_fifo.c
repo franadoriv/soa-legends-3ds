@@ -31,6 +31,12 @@ static _Thread_local int on_drawing_thread;
 static uint32_t drawn_frame;
 #define FRAME_NUMBER (on_drawing_thread ? drawn_frame : port_frame)
 
+/* For the drawing thread's screenshots (gfx_pica.c): the retrace at which the game made the frame being drawn. */
+uint32_t gfx_frame_made_at(void)
+{
+    return FRAME_NUMBER;
+}
+
 /* -- frame dumps ------------------------------------------------------------------------------------ */
 
 /* SOAL_DUMP names a folder for PNG files, one for every SOAL_DUMP_EVERY-th finished frame from
@@ -122,6 +128,7 @@ void port_video_frame(void)
 /* GXAttr.c: GXSetVtxDesc, GXSetVtxAttrFmt, GXSetArray; GXTransform.c: __GXSetMatrixIndex. */
 static void cp_write(unsigned reg, uint32_t value)
 {
+    if (gfx_native_swapped && (reg & 0xF0) == 0x30) gfx_native_restore();
     switch (reg & 0xF0) {
     case 0x30: gfx.matrix_index_a = value; break;
     case 0x40: gfx.matrix_index_b = value; break;
@@ -148,6 +155,7 @@ static void xf_write(unsigned address, uint32_t value)
         }
         gfx.xf_memory[address] = value;
     } else if (address >= 0x1000 && address < 0x1080) {
+        if (gfx_native_swapped && gfx_native_xf[address - 0x1000]) gfx_native_restore();
         /* The game sets most registers again before every draw; only a new value changes anything. */
         if (gfx.xf_register[address - 0x1000] != value) gfx.state_changed = 1;
         gfx.xf_register[address - 0x1000] = value;
@@ -339,6 +347,11 @@ static void frame_buffer_copy(uint32_t control)
         port_time_push(PORT_TIME_TEXTURE);
         gfx_copy_to_texture(gfx.bp[0x4B] << 5, left, top, width, height, format, control >> 15 & 1,
                             control >> 9 & 1, (gfx.bp[0x43] & 7) == 3, (gfx.bp[0x4D] & 0x3FF) * 32);
+#ifdef __3DS__
+        /* nothing draws into gfx.color there: the GPU copies its own frame, and draws sample that copy */
+        if (gfx.gl) gfx_gl_copy(gfx.bp[0x4B] << 5, left, top, width, height, format, control >> 15 & 1, control >> 9 & 1,
+                                (gfx.bp[0x43] & 7) == 3);
+#endif
         port_time_pop();
     }
     if (control & 1 << 11) clear_frame_buffer(left, top, width, height);
@@ -365,6 +378,7 @@ static void bp_write(uint32_t command)
         gfx.bp_mask = value;
         return;
     }
+    if (gfx_native_swapped && gfx_native_bp[reg]) gfx_native_restore();
     value = (gfx.bp[reg] & ~gfx.bp_mask) | (value & gfx.bp_mask);
     gfx.bp_mask = 0xFFFFFF;
     if (gfx.bp[reg] != value) {
@@ -489,6 +503,12 @@ static uint32_t command(const uint8_t *p, uint32_t available, uint32_t *need)
         port_time_pop();
         keep(p, size);
         return size;
+    }
+    if (opcode == NM_STATE) { /* Ninja's strip state for the draws that follow (nm_state.c), in the ring or a list */
+        if (available < sizeof(NmState)) return *need = sizeof(NmState), 0;
+        gfx_native_state(p);
+        keep(p, sizeof(NmState));
+        return sizeof(NmState);
     }
     if (opcode == NM_STENCIL) { /* the stencil mode of the draws that follow (ninja_native.c), in the ring only */
         if (available < 2) return *need = 2, 0;
@@ -963,21 +983,24 @@ static int cp_same(unsigned reg, uint32_t value)
 
 /* A transform unit write of `count` big-endian words from `address` that changes nothing; remembered
  * either way. */
+static uint32_t framer_view_changes; /* counts the changes of the words view_words gives (below) */
+
 static int xf_same(uint32_t address, const uint8_t *words, uint32_t count)
 {
     uint32_t i, at;
-    int same = drop_same > 0;
+    int changed = 0;
 
     if (address < 0x800 && address + count <= 0x800) at = address;
     else if (address >= 0x1000 && address + count <= 0x1080) at = 0x800 + address - 0x1000;
     else return 0;
     for (i = 0; i < count; i++) {
         uint32_t word = be32(words + 4 * i);
-        if (!framer_xf_known[at + i] || framer_xf[at + i] != word) same = 0;
+        if (!framer_xf_known[at + i] || framer_xf[at + i] != word) changed = 1;
         framer_xf_known[at + i] = 1;
         framer_xf[at + i] = word;
     }
-    return same;
+    if (changed && at <= 0x826 && at + count > 0x805) framer_view_changes++; /* the clip mode, viewport, projection */
+    return drop_same > 0 && !changed;
 }
 
 /* For the GX library (host): would a transform unit load of `count` big-endian words at `address` (guest memory)
@@ -1004,6 +1027,51 @@ int port_gx_xf_same(uint32_t address, const void *words, uint32_t count)
     for (i = 0; i < count; i++)
         if (!framer_xf_known[address + i] || framer_xf[address + i] != be32(w + 4 * i)) return 0;
     return 1;
+}
+
+/* What a vertex's place on the screen comes from (ninja_native.h, NM_VIEW_WORDS), as the framer's copy of the
+ * registers holds it; 0 when it does not know one of them. */
+static int view_words(uint32_t *w)
+{
+    unsigned i;
+    for (i = 0; i < 7; i++) {
+        if (!framer_xf_known[0x820 + i]) return 0;
+        w[i] = framer_xf[0x820 + i];
+    }
+    for (i = 0; i < 6; i++) {
+        if (!framer_xf_known[0x81A + i]) return 0;
+        w[7 + i] = framer_xf[0x81A + i];
+    }
+    if (!framer_bp_known[0x59] || !framer_xf_known[0x805]) return 0;
+    w[13] = framer_bp[0x59];
+    w[14] = framer_xf[0x805];
+    return 1;
+}
+
+/* Whether the framer's position matrix `id` is the identity. */
+static int view_identity(unsigned id)
+{
+    static const uint32_t identity[12] = {0x3F800000u, 0, 0, 0, 0, 0x3F800000u, 0, 0, 0, 0, 0x3F800000u, 0};
+    unsigned i;
+    for (i = 0; i < 12; i++)
+        if (!framer_xf_known[id * 4 + i] || framer_xf[id * 4 + i] != identity[i]) return 0;
+    return 1;
+}
+
+/* ... for a draw that host code is about to write into the pipe: only while the typed way is open and empty, so that
+ * the framer has seen every command before it. */
+int port_gx_view_framed(uint32_t *words)
+{
+    if (!typed_open || !port_wg_quick.typed || port_wg_quick.at != typed_bytes || framer_mask != 0xFFFFFF) return 0;
+    return view_words(words);
+}
+
+/* Whether port_gx_view_framed could be asked now, and in `*epoch` a number that is another after any of its words
+ * changed: the same number, the same words (asked once). */
+int port_gx_view_framed_epoch(uint32_t *epoch)
+{
+    *epoch = framer_view_changes;
+    return typed_open && port_wg_quick.typed && port_wg_quick.at == typed_bytes && framer_mask == 0xFFFFFF;
 }
 
 /* The same for the matrix indices (CP 0x30 and XF 0x1018, which __GXSetMatrixIndex writes): do both hold `value`? */
@@ -1297,6 +1365,24 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
         if (available < 9) return *need = 9, 0;
         frame_list(be32(p + 1), be32(p + 5));
         return 9;
+    case NM_STATE: { /* Ninja's strip state recorded into the list (ninja_native.h): to the ring as it is */
+        uint8_t *to;
+        if (available < sizeof(NmState)) return *need = sizeof(NmState), 0;
+        to = ring_reserve(sizeof(NmState));
+        if (to) {
+            memcpy(to, p, sizeof(NmState));
+            ring_commit(sizeof(NmState));
+            port_wg_quick.typed_commands++;
+        }
+        return sizeof(NmState);
+    }
+    case NM_LIST_VIEW: { /* batches were left out of the list for these registers' values (ninja_native.h) */
+        uint32_t then[NM_VIEW_WORDS], now[NM_VIEW_WORDS];
+        if (available < NM_LIST_VIEW_BYTES) return *need = NM_LIST_VIEW_BYTES, 0;
+        memcpy(then, p + 4, sizeof then);
+        if (!view_words(now) || memcmp(then, now, sizeof now)) port_nm_view_differs();
+        return NM_LIST_VIEW_BYTES;
+    }
     case NM_LIST_DRAW: { /* a batch of one of Ninja's models recorded into the list (ninja_native.h) */
         const NmBatch *batch;
         if (available < 3) return *need = 3, 0;
@@ -1304,6 +1390,16 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
         if (available < size) return *need = size, 0;
         memcpy(&value, p + 4, 4);
         batch = port_nm_batch(value);
+        if (batch && batch->boxes && p[2] <= NM_BONES && port_nm_cull_at_call()) { /* tested now: the registers are known */
+            uint32_t words[NM_VIEW_WORDS];
+            float matrices[12 * NM_BONES];
+            unsigned bones = p[2];
+            memcpy(matrices, p + 8, 48 * bones);
+            if (framer_xf_known[0x818] && view_identity(framer_xf[0x818] & 0x3F) && view_words(words) &&
+                port_nm_hidden(batch, matrices, bones, words)) {
+                batch = NULL;
+            }
+        }
         if (batch) {
             uint8_t *to = ring_reserve(size);
             if (to) {
@@ -1338,6 +1434,7 @@ static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *ne
             framer_bp[reg] = (framer_bp[reg] & ~framer_mask) | (value & framer_mask);
             framer_bp_known[reg] |= framer_mask == 0xFFFFFF;
             framer_mask = 0xFFFFFF;
+            if (reg == 0x59) framer_view_changes++;
             if (reg == 0x65) { /* GXLoadTlut: with the palette's bytes as they are now */
                 uint32_t offset = (framer_bp[0x65] & 0x3FF) << 9, bytes = (framer_bp[0x65] >> 10 & 0x7FF) << 5;
                 const uint8_t *source;
@@ -1438,6 +1535,7 @@ static int typed_fast(uint32_t value, int count)
             framer_bp[reg] = (framer_bp[reg] & ~framer_mask) | (value & framer_mask);
             framer_bp_known[reg] |= framer_mask == 0xFFFFFF;
             framer_mask = 0xFFFFFF;
+            if (reg == 0x59) framer_view_changes++;
             to = ring_reserve(5);
             to[0] = 0x61;
             put_be32(to + 1, value);
@@ -1641,6 +1739,14 @@ uint32_t port_gx_memo_epoch(void)
     return port_gx_native_ready() ? list_epoch & 0x7FFFFFFFu : 0xFFFFFFFFu;
 }
 
+/* nm_state.c's NM_STATE: the stream the drawing thread's last one came in. The ring's changes when a display list is
+ * framed into it (it may hold one); a list being recorded has its own number. */
+uint32_t port_gx_native_context(void)
+{
+    if (port_gx_native_ready()) return list_epoch & 0x7FFFFFFFu;
+    return 0x80000000u | (list_number & 0x7FFFFFFFu);
+}
+
 int port_gx_register_file(unsigned int *bp, unsigned int *xf)
 {
     unsigned i;
@@ -1668,6 +1774,7 @@ void port_gx_registers(const PortGxRegister *r, unsigned count)
             }
             framer_bp[reg] = r->value & 0xFFFFFF;
             framer_bp_known[reg] = 1;
+            if (reg == 0x59) framer_view_changes++;
             to[0] = 0x61;
             put_be32(to + 1, r->value);
             to += 5;

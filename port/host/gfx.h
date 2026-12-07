@@ -109,6 +109,10 @@ typedef struct GfxStage {
 typedef struct GfxBinding {
     GfxTexture *texture;
     uint8_t wrap_s, wrap_t, linear;
+    /* gfx_decode_lod (the PICA's mipmaps): the minifying filter linear, between levels none (0), the nearest (1) or
+     * blended (2), the levels' range in sixteenths, the bias in 32nds */
+    uint8_t min_linear, mip, min_lod, max_lod;
+    int8_t lod_bias;
 } GfxBinding;
 
 typedef struct GfxState {
@@ -132,6 +136,12 @@ typedef struct GfxState {
 
 extern GfxState gfx_state;
 void gfx_prepare_state(void);
+/* Parts of gfx_prepare_state, for state that does not come from the registers (gfx_pica.c, Ninja's NM_STATE). */
+void gfx_decode_stage(GfxStage *stage, unsigned i, uint32_t color, uint32_t alpha, uint32_t order, uint32_t select);
+void gfx_decode_binding(GfxBinding *binding, uint32_t mode0, uint32_t image, uint32_t address, uint32_t palette);
+void gfx_decode_lod(GfxBinding *binding, uint32_t mode0, uint32_t mode1);
+void gfx_decode_blend(GfxState *to, uint32_t mode);
+void gfx_decode_compare(GfxState *to, uint32_t compare);
 
 /* gfx_gl.c: the same drawing on the graphics card, when the port runs live. */
 int gfx_gl_start(void);
@@ -142,7 +152,13 @@ void gfx_gl_flush(void);
 void gfx_gl_clear(int left, int top, int width, int height);
 void gfx_gl_read(int left, int top, int width, int height, int depth); /* into gfx.color (and gfx.depth) */
 void gfx_gl_present(int left, int top, int width, int height);
+uint32_t gfx_frame_made_at(void); /* gfx_fifo.c: the retrace the frame being drawn was made at */
 void gfx_gl_stencil(int mode); /* ninja_native.h, NM_STENCIL: only the 3DS's draws with the stencil */
+#ifdef __3DS__
+/* gfx_pica.c: a copy of the frame into the game's texture at address, made by the GPU; 1 when made */
+int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsigned format, int intensity, int halved,
+                int from_depth);
+#endif
 /* Asked by gfx_draw before a draw's vertices: 0 when the CPU is to transform and light them; otherwise
  * 0x10000 and a bit per texture coordinate the back end reads, which the CPU still generates, and the
  * vertices come untransformed (GfxVertex). */

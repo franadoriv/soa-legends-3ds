@@ -11,8 +11,10 @@
  *     environment" below for what is approximated);
  *   - depth, blending, logic operations, the alpha compare when one of its two tests decides, culling;
  *   - clears as rectangles drawn with the clear colour and depth, under the write controls;
- *   - not done: fog, the scissor box, projected texture coordinates (divided per vertex), reading the
- *     frame buffer back, so copies to textures hold what the software frame buffer held.
+ *   - fog, by a texture of its curve and a combiner stage after the environment's (set_fog);
+ *   - copies of the frame's colour into textures, made by the GPU from its target (gfx_gl_copy);
+ *   - not done: the scissor box, projected texture coordinates (divided per vertex), depth and intensity
+ *     copies (constants).
  *
  * The picture: the console's 640x480 at the centre of an 800x480 target, the top screen's 400x240 twice
  * over; the display transfer halves it onto the top screen. Like the screen's own buffer the target is
@@ -40,6 +42,63 @@ extern const uint32_t port_pica_shader_size;
  * columns in the middle of the 800, halved by the display transfer. SOAL_PICA_HALF=1: the screen's own
  * 400x240, the console's picture halved as it is drawn, a quarter of the pixels for the GPU to fill. */
 static int half;
+/* Stereoscopic 3D (SOAL_STEREO=1; needs SOAL_PICA_HALF=1 and SOAL_PICA_SPLIT): the target holds both eyes, 400x240
+ * each (in its own orientation 240 across, the eyes one after the other down its 800). While the 3D slider is up each
+ * draw is made twice, once for each eye: the eye's viewport and a shift of the console's clip x by k (1 - D / w), the
+ * eye's k the slider times SOAL_STEREO_PIXELS pixels of the screen at infinity (left eye to the left), D the depth
+ * that stays on the screen's plane (SOAL_STEREO_DEPTH, in the game's view-space units); 2D (orthographic
+ * projections) and clears stay on the screen's plane. The state is set once for both. The eyes go to the top
+ * screen's two buffers by display transfers of our own, and the buffers are swapped when the frame is done
+ * (queue_finished). With the slider down, one picture, as without stereo. */
+static int stereo, eyes = 1, eye_flat, eye_at = -1, present_eyes;
+static float stereo_pixels, stereo_depth, stereo_out, stereo_slider, eye_pixels;
+static int gpu_eye = -1; /* the eye whose viewport and scissor the GPU holds, -1 at a frame's start */
+static u32 eye_offset(int e);
+static void eye_view(int e);
+static void eye_go(int e);
+static int shown_eyes[4]; /* the eyes of the frames shown (shots) */
+
+/* A draw (citro3d's call), for both eyes while the slider is up: first for the eye the GPU holds, then the draw's own
+ * commands are copied after the other eye's viewport, scissor and shift (eye_go: register writes of our own). The
+ * draw's commands are the end of what citro3d wrote for the call, from the write of GPUREG_PRIMITIVE_CONFIG before its
+ * GPUREG_RESTART_PRIMITIVE (C3D_DrawElements and C3D_DrawArrays begin with the two, after the state
+ * C3Di_UpdateContext sent, which holds for both eyes; C3D_DrawElements writes PRIMITIVE_CONFIG again later). The eyes
+ * alternate from draw to draw, so the GPU switches once a draw. */
+static void eye_again(int first, u32 from)
+{
+    u32 *buffer, size, to, at = from, before = UINT32_MAX, start = UINT32_MAX;
+
+    GPUCMD_GetBuffer(&buffer, &size, &to);
+    while (at + 1 < to) { /* a command: its first parameter, its header, the others, a word to keep 8-byte alignment */
+        u32 header = buffer[at + 1], extra = header >> 20 & 0x7FF;
+        if ((header & 0x3FF) == GPUREG_RESTART_PRIMITIVE && before < at &&
+            (buffer[before + 1] & 0x3FF) == GPUREG_PRIMITIVE_CONFIG)
+            start = before;
+        before = at;
+        at += 2 + extra + (extra & 1);
+    }
+    eye_go(1 - first);
+    GPUCMD_GetBuffer(&buffer, &size, &at);
+    if (start < to && at + (to - start) <= size) GPUCMD_AddRawCommands(buffer + start, to - start);
+}
+
+#define EYE_DRAW(call)                                                                                                 \
+    do {                                                                                                               \
+        u32 *eye_buffer_, eye_size_, eye_from_;                                                                        \
+        int eye_first_;                                                                                                \
+        if (eyes != 2) {                                                                                               \
+            call;                                                                                                      \
+            break;                                                                                                     \
+        }                                                                                                              \
+        eye_first_ = gpu_eye < 0 ? 0 : gpu_eye;                                                                        \
+        eye_go(eye_first_);                                                                                            \
+        GPUCMD_GetBuffer(&eye_buffer_, &eye_size_, &eye_from_);                                                        \
+        call;                                                                                                          \
+        eye_again(eye_first_, eye_from_);                                                                              \
+    } while (0)
+
+/* These read the global `half`: no function here may have a parameter or local of that name (gfx_gl_copy's copy
+ * "halved" once was, and took the target for one of 800x480). */
 #define TARGET_WIDTH (half ? 400 : 800)
 #define TARGET_HEIGHT (half ? 240 : 480)
 #define FRAME_LEFT (half ? 40 : 80)
@@ -52,7 +111,7 @@ static int half;
 #define COMMAND_BYTES (1u << 20)
 #define COMMAND_WORDS (COMMAND_BYTES / 4)
 #define COMMAND_LIMIT (COMMAND_WORDS * 9 / 10)
-#define MAX_FRAME_SPLITS (32 - 8) /* clear, final list and display transfer also take queue entries */
+#define MAX_FRAME_SPLITS (32 - 8 - stereo) /* clear, final list and display transfers also take queue entries */
 /* One for each of gfx_tex.c's cache entries (its CACHE_SIZE), which own them. With fewer, a full table
  * left every texture met after that without one: parts of scenes drawn untextured. */
 #define TEXTURE_LIMIT 1024
@@ -81,6 +140,7 @@ typedef struct PicaTexture {
     uint32_t upload;         /* the GPU may have cached earlier pixels at this address */
     uint32_t frame;          /* the last frame that drew with it */
     uint16_t width, height;  /* powers of two, 8 or more */
+    uint8_t levels;          /* mipmap levels held (SOAL_PICA_MIPS), 1 or more */
     int ready;
     C3D_Tex tex;
 } PicaTexture;
@@ -149,6 +209,67 @@ static int mirrored;     /* the picture is shown mirrored once (SOAL_PICA_FLIP, 
 static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
 static uint32_t frames, dropped, too_big, no_memory;
 uint32_t gfx_pica_frames_shown; /* read by the counter on the bottom screen (sys_3ds.c), from another thread */
+
+/* A screenshot of an exact frame (remote_3ds.c, "shot top RETRACE"): the first frame shown that the game made at that
+ * retrace or later, whatever the network's delays, so that runs can be compared picture for picture. The top screen's
+ * buffers are two: when a frame begins, the GPU has finished the last one, which is on the screen, and the buffer the
+ * next transfer will write holds the one before it; that one is copied then if it is the frame asked for. */
+static uint32_t shown_at[4];            /* the retrace each of the last frames was made at, by frames % 4 */
+static uint32_t shot_wanted;            /* the remote thread's request, 0 when none */
+static int shot_taken;                  /* 1 when shot_copy holds it */
+static uint8_t *shot_copy;
+static uint32_t shot_bytes, shot_made_at;
+static u16 shot_columns, shot_rows;
+
+/* remote_3ds.c: asks for the frame made at `retrace` or later; 0 when no memory. */
+int gfx_pica_shot_ask(uint32_t retrace)
+{
+    if (!shot_copy) {
+        shot_copy = malloc(400 * 240 * 4 * (stereo ? 2 : 1)); /* stereo: the right eye after the left */
+        if (!shot_copy) return 0;
+    }
+    __atomic_store_n(&shot_taken, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&shot_wanted, retrace ? retrace : 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* remote_3ds.c: the copy once taken (its size and the retrace its frame was made at), else NULL. */
+const uint8_t *gfx_pica_shot_get(uint32_t *bytes, uint16_t *columns, uint16_t *rows, uint32_t *made_at)
+{
+    if (!__atomic_load_n(&shot_taken, __ATOMIC_ACQUIRE)) return NULL;
+    *bytes = shot_bytes, *columns = shot_columns, *rows = shot_rows, *made_at = shot_made_at;
+    return shot_copy;
+}
+
+/* begin_frame, the GPU idle: the buffer the next transfer writes holds frame frames - 1. */
+static void shot_take(void)
+{
+    uint32_t wanted = __atomic_load_n(&shot_wanted, __ATOMIC_ACQUIRE), at;
+    u16 columns = 0, rows = 0;
+    u8 *buffer;
+    size_t size;
+
+    if (!wanted || frames < 2) return;
+    at = shown_at[(frames - 1) % 4];
+    if ((int32_t)(at - wanted) < 0) return;
+    buffer = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &columns, &rows);
+    {
+        GSPGPU_FramebufferFormat format = gfxGetScreenFormat(GFX_TOP);
+        size = (size_t)columns * rows * (format == GSP_RGBA8_OES ? 4 : format == GSP_BGR8_OES ? 3 : 2);
+    }
+    if (!buffer || size > 400 * 240 * 4) return;
+    GSPGPU_InvalidateDataCache(buffer, size); /* the GPU wrote it, behind the CPU's cache */
+    memcpy(shot_copy, buffer, size);
+    if (shown_eyes[(frames - 1) % 4] == 2) { /* the right eye after the left */
+        u8 *right = gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, NULL, NULL);
+        GSPGPU_InvalidateDataCache(right, size);
+        memcpy(shot_copy + size, right, size);
+        size *= 2;
+    }
+    shot_bytes = (uint32_t)size, shot_columns = columns, shot_rows = rows, shot_made_at = at;
+    __atomic_store_n(&shot_wanted, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&shot_taken, 1, __ATOMIC_RELEASE);
+}
 /* The frames shown by the time since the one before (the status): up to 35 ms (on time at 30 a second), to 51, to 68,
  * more. */
 uint32_t gfx_pica_gaps[4];
@@ -156,17 +277,30 @@ static PicaTexture textures[TEXTURE_LIMIT];
 static int texture_count;
 static RetiredTexture *retired_textures;
 /* The textures of the batch being made: unit u reads the console's map units[u].map with coordinate
- * units[u].coord, scaled to 0..1 over the PICA texture. */
+ * units[u].coord, taken to the PICA texture by `st`: s' = st[0] . (s, t, 1), t' = st[1] . (s, t, 1). For a texture of
+ * the game's that is (s scaled to 0..1, 1 - t scaled: the PICA's rows go from the bottom up); for a copy of the frame
+ * (screen_copy) the target's quarter turn too. */
 typedef struct Unit {
     int map, coord;
-    float scale[2];
+    float st[2][3];
 } Unit;
+#define UNIT_ST(out, unit, s, t)                                                                                     \
+    ((out)[0] = (unit)->st[0][0] * (s) + (unit)->st[0][1] * (t) + (unit)->st[0][2],                                  \
+     (out)[1] = (unit)->st[1][0] * (s) + (unit)->st[1][1] * (t) + (unit)->st[1][2])
 static Unit units[UNITS];
 static int unit_count;
 static unsigned unit_coords;
 static int unit_retry;
 static int ras_channel;             /* the lit channel the vertices carry as their colour */
+/* The transform unit's registers the transform and lighting are taken from (set_transform, native_batch): its own, or
+ * those an NM_STATE stands for (native_state_batch, below). */
+static uint32_t native_xf[0x58];
+static const uint32_t *lit_xf = gfx.xf_register;
+static int pica_native; /* the PICA holds an NM_STATE's state: prepare_pica applies the registers' again */
 static uint32_t too_many_stages, constant_clashes; /* approximations, counted */
+/* the texture environment's other approximations, counted per environment planned: registers read as their starting
+ * value, a console PREV the PICA's buffer could not keep; and the overbright idioms planned as one stage */
+static uint32_t stale_reads, prevs_lost, excess_idioms;
 static uint8_t morton[64];
 
 /* -- frames ------------------------------------------------------------------------------------------ */
@@ -235,6 +369,8 @@ static void queue_finished(gxCmdQueue_s *queue)
         c3d_queue_finish(queue);
         if (frame_pending) {
             frame_pending = 0;
+            if (present_eyes) gfxScreenSwapBuffers(GFX_TOP, present_eyes == 2); /* stereo: our own transfers */
+            present_eyes = 0;
             LightEvent_Signal(&frame_done);
         }
     }
@@ -242,10 +378,11 @@ static void queue_finished(gxCmdQueue_s *queue)
 }
 
 /* The attributes of the frame's vertices (PicaVertex) and of a kept mesh's (KeptVertex, native_batch): the second
- * has no colour (a fixed white) and the first texture coordinate only, from which the shader makes the units'
- * (fromuv). */
-static C3D_AttrInfo frame_attributes, mesh_attributes;
-static int mesh_bound, fromuv_at, texgen_at, mesh_color_attribute, mesh_coords_attribute;
+ * has no colour (a fixed white; a mesh of fn_80287C14's models has its vertices' colours, mesh_colour_attributes) and
+ * the first texture coordinate only, from which the shader makes the units' (fromuv). mesh_bound: 1 the white ones,
+ * 2 the coloured ones. */
+static C3D_AttrInfo frame_attributes, mesh_attributes, mesh_colour_attributes;
+static int mesh_bound, fromuv_at, texgen_at, mesh_color_attribute, mesh_coords_attribute, mesh_colour_coords_attribute;
 
 static void bind_window(void)
 {
@@ -260,6 +397,8 @@ static void bind_window(void)
     BufInfo_Add(buffers, vertices + window, sizeof(PicaVertex), 5, 0x43210);
 }
 
+static void copy_check(void);
+
 static void begin_frame(void)
 {
     if (in_frame) return;
@@ -270,12 +409,22 @@ static void begin_frame(void)
     C3D_FrameBegin(0);
     port_time_pop();
     if (frames) port_count(PORT_COUNT_GPU_US, C3D_GetDrawingTime() * 1000.0f); /* the last frame's, now done */
+    shot_take();
+    copy_check();
     free_retired_textures();
     C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, 0x00FFFFFF);
     C3D_FrameDrawOn(target);
     /* Only the frame's 640 columns of the 800 (in the target's own orientation, rows 80 to 720); after
      * C3D_FrameDrawOn, whose viewport turns the scissor off. */
     C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, FRAME_LEFT, TARGET_HEIGHT, TARGET_WIDTH - FRAME_LEFT);
+    if (stereo) {
+        float slider = stereo_slider >= 0.0f ? stereo_slider : osGet3DSliderState();
+        eyes = slider > 0.0f ? 2 : 1;
+        eye_pixels = slider * stereo_pixels;
+        eye_view(0); /* citro3d's own record: the left eye */
+        gpu_eye = -1;
+        if (eyes == 1) eye_go(-1); /* no shift */
+    }
     { /* A measuring aid (SOAL_PICA_PROBE=1): every pixel but a corner's 16x16 left out by the scissor, so the
        * GPU does its vertex and command work but almost no pixel work. Pictures wrong while on. */
         static int probe = -1;
@@ -287,7 +436,10 @@ static void begin_frame(void)
     index_used = batch_index = flushed_index = 0;
     window = 0;
     bind_window();
-    split_at = split_bytes ? (split_bytes - 1) / 4 + 1 : UINT32_MAX;
+    /* With both eyes a draw's commands are about half as long again: lists of twice the bytes (one run each, heavy
+     * window: 64 KB 37.8 retraces a second, 32 KB 37.0, 16 KB 36.2, 8 KB 35.8; each submission costs the drawing
+     * thread, and the GPU's work a frame is the same). */
+    split_at = split_bytes ? (split_bytes * (unsigned)eyes - 1) / 4 + 1 : UINT32_MAX;
     if (split_bytes) gxCmdQueueRun(c3d_queue);
     frames++;
     gfx.state_changed = 1;
@@ -309,6 +461,18 @@ static float end_frame(void)
         LightLock_Lock(&queue_finish_lock);
         LightEvent_Clear(&frame_done);
         frame_pending = 1;
+    }
+    if (stereo) { /* the frame's last list, then each eye into its buffer; armed above, so the drain swaps them */
+        u32 dim = GX_BUFFER_DIM(TARGET_HEIGHT, TARGET_WIDTH);
+        u32 *color = (u32 *)target->frameBuf.colorBuf;
+        C3D_FrameSplit(GX_CMDLIST_FLUSH);
+        GX_DisplayTransfer(color + eye_offset(0), dim, (u32 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), dim,
+                           TRANSFER_FLAGS);
+        if (eyes == 2) {
+            u32 *right = (u32 *)gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, NULL, NULL);
+            GX_DisplayTransfer(color + eye_offset(1), dim, right, dim, TRANSFER_FLAGS);
+        }
+        present_eyes = eyes;
     }
     C3D_FrameEnd(heap_flush ? 0 : GX_CMDLIST_FLUSH);
     if (split_bytes) LightLock_Unlock(&queue_finish_lock);
@@ -348,6 +512,65 @@ static void set_projection(float sx, float sy, float ox, float oy, float sz, flo
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, projection_at, &m);
     projection_stamp++;
     projection = m;
+}
+
+/* Stereo: the eye's place in the target (in 32-bit words from its start) and its viewport and scissor there. The PICA's
+ * y goes up from the end of the buffer's memory: the left eye (viewport y 0 to 400) is its second half (seen in the
+ * console's shots: with the halves the other way round, the eyes' pictures were swapped). */
+static u32 eye_offset(int e)
+{
+    return (u32)(1 - e) * TARGET_HEIGHT * TARGET_WIDTH;
+}
+
+static void eye_view(int e)
+{
+    u32 y = (u32)e * TARGET_WIDTH;
+    C3D_SetViewport(0, y, TARGET_HEIGHT, TARGET_WIDTH);
+    C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, y + FRAME_LEFT, TARGET_HEIGHT, y + TARGET_WIDTH - FRAME_LEFT);
+}
+
+/* Before a draw while the slider is up: the GPU's viewport, scissor and the shader's `eye` set for eye e (-1: no
+ * shift), written straight into the command list where they change; citro3d's record of the uniform kept the same, and its
+ * viewport and scissor (the left eye's, set at the frame's start) never sent again within the frame. The console's
+ * clip x moves by k (1 - D / w): in the PICA's clip space k times column 0 of `projection` times (w - D). */
+static void eye_go(int e)
+{
+    static uint32_t stamp;
+    static int type = -1, flat = -1;
+    static float pixels = -1.0f, shift[2][2];
+    int now_type = (int)(gfx.xf_register[0x26] & 1);
+    C3D_FVec *held = &C3D_FVUnif[GPU_VERTEX_SHADER][eye_at];
+    float x = 0.0f, y = 0.0f;
+
+    if (e >= 0) {
+        if (stamp != projection_stamp || type != now_type || flat != eye_flat || pixels != eye_pixels) {
+            float k = 0.0f;
+            int i, r;
+            stamp = projection_stamp, type = now_type, flat = eye_flat, pixels = eye_pixels;
+            /* a pixel of the target is 1 / (sx * PIXEL_SCALE) of the console's clip x at w = 1 */
+            if (!type && !flat && projection_input[0] != 0.0f) {
+                k = eye_pixels / (fabsf(projection_input[0]) * PIXEL_SCALE);
+            }
+            for (i = 0; i < 2; i++) {
+                for (r = 0; r < 2; r++) shift[i][r] = (i ? k : -k) * projection.r[r].x; /* rows 2 and 3 have no x */
+            }
+        }
+        x = shift[e][0], y = shift[e][1];
+        if (gpu_eye != e) {
+            u32 top = (u32)e * TARGET_WIDTH;
+            u32 scissor[3] = {GPU_SCISSOR_NORMAL, (top + FRAME_LEFT) << 16,
+                              (top + TARGET_WIDTH - FRAME_LEFT - 1) << 16 | (TARGET_HEIGHT - 1)};
+            GPUCMD_AddWrite(GPUREG_VIEWPORT_XY, top << 16);
+            GPUCMD_AddIncrementalWrites(GPUREG_SCISSORTEST_MODE, scissor, 3);
+            gpu_eye = e;
+        }
+    }
+    if (held->x != x || held->y != y || held->z != -stereo_depth || held->w != -stereo_out) {
+        held->x = x, held->y = y, held->z = -stereo_depth, held->w = -stereo_out;
+        C3D_FVUnifDirty[GPU_VERTEX_SHADER][eye_at] = false;
+        GPUCMD_AddWrite(GPUREG_VSH_FLOATUNIFORM_CONFIG, 0x80000000u | (u32)eye_at);
+        GPUCMD_AddWrites(GPUREG_VSH_FLOATUNIFORM_DATA, (u32 *)held, 4);
+    }
 }
 
 /* -- textures ---------------------------------------------------------------------------------------- */
@@ -391,6 +614,8 @@ static struct {
 } texture_counts;
 
 static unsigned texel_bits(GPU_TEXCOLOR format);
+static uint32_t texture_bytes(const C3D_Tex *tex);
+static int texture_make(C3D_Tex *tex, unsigned width, unsigned height, GPU_TEXCOLOR format, unsigned levels, bool vram);
 
 static void note_upload(const GfxTexture *t, const PicaTexture *p, int reason)
 {
@@ -400,7 +625,7 @@ static void note_upload(const GfxTexture *t, const PicaTexture *p, int reason)
     if (reason == 0) texture_counts.fresh++;
     else if (reason == 1) texture_counts.lost++;
     else texture_counts.changed++;
-    texture_counts.kilobytes += (uint32_t)p->width * p->height * texel_bits(p->tex.fmt) / 8192;
+    texture_counts.kilobytes += texture_bytes(&p->tex) / 1024;
     for (k = 0; k < TEXTURE_SEEN; k++) {
         if (!texture_counts.seen[k].count) {
             texture_counts.seen[k].address = t->address;
@@ -470,7 +695,7 @@ static int free_oldest_texture(void)
 static int vram_copy_room(void)
 {
     return in_frame && vram_copies < VRAM_COPIES &&
-           c3d_queue->numEntries + 1u + (MAX_FRAME_SPLITS - splits) + 3u <= c3d_queue->maxEntries;
+           c3d_queue->numEntries + 1u + (MAX_FRAME_SPLITS - splits) + 3u + (unsigned)stereo <= c3d_queue->maxEntries;
 }
 
 /* Gives up the VRAM texture drawn longest ago, not in the last VRAM_IDLE_FRAMES; 0 when there is none. */
@@ -496,10 +721,10 @@ static void vram_move(PicaTexture *p)
 {
     C3D_Tex moved;
     RetiredTexture *old;
-    int made = C3D_TexInitVRAM(&moved, p->width, p->height, p->tex.fmt), tries;
+    int made = texture_make(&moved, p->width, p->height, p->tex.fmt, p->levels, true), tries;
 
     for (tries = 0; !made && tries < 2 && vram_give_up_oldest(); tries++) {
-        made = C3D_TexInitVRAM(&moved, p->width, p->height, p->tex.fmt);
+        made = texture_make(&moved, p->width, p->height, p->tex.fmt, p->levels, true);
     }
     if (!made) {
         vram_full_frame = frames;
@@ -510,10 +735,10 @@ static void vram_move(PicaTexture *p)
         C3D_TexDelete(&moved);
         return;
     }
-    GX_TextureCopy((u32 *)p->tex.data, 0, (u32 *)moved.data, 0, p->tex.size, 8);
+    GX_TextureCopy((u32 *)p->tex.data, 0, (u32 *)moved.data, 0, texture_bytes(&p->tex), 8);
     vram_copies++;
     vram_stats.moved++;
-    vram_stats.moved_kilobytes += p->tex.size / 1024;
+    vram_stats.moved_kilobytes += texture_bytes(&p->tex) / 1024;
     old->tex = p->tex;
     old->next = retired_textures;
     retired_textures = old;
@@ -523,25 +748,39 @@ static void vram_move(PicaTexture *p)
 
 /* A texture's storage: in VRAM when it fits and a copy can still go in this frame's queue, else in linear memory
  * (the textures drawn longest ago freed for it). */
-static int texture_init(C3D_Tex *tex, unsigned width, unsigned height, GPU_TEXCOLOR format)
+/* A texture's storage with `levels` mipmap levels, in VRAM or linear memory. */
+static int texture_make(C3D_Tex *tex, unsigned width, unsigned height, GPU_TEXCOLOR format, unsigned levels, bool vram)
+{
+    C3D_TexInitParams params = {.width = (u16)width, .height = (u16)height, .maxLevel = (u8)(levels - 1),
+                                .format = format, .type = GPU_TEX_2D, .onVram = vram};
+    return C3D_TexInitWithParams(tex, NULL, params);
+}
+
+/* Its bytes, the levels together. */
+static uint32_t texture_bytes(const C3D_Tex *tex)
+{
+    return C3D_TexCalcTotalSize(tex->size, tex->maxLevel);
+}
+
+static int texture_init(C3D_Tex *tex, unsigned width, unsigned height, GPU_TEXCOLOR format, unsigned levels)
 {
     int tries;
 
     if (vram_on < 0) vram_on = port_setting_number("SOAL_PICA_VRAM", 1) != 0;
     if (vram_on) {
         if (vram_copy_room()) {
-            if (C3D_TexInitVRAM(tex, (u16)width, (u16)height, format)) return 1;
+            if (texture_make(tex, width, height, format, levels, true)) return 1;
             for (tries = 0; tries < 8 && vram_give_up_oldest(); tries++) {
-                if (C3D_TexInitVRAM(tex, (u16)width, (u16)height, format)) return 1;
+                if (texture_make(tex, width, height, format, levels, true)) return 1;
             }
         } else {
             vram_stats.no_copy++;
         }
         vram_stats.linear++;
     }
-    if (C3D_TexInit(tex, (u16)width, (u16)height, format)) return 1;
+    if (texture_make(tex, width, height, format, levels, false)) return 1;
     while (free_oldest_texture()) {
-        if (C3D_TexInit(tex, (u16)width, (u16)height, format)) return 1;
+        if (texture_make(tex, width, height, format, levels, false)) return 1;
     }
     return 0;
 }
@@ -553,9 +792,19 @@ static int texture_init(C3D_Tex *tex, unsigned width, unsigned height, GPU_TEXCO
  * RGBA8 as it is, the palette formats to their palette's format, CMPR to RGB565 (RGBA5551 when a block has
  * a transparent texel). A 16-bit texel holds its components from the high bits down in the order named.
  * This is a step for now: the textures are to be cooked once from the disc into data ready for the PICA. */
-static const uint8_t *texture_source(const GfxTexture *t)
+/* The game's bytes of a texture's first `levels` levels, one after the other in its memory as the console reads them;
+ * NULL when they are not all in its memory. */
+static uint32_t source_bytes(const GfxTexture *t, unsigned levels)
 {
-    return gfx_ram(t->address, gfx_texture_bytes(t->width, t->height, t->format));
+    uint32_t bytes = 0;
+    unsigned l;
+    for (l = 0; l < levels; l++) bytes += gfx_texture_bytes(t->width >> l, t->height >> l, t->format);
+    return bytes;
+}
+
+static const uint8_t *texture_source(const GfxTexture *t, unsigned levels)
+{
+    return gfx_ram(t->address, source_bytes(t, levels));
 }
 
 static uint16_t rgb5a3_to(unsigned v, GPU_TEXCOLOR to)
@@ -585,9 +834,9 @@ static unsigned palette_entries(const GfxTexture *t)
     return t->format == 8 ? 16 : t->format == 9 ? 256 : 16384;
 }
 
-static GPU_TEXCOLOR pica_format(const GfxTexture *t, const uint8_t *source)
+static GPU_TEXCOLOR pica_format(const GfxTexture *t, const uint8_t *source, unsigned levels)
 {
-    uint32_t bytes = gfx_texture_bytes(t->width, t->height, t->format), i;
+    uint32_t bytes = source_bytes(t, levels), i;
     unsigned k;
 
     switch (t->format) {
@@ -643,11 +892,10 @@ static int texture_flip;
 static int upload(GfxTexture *t, PicaTexture *p)
 {
     uint8_t *out = p->tex.data;
-    const uint8_t *source = texture_source(t);
+    const uint8_t *source = texture_source(t, p->levels);
     GPU_TEXCOLOR to = p->tex.fmt;
-    unsigned bits = texel_bits(to), tw, th, bytes, tx, ty, x, y, i, n, w = t->width, h = t->height;
-    unsigned tiles_across = p->width >> 3;
-    uint32_t size = (uint32_t)p->width * p->height * bits / 8;
+    unsigned bits = texel_bits(to), tw, th, bytes, tx, ty, x, y, i, n, w, h, level;
+    uint32_t size = texture_bytes(&p->tex);
     static uint16_t palette[16384];
     uint32_t tile[64];
     Staging *staging = NULL;
@@ -663,7 +911,8 @@ static int upload(GfxTexture *t, PicaTexture *p)
         }
         staging->data = out = data;
     }
-    if (w != p->width || h != p->height) memset(out, 0, (size_t)p->width * p->height * bits / 8);
+    /* padding (one level: mipmaps need powers of two) */
+    if (t->width != p->width || t->height != p->height) memset(out, 0, size);
     if (t->format >= 8 && t->format <= 10) {
         for (i = 0; i < palette_entries(t); i++) {
             unsigned v = be16(palette_entry(t, i));
@@ -673,63 +922,72 @@ static int upload(GfxTexture *t, PicaTexture *p)
     }
     gfx_texture_tile(t->format, &tw, &th, &bytes);
     n = tw * th;
-    for (ty = 0; ty < h; ty += th) {
-        for (tx = 0; tx < w; tx += tw, source += bytes) {
-            const uint8_t *q = source;
-            switch (t->format) {
-            case 0x0:
-                for (i = 0; i < n; i++) {
-                    unsigned v = q[i / 2] >> (i & 1 ? 0 : 4) & 15;
-                    tile[i] = v << 4 | v;
-                }
-                break;
-            case 0x1: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[i] << 8 | q[i]; break;
-            case 0x2: for (i = 0; i < n; i++) tile[i] = (uint32_t)(q[i] & 15) << 4 | q[i] >> 4; break;
-            case 0x3: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[2 * i + 1] << 8 | q[2 * i]; break;
-            case 0x4: for (i = 0; i < n; i++) tile[i] = be16(q + 2 * i); break;
-            case 0x5: for (i = 0; i < n; i++) tile[i] = rgb5a3_to(be16(q + 2 * i), to); break;
-            case 0x6:
-                for (i = 0; i < n; i++) {
-                    tile[i] = (uint32_t)q[2 * i + 1] << 24 | (uint32_t)q[32 + 2 * i] << 16 | (uint32_t)q[33 + 2 * i] << 8 | q[2 * i];
-                }
-                break;
-            case 0x8: for (i = 0; i < n; i++) tile[i] = palette[q[i / 2] >> (i & 1 ? 0 : 4) & 15]; break;
-            case 0x9: for (i = 0; i < n; i++) tile[i] = palette[q[i]]; break;
-            case 0xA: for (i = 0; i < n; i++) tile[i] = palette[be16(q + 2 * i) & 0x3FFF]; break;
-            case 0xE: { /* four 4x4 blocks of two colours and sixteen 2-bit choices */
-                unsigned block, k, c;
-                for (block = 0; block < 4; block++, q += 8) {
-                    unsigned c0 = be16(q), c1 = be16(q + 2), bx = (block & 1) * 4, by = (block >> 1) * 4;
-                    unsigned rgb[4][3];
-                    uint16_t colors[4];
-                    for (c = 0; c < 2; c++) {
-                        unsigned v = c ? c1 : c0, r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
-                        rgb[c][0] = r << 3 | r >> 2, rgb[c][1] = g << 2 | g >> 4, rgb[c][2] = b << 3 | b >> 2;
+    /* Each level after the one before, in the game's memory as in the PICA's (C3D_TexGetImagePtr). */
+    for (level = 0; level < p->levels; level++) {
+        unsigned level_width = p->width >> level, level_height = p->height >> level, tiles_across = level_width >> 3;
+        uint8_t *level_out = C3D_TexGetImagePtr(&p->tex, out, (int)level, NULL);
+        w = t->width >> level, h = t->height >> level;
+        for (ty = 0; ty < h; ty += th) {
+            for (tx = 0; tx < w; tx += tw, source += bytes) {
+                const uint8_t *q = source;
+                switch (t->format) {
+                case 0x0:
+                    for (i = 0; i < n; i++) {
+                        unsigned v = q[i / 2] >> (i & 1 ? 0 : 4) & 15;
+                        tile[i] = v << 4 | v;
                     }
-                    for (k = 0; k < 3; k++) {
-                        unsigned a = rgb[0][k], b = rgb[1][k];
-                        rgb[2][k] = c0 > c1 ? (a * 5 + b * 3) >> 3 : (a + b) >> 1;
-                        rgb[3][k] = c0 > c1 ? (b * 5 + a * 3) >> 3 : rgb[2][k];
+                    break;
+                case 0x1: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[i] << 8 | q[i]; break;
+                case 0x2: for (i = 0; i < n; i++) tile[i] = (uint32_t)(q[i] & 15) << 4 | q[i] >> 4; break;
+                case 0x3: for (i = 0; i < n; i++) tile[i] = (uint32_t)q[2 * i + 1] << 8 | q[2 * i]; break;
+                case 0x4: for (i = 0; i < n; i++) tile[i] = be16(q + 2 * i); break;
+                case 0x5: for (i = 0; i < n; i++) tile[i] = rgb5a3_to(be16(q + 2 * i), to); break;
+                case 0x6:
+                    for (i = 0; i < n; i++) {
+                        tile[i] = (uint32_t)q[2 * i + 1] << 24 | (uint32_t)q[32 + 2 * i] << 16 |
+                                  (uint32_t)q[33 + 2 * i] << 8 | q[2 * i];
                     }
-                    for (c = 0; c < 4; c++) colors[c] = pack565(rgb[c][0], rgb[c][1], rgb[c][2], 1, to);
-                    if (c0 <= c1) colors[3] = to == GPU_RGBA5551 ? (uint16_t)(colors[3] & ~1u) : colors[3];
-                    for (k = 0; k < 16; k++) tile[(by + k / 4) * 8 + bx + (k & 3)] = colors[q[4 + k / 4] >> (6 - 2 * (k & 3)) & 3];
+                    break;
+                case 0x8: for (i = 0; i < n; i++) tile[i] = palette[q[i / 2] >> (i & 1 ? 0 : 4) & 15]; break;
+                case 0x9: for (i = 0; i < n; i++) tile[i] = palette[q[i]]; break;
+                case 0xA: for (i = 0; i < n; i++) tile[i] = palette[be16(q + 2 * i) & 0x3FFF]; break;
+                case 0xE: { /* four 4x4 blocks of two colours and sixteen 2-bit choices */
+                    unsigned block, k, c;
+                    for (block = 0; block < 4; block++, q += 8) {
+                        unsigned c0 = be16(q), c1 = be16(q + 2), bx = (block & 1) * 4, by = (block >> 1) * 4;
+                        unsigned rgb[4][3];
+                        uint16_t colors[4];
+                        for (c = 0; c < 2; c++) {
+                            unsigned v = c ? c1 : c0, r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
+                            rgb[c][0] = r << 3 | r >> 2, rgb[c][1] = g << 2 | g >> 4, rgb[c][2] = b << 3 | b >> 2;
+                        }
+                        for (k = 0; k < 3; k++) {
+                            unsigned a = rgb[0][k], b = rgb[1][k];
+                            rgb[2][k] = c0 > c1 ? (a * 5 + b * 3) >> 3 : (a + b) >> 1;
+                            rgb[3][k] = c0 > c1 ? (b * 5 + a * 3) >> 3 : rgb[2][k];
+                        }
+                        for (c = 0; c < 4; c++) colors[c] = pack565(rgb[c][0], rgb[c][1], rgb[c][2], 1, to);
+                        if (c0 <= c1) colors[3] = to == GPU_RGBA5551 ? (uint16_t)(colors[3] & ~1u) : colors[3];
+                        for (k = 0; k < 16; k++) {
+                            tile[(by + k / 4) * 8 + bx + (k & 3)] = colors[q[4 + k / 4] >> (6 - 2 * (k & 3)) & 3];
+                        }
+                    }
+                    break;
                 }
-                break;
-            }
-            default: for (i = 0; i < n; i++) tile[i] = 0xFF00FFFF; break;
-            }
-            for (y = 0; y < th && ty + y < h; y++) {
-                unsigned row = texture_flip & 1 ? ty + y : p->height - 1 - (ty + y);
-                size_t row_base = (size_t)(row >> 3) * tiles_across * 64;
-                const uint8_t *order = &morton[(row & 7) * 8];
-                for (x = 0; x < tw && tx + x < w; x++) {
-                    unsigned column = texture_flip & 2 ? p->width - 1 - (tx + x) : tx + x;
-                    size_t at = row_base + (column >> 3) * 64 + order[column & 7];
-                    uint32_t v = tile[y * tw + x];
-                    if (bits == 32) ((uint32_t *)out)[at] = v;
-                    else if (bits == 16) ((uint16_t *)out)[at] = (uint16_t)v;
-                    else out[at] = (uint8_t)v;
+                default: for (i = 0; i < n; i++) tile[i] = 0xFF00FFFF; break;
+                }
+                for (y = 0; y < th && ty + y < h; y++) {
+                    unsigned row = texture_flip & 1 ? ty + y : level_height - 1 - (ty + y);
+                    size_t row_base = (size_t)(row >> 3) * tiles_across * 64;
+                    const uint8_t *order = &morton[(row & 7) * 8];
+                    for (x = 0; x < tw && tx + x < w; x++) {
+                        unsigned column = texture_flip & 2 ? level_width - 1 - (tx + x) : tx + x;
+                        size_t at = row_base + (column >> 3) * 64 + order[column & 7];
+                        uint32_t v = tile[y * tw + x];
+                        if (bits == 32) ((uint32_t *)level_out)[at] = v;
+                        else if (bits == 16) ((uint16_t *)level_out)[at] = (uint16_t)v;
+                        else level_out[at] = (uint8_t)v;
+                    }
                 }
             }
         }
@@ -748,7 +1006,7 @@ static int upload(GfxTexture *t, PicaTexture *p)
     return 1;
 }
 
-static PicaTexture *texture_for(GfxTexture *t)
+static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
 {
     PicaTexture *p = NULL;
     unsigned width, height;
@@ -782,7 +1040,8 @@ static PicaTexture *texture_for(GfxTexture *t)
         reason = 0;
     }
     if (reason && !p->ready) reason = 1;
-    if (p->ready && p->version == t->version) {
+    if (p->ready && p->levels > levels) levels = p->levels; /* the storage it has is used again */
+    if (p->ready && p->version == t->version && p->levels == levels) {
         if (vram_on > 0 && p->frame + 1 == frames && vram_full_frame != frames && !in_vram(p->tex.data) &&
             vram_copy_room()) {
             vram_move(p);
@@ -795,13 +1054,14 @@ static PicaTexture *texture_for(GfxTexture *t)
         too_big++;
         return NULL;
     }
-    source = texture_source(t);
+    source = texture_source(t, levels);
+    if (!source && levels > 1) source = texture_source(t, levels = 1); /* levels past the game's memory */
     if (!source) return NULL;
     port_time_push(PORT_TIME_TEXTURE);
-    format = pica_format(t, source);
+    format = pica_format(t, source, levels);
     port_time_pop();
-    if (p->ready && p->frame == frames &&
-        (p->width != width || p->height != height || p->tex.fmt != format || p->version != t->version)) {
+    if (p->ready && p->frame == frames && (p->width != width || p->height != height || p->tex.fmt != format ||
+                                           p->version != t->version || p->levels != levels)) {
         RetiredTexture *old = malloc(sizeof *old);
         if (!old) {
             no_memory++;
@@ -817,12 +1077,12 @@ static PicaTexture *texture_for(GfxTexture *t)
     }
     /* A texture in VRAM is written again through a copy, which may no longer fit in this frame's queue: it then goes
      * to linear memory (no draw of the frame uses the old storage: those that did retired it above). */
-    if (!p->ready || p->width != width || p->height != height || p->tex.fmt != format ||
+    if (!p->ready || p->width != width || p->height != height || p->tex.fmt != format || p->levels != levels ||
         (in_vram(p->tex.data) && !vram_copy_room())) {
         if (p->ready) C3D_TexDelete(&p->tex);
-        p->ready = texture_init(&p->tex, width, height, format);
+        p->ready = texture_init(&p->tex, width, height, format, levels);
         if (!p->ready) return NULL;
-        p->width = (uint16_t)width, p->height = (uint16_t)height;
+        p->width = (uint16_t)width, p->height = (uint16_t)height, p->levels = (uint8_t)levels;
         p->version = ~t->version;
     }
     if (p->version != t->version) {
@@ -955,12 +1215,16 @@ static void alpha_compare(const GfxState *state)
  *     before the first stage);
  *   - C0, C1, C2 and the konstants: a PICA stage's constant (one colour per stage: a clash takes the first
  *     and is counted); a register a stage before wrote is read as the previous result when it was the
- *     stage just before, otherwise as its starting value (an approximation);
+ *     stage just before, otherwise as its starting value (an approximation, counted);
+ *   - the console's PREV, colour and alpha apart: the previous result while the stages since wrote it; when a
+ *     stage writes another register instead, the PICA's buffer takes PREV from the PICA stage before it (the
+ *     buffer gives a stage's output from two stages on) and later stages read it there;
  *   - the texture of the stage: one of three units (more are read as white, as an absent texture is);
  *   - the rasterized colour: the vertices' colour, of the channel the first stage that reads one names.
  * Not done: the bias of +1/2 (and of -1/2 but where an addition takes it), a scale of 1/2, the clamps
  * (the PICA clamps every stage to 0..1), the compare modes (they give d), the swap tables, more than six
- * PICA stages (the rest are left out, counted). */
+ * PICA stages (the rest are left out, counted). One idiom that needs a value past 1 is planned another way
+ * (rewrite_stages). */
 
 enum { K_PREV, K_C0, K_C1, K_C2, K_TEX, K_RAS, K_KONST, K_ONE, K_HALF, K_ZERO, K_STEP };
 #define CODE(kind, alpha) ((kind) * 2 + (alpha)) /* an input: what, and whether its alpha (colour side) */
@@ -990,13 +1254,20 @@ typedef struct Combiner {
     uint8_t constant[4], has_constant[2];
 } Combiner;
 
+/* Where the console's PREV is, on a side: its starting value (the buffer's colour), the output of the PICA stage
+ * before the console's stage being planned, the buffer, or lost (read as the previous result, an approximation). */
+enum { AT_START, AT_PREVIOUS, AT_BUFFER, AT_LOST };
+
 typedef struct Environment {
     const GfxStage *stage;
     int index;              /* of the console's stage */
+    int base;               /* its first PICA stage */
     int unit;               /* the stage's texture unit, or -1 */
-    int written_by[4];      /* the console's stage that last wrote each register, or -1 */
+    int written_by[2][4];   /* colour and alpha: the console's stage that last wrote each register, or -1 */
+    int prev_at[2];         /* colour and alpha: where the console's PREV is */
+    int captured[2];        /* colour and alpha: the PICA stage whose output the buffer takes last, or -1 */
     Combiner combiner[PICA_STAGES];
-    int count, buffer_mask;
+    int count, buffer_mask[2];
 } Environment;
 
 static int clamp_byte(int value)
@@ -1015,7 +1286,7 @@ static int constant_value(const Environment *e, int side, int code, uint8_t out[
     case K_HALF: out[0] = out[1] = out[2] = 128; return 1;
     case K_ZERO: out[0] = out[1] = out[2] = 0; return 1;
     case K_C0: case K_C1: case K_C2:
-        if (e->written_by[kind - K_C0 + 1] >= 0) return 0;
+        if (e->written_by[alpha][kind - K_C0 + 1] >= 0) return 0;
         for (k = 0; k < 3; k++) out[k] = (uint8_t)clamp_byte(gfx.tev_register[kind - K_C0 + 1][alpha ? 3 : k]);
         return 1;
     case K_KONST:
@@ -1111,20 +1382,46 @@ static void plan_side(const Environment *e, int side, Plan *plan)
 
 /* An input of a PICA stage: its source and operand. second: the second PICA stage of a console stage, where
  * the previous result is in the buffer; at: the PICA stage. */
+/* The buffer made to give the output of PICA stage j (on side `alpha`) from stage j + 2 on; 0 when it cannot (only the
+ * outputs of stages 0 to 3 go into it, and not after a later one). A PREV it was keeping is lost. */
+static int capture(Environment *e, int alpha, int j)
+{
+    if (e->captured[alpha] == j) return 1;
+    if (j < 0 || j > 3 || e->captured[alpha] > j) return 0;
+    if (e->prev_at[alpha] == AT_BUFFER) {
+        e->prev_at[alpha] = AT_LOST;
+        prevs_lost++;
+    }
+    e->buffer_mask[alpha] |= 1 << j;
+    e->captured[alpha] = j;
+    return 1;
+}
+
 static void resolve(Environment *e, int side, int code, int invert, int second, int at, GPU_TEVSRC *source,
                     int *operand)
 {
     Combiner *cb = &e->combiner[at];
-    int kind = code >> 1, alpha = code & 1;
+    int kind = code >> 1, alpha = code & 1, where = -1; /* -1: not the previous result, PREV or the buffer */
     uint8_t value[3];
 
-    if (kind >= K_C0 && kind <= K_C2 && e->written_by[kind - K_C0 + 1] >= 0) {
-        if (e->written_by[kind - K_C0 + 1] == e->index - 1) kind = K_PREV; /* else its starting value */
-    }
-    if (kind == K_STEP) {
-        *source = GPU_PREVIOUS;
+    if (kind >= K_C0 && kind <= K_C2 && e->written_by[alpha][kind - K_C0 + 1] >= 0) {
+        if (e->written_by[alpha][kind - K_C0 + 1] == e->index - 1) where = AT_PREVIOUS;
+        else stale_reads++; /* written two or more stages before: its starting value */
     } else if (kind == K_PREV) {
-        *source = second || at == 0 ? GPU_PREVIOUS_BUFFER : GPU_PREVIOUS;
+        where = e->prev_at[alpha];
+        /* its starting value: the buffer's colour while no stage has written the buffer, else a constant */
+        if (where == AT_START) where = at == 0 || !e->buffer_mask[alpha] ? AT_BUFFER : -1;
+        else if (where == AT_LOST) where = AT_PREVIOUS;
+    }
+    if (where == AT_PREVIOUS) {
+        /* The PICA stage before this console stage: in its second PICA stage, through the buffer. */
+        if (!second) *source = GPU_PREVIOUS;
+        else if (capture(e, alpha, e->base - 1)) *source = GPU_PREVIOUS_BUFFER;
+        else *source = GPU_PREVIOUS, prevs_lost++;
+    } else if (where == AT_BUFFER) {
+        *source = GPU_PREVIOUS_BUFFER;
+    } else if (kind == K_STEP) {
+        *source = GPU_PREVIOUS;
     } else if (kind == K_TEX && e->unit >= 0) {
         *source = (GPU_TEVSRC)(GPU_TEXTURE0 + e->unit);
     } else if (kind == K_RAS && e->stage->ras_channel < 2) {
@@ -1155,9 +1452,77 @@ typedef struct UnitBinding {
     const GfxBinding *sampler;
 } UnitBinding;
 
+/* Mipmaps (SOAL_PICA_MIPS, default 1): the levels a binding samples, as many as its largest level of detail names (GXInitTexObj
+ * sets every level down to 1x1, GXInitTexObjLOD those the game's texture holds), down to 8x8 (the PICA's least), for a
+ * texture whose sides are powers of two (the console's rule for mipmaps). */
+static int mips_on = -1;
+
+static unsigned wanted_levels(const GfxBinding *b)
+{
+    const GfxTexture *t = b->texture;
+    unsigned levels = 1, most = 1u + b->max_lod / 16u;
+
+    if (mips_on <= 0 || !b->mip || t->width != power_of_two(t->width) || t->height != power_of_two(t->height)) return 1;
+    while (levels < most && (t->width >> levels) >= 8 && (t->height >> levels) >= 8) levels++;
+    return levels;
+}
+
+/* Copies of the frame into a texture (GXCopyTex; SOAL_PICA_COPIES, default 1): the GPU copies the target as the draws
+ * so far left it into a texture of its own (gfx_gl_copy), and draws that sample the copy's texture of the game's sample
+ * that one, their coordinates taken through the target's quarter turn (screen_map). Only colour copies; one at a time
+ * (the change to a battle copies the whole screen once, into a 1024x512 RGB5A3). The game's memory gets a stamp in the
+ * copy's first 32 bytes (gfx_copy_to_texture wrote a constant there): while it is there, the texture is the copy. */
+typedef struct ScreenCopy {
+    uint32_t address, serial, frame;
+    int left, top, step; /* the console's pixels copied: from left, top, every step-th */
+} ScreenCopy;
+static ScreenCopy screen_copy;
+static PicaTexture screen_texture; /* the target's pixels, turned as the target is: a power of two over each side */
+static int copies_on = -1;
+static struct { uint32_t made, refused, drawn; } copy_stats;
+
+static void copy_stamp(uint32_t serial, uint8_t out[32])
+{
+    static const char magic[16] = "port frame copy";
+    memset(out, 0, 32);
+    memcpy(out, magic, sizeof magic);
+    memcpy(out + 16, &serial, 4);
+}
+
+static const ScreenCopy *screen_copy_of(const GfxTexture *t)
+{
+    uint8_t stamp[32];
+    const uint8_t *at;
+
+    if (!screen_copy.serial || t->address != screen_copy.address || frames - screen_copy.frame > 600) return NULL;
+    at = gfx_ram(t->address, 32);
+    copy_stamp(screen_copy.serial, stamp);
+    if (!at || memcmp(at, stamp, 32) != 0) return NULL;
+    copy_stats.drawn++;
+    return &screen_copy;
+}
+
+/* The game's texel (s scale[0], t scale[1]) is the console's pixel (left + step x, top + step y); that is the target's
+ * column FRAME_LEFT + PIXEL_SCALE x' across the screen and row PIXEL_SCALE y' down it, which the turned target keeps as
+ * the copy's row X (from its memory's start: t' = 1 - X / height) and its column TARGET_HEIGHT - Y (s' = column / width;
+ * a line of the screen's buffer goes from the bottom up). */
+static void screen_map(Unit *n, const ScreenCopy *c, const float scale[2])
+{
+    float w = (float)screen_texture.width, h = (float)screen_texture.height, k = PIXEL_SCALE * (float)c->step;
+
+    n->st[0][0] = 0.0f;
+    n->st[0][1] = -k * scale[1] / w;
+    n->st[0][2] = ((float)TARGET_HEIGHT - PIXEL_SCALE * (float)c->top) / w;
+    n->st[1][0] = -k * scale[0] / h;
+    n->st[1][1] = 0.0f;
+    n->st[1][2] = 1.0f - ((float)FRAME_LEFT + PIXEL_SCALE * (float)c->left) / h;
+}
+
 /* The textures the stages read, on up to three units, in the order the stages first read them. */
 static void find_units(const GfxState *state, UnitBinding bound[UNITS])
 {
+    const ScreenCopy *copy;
+    const float *scale;
     unsigned i;
     int u;
 
@@ -1173,15 +1538,22 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
             if (units[u].map == (stage->tex_map & 7) && units[u].coord == (stage->tex_coord & 7)) break;
         }
         if (u < unit_count || unit_count == UNITS) continue;
-        p = texture_for(binding->texture);
+        copy = screen_copy_of(binding->texture);
+        p = copy ? &screen_texture : texture_for(binding->texture, wanted_levels(binding));
         if (!p) {
             unit_retry = 1;
             continue;
         }
         units[unit_count].map = stage->tex_map & 7;
         units[unit_count].coord = stage->tex_coord & 7;
-        units[unit_count].scale[0] = state->coord_scale[stage->tex_coord & 7][0] / (float)p->width;
-        units[unit_count].scale[1] = state->coord_scale[stage->tex_coord & 7][1] / (float)p->height;
+        scale = state->coord_scale[stage->tex_coord & 7];
+        if (copy) {
+            screen_map(&units[unit_count], copy, scale);
+        } else {
+            Unit *n = &units[unit_count];
+            n->st[0][0] = scale[0] / (float)p->width, n->st[0][1] = n->st[0][2] = 0.0f;
+            n->st[1][0] = 0.0f, n->st[1][1] = -scale[1] / (float)p->height, n->st[1][2] = 1.0f;
+        }
         bound[unit_count] = (UnitBinding){p, binding};
         unit_coords |= 1u << units[unit_count].coord;
         unit_count++;
@@ -1223,9 +1595,28 @@ static void bind_units(const UnitBinding bound[UNITS], unsigned used)
             if (probe) tex.data = tiny.data, tex.width = 8, tex.height = 8, tex.fmt = GPU_RGBA8;
         }
         C3D_TexSetWrap(&tex, wrap[binding->wrap_s & 3], wrap[binding->wrap_t & 3]);
-        C3D_TexSetFilter(&tex, filter, filter);
+        if (bound[u].texture == &screen_texture) { /* its axes are the other way round: no repeats, one level */
+            C3D_TexSetWrap(&tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            C3D_TexSetFilter(&tex, filter, filter);
+            tex.maxLevel = 0;
+        } else if (mips_on > 0) {
+            /* The console's minifying filter, and its levels when the texture has them: the range (whole levels) and
+             * the bias. The PICA picks its level from its own pixels, which are half the console's across. */
+            C3D_TexSetFilter(&tex, filter, binding->min_linear ? GPU_LINEAR : GPU_NEAREST);
+            if (tex.maxLevel && binding->mip) {
+                unsigned top = binding->max_lod / 16u, bottom = binding->min_lod / 16u;
+                C3D_TexSetFilterMipmap(&tex, binding->mip == 2 ? GPU_LINEAR : GPU_NEAREST);
+                if (top < tex.maxLevel) tex.maxLevel = (u8)top;
+                tex.minLevel = (u8)(bottom < tex.maxLevel ? bottom : tex.maxLevel);
+                C3D_TexSetLodBias(&tex, binding->lod_bias / 32.0f);
+            } else {
+                tex.maxLevel = 0;
+            }
+        } else {
+            C3D_TexSetFilter(&tex, filter, filter);
+        }
         if (grouped && (unit_known >> u & 1) && unit_upload[u] == bound[u].texture->upload &&
-            unit_texture[u].param == tex.param) continue;
+            unit_texture[u].param == tex.param && unit_texture[u].lodParam == tex.lodParam) continue;
         change_state();
         unit_known |= 1u << u;
         unit_upload[u] = bound[u].texture->upload;
@@ -1234,11 +1625,11 @@ static void bind_units(const UnitBinding bound[UNITS], unsigned used)
     }
 }
 
-static int unit_of(const GfxStage *stage)
+static int unit_of(const GfxState *state, const GfxStage *stage)
 {
     int u;
 
-    if (!stage->tex_enable || !gfx_state.map[stage->tex_map & 7].texture) return -1;
+    if (!stage->tex_enable || !state->map[stage->tex_map & 7].texture) return -1;
     for (u = 0; u < unit_count; u++) {
         if (units[u].map == (stage->tex_map & 7) && units[u].coord == (stage->tex_coord & 7)) return u;
     }
@@ -1294,10 +1685,11 @@ static void commit(Environment *e)
         tev_known |= 1u << k;
     }
     tev_units = units_read;
-    if (!grouped || emitted_buffer_mask != e->buffer_mask) {
+    if (!grouped || emitted_buffer_mask != (e->buffer_mask[0] | e->buffer_mask[1] << 4)) {
         change_state();
-        C3D_TexEnvBufUpdate(C3D_Both, e->buffer_mask);
-        emitted_buffer_mask = e->buffer_mask;
+        C3D_TexEnvBufUpdate(C3D_RGB, e->buffer_mask[0]);
+        C3D_TexEnvBufUpdate(C3D_Alpha, e->buffer_mask[1]);
+        emitted_buffer_mask = e->buffer_mask[0] | e->buffer_mask[1] << 4;
     }
     if (!grouped || (reads_buffer && (!buffer_color_known || emitted_buffer_color != prev))) {
         change_state();
@@ -1315,11 +1707,12 @@ typedef struct TevInput {
     uint8_t ras, konst_color, konst_alpha;
 } TevInput;
 
-static struct {
+static struct TevCache {
     TevInput stage[16];
     int regs[4][4], konst[4][4];
     unsigned count;
-} tev_input;
+} tev_slots[2], *tev_cache = &tev_slots[0];
+#define tev_input (*tev_cache)
 
 static int tev_changed(const GfxState *state, const TevInput *stages)
 {
@@ -1335,87 +1728,174 @@ static int tev_changed(const GfxState *state, const TevInput *stages)
     return 1;
 }
 
-static void environment(const GfxState *state)
+/* The environment of a state: of the registers' (slot 0, `tev` the registers from 0xC0 on) or of an NM_STATE's (slot
+ * 1, its stage's two words). Each slot keeps its inputs and plan, so draws that go from one to the other commit the
+ * plan again without making it again. */
+static Environment env_slots[2];
+static int env_committed = -1, env_ras[2];
+
+/* A stage whose alpha leaves APREV as it is. */
+static int alpha_passes(const GfxStage *s)
 {
-    static Environment e;
+    return s->alpha_in[0] == 7 && s->alpha_in[1] == 7 && s->alpha_in[2] == 7 && s->alpha_in[3] == 0 &&
+           s->alpha_bias == 0 && s->alpha_op == 0 && s->alpha_scale == 0 && (s->alpha_dest & 3) == 0;
+}
+
+/* A stage whose colour is twice one input that is not a register, into C0, C1 or C2. */
+static int doubles(const GfxStage *s)
+{
+    return s->color_in[0] >= 8 && s->color_in[1] == 15 && s->color_in[2] == 15 && s->color_in[3] == 15 &&
+           s->color_bias == 0 && s->color_op == 0 && s->color_scale == 1 && (s->color_dest & 3) != 0;
+}
+
+/* Whether stages from `from` on read register r (1 to 3) before writing it again. */
+static int read_later(const GfxStage *stage, unsigned from, unsigned count, unsigned r)
+{
+    unsigned i, k;
+
+    for (i = from; i < count; i++) {
+        const GfxStage *s = &stage[i];
+        for (k = 0; k < 4; k++) {
+            if ((s->color_in[k] & ~1u) == 2 * r || (s->alpha_in[k] & 7) == r) return 1;
+        }
+        if ((s->color_dest & 3) == r && (s->alpha_dest & 3) == r) return 0;
+    }
+    return 0;
+}
+
+/* The console's stages as planned. The overbright idiom of the battles' models: Cj = 2x not clamped, Cm = 2x clamped,
+ * then Cn = Cj - Cm, the part of 2x past 1 (added to PREV after). The PICA clamps every stage to 1, so Cj would be Cm
+ * and the part 0: the three stages are planned as one, Cn = 2 (x - 1/2) clamped (a half of 128/255). */
+static unsigned rewrite_stages(const GfxState *state, GfxStage *out)
+{
+    unsigned i, n = 0, count = state->stage_count;
+
+    for (i = 0; i < count; i++) {
+        const GfxStage *a = &state->stage[i], *b = a + 1, *c = a + 2;
+        if (i + 2 < count && doubles(a) && doubles(b) && a->color_in[0] == b->color_in[0] && !a->color_clamp &&
+            b->color_clamp && (a->color_dest & 3) != (b->color_dest & 3) && a->ras_channel == b->ras_channel &&
+            a->tex_enable == b->tex_enable && a->tex_map == b->tex_map && a->tex_coord == b->tex_coord &&
+            !memcmp(a->ras_swap, b->ras_swap, 4) && !memcmp(a->tex_swap, b->tex_swap, 4) &&
+            c->color_in[0] == 2 * (b->color_dest & 3) && c->color_in[1] == 15 && c->color_in[2] == 15 &&
+            c->color_in[3] == 2 * (a->color_dest & 3) && c->color_op == 1 && c->color_bias == 0 &&
+            c->color_scale == 0 && alpha_passes(a) && alpha_passes(b) && alpha_passes(c) &&
+            !read_later(state->stage, i + 3, count, b->color_dest & 3) &&
+            ((a->color_dest & 3) == (c->color_dest & 3) || !read_later(state->stage, i + 3, count, a->color_dest & 3))) {
+            GfxStage t = *a;
+            t.color_in[0] = 13, t.color_in[1] = 15, t.color_in[2] = 15, t.color_in[3] = a->color_in[0];
+            t.color_op = 1, t.color_clamp = 1, t.color_dest = c->color_dest;
+            out[n++] = t;
+            excess_idioms++;
+            i += 2;
+            continue;
+        }
+        out[n++] = *a;
+    }
+    return n;
+}
+
+static void environment(const GfxState *state, const uint32_t *tev, int slot)
+{
+    static GfxStage stage_slots[2][16];
+    Environment *ep = &env_slots[slot];
+    GfxStage *stages = stage_slots[slot];
     UnitBinding bound[UNITS];
     TevInput input[16] = {0};
-    unsigned i;
+    unsigned i, count;
     int k, side;
 
+    tev_cache = &tev_slots[slot];
     find_units(state, bound);
     for (i = 0; i < state->stage_count; i++) {
         const GfxStage *stage = &state->stage[i];
-        input[i].color = gfx.bp[0xC0 + 2 * i] & 0xF7FFFF;
-        input[i].alpha = gfx.bp[0xC1 + 2 * i] & 0xF7FFF0;
-        input[i].unit = unit_of(stage);
+        input[i].color = tev[2 * i] & 0xF7FFFF;
+        input[i].alpha = tev[2 * i + 1] & 0xF7FFF0;
+        input[i].unit = unit_of(state, stage);
         input[i].ras = stage->ras_channel;
         input[i].konst_color = stage->konst_color;
         input[i].konst_alpha = stage->konst_alpha;
     }
     if (!tev_changed(state, input)) {
+        if (env_committed != slot) {
+            commit(ep);
+            env_committed = slot;
+        }
+        ras_channel = env_ras[slot];
         bind_units(bound, tev_units);
         return;
     }
-    memset(&e, 0, sizeof e);
-    for (k = 0; k < 4; k++) e.written_by[k] = -1;
+    memset(ep, 0, sizeof *ep);
+    for (k = 0; k < 4; k++) ep->written_by[0][k] = ep->written_by[1][k] = -1;
+    ep->captured[0] = ep->captured[1] = -1;
+    count = rewrite_stages(state, stages);
     ras_channel = 0;
-    for (i = 0; i < state->stage_count; i++) {
-        if (state->stage[i].ras_channel < 2) {
-            ras_channel = state->stage[i].ras_channel;
+    for (i = 0; i < count; i++) {
+        if (stages[i].ras_channel < 2) {
+            ras_channel = stages[i].ras_channel;
             break;
         }
     }
-    for (i = 0; i < state->stage_count; i++) {
+    for (i = 0; i < count; i++) {
         Plan plan[2];
-        int steps, base = e.count;
-        e.stage = &state->stage[i];
-        e.index = (int)i;
-        e.unit = input[i].unit;
-        plan_side(&e, 0, &plan[0]);
-        plan_side(&e, 1, &plan[1]);
+        int steps, base = ep->count;
+        ep->stage = &stages[i];
+        ep->index = (int)i;
+        ep->base = base;
+        ep->unit = unit_of(state, &stages[i]);
+        plan_side(ep, 0, &plan[0]);
+        plan_side(ep, 1, &plan[1]);
         steps = plan[0].steps > plan[1].steps ? plan[0].steps : plan[1].steps;
         if (base + steps > PICA_STAGES) {
             too_many_stages++;
             break;
         }
-        if (steps == 2 && base > 0 && base - 1 < 4) e.buffer_mask |= 1 << (base - 1);
         for (k = 0; k < steps; k++) {
-            Combiner *cb = &e.combiner[base + k];
+            Combiner *cb = &ep->combiner[base + k];
             for (side = 0; side < 2; side++) {
                 int n = k - (steps - plan[side].steps), j;
-                if (n < 0) { /* this side is done in the last stage: the previous result goes through */
-                    resolve(&e, side, CODE(K_PREV, side), 0, 0, base + k, &cb->source[side][0], &cb->operand[side][0]);
-                    cb->source[side][1] = cb->source[side][2] = GPU_PREVIOUS;
+                if (n < 0) { /* this side is done in the last stage: anything goes through (nothing reads it) */
+                    cb->source[side][0] = cb->source[side][1] = cb->source[side][2] = GPU_PREVIOUS;
+                    cb->operand[side][0] = side ? GPU_TEVOP_A_SRC_ALPHA : GPU_TEVOP_RGB_SRC_COLOR;
                     cb->operand[side][1] = cb->operand[side][2] = 0;
                     cb->func[side] = GPU_REPLACE;
                     cb->scale[side] = GPU_TEVSCALE_1;
                     continue;
                 }
                 for (j = 0; j < 3; j++) {
-                    resolve(&e, side, plan[side].step[n].code[j], plan[side].step[n].invert[j], k > 0, base + k,
+                    resolve(ep, side, plan[side].step[n].code[j], plan[side].step[n].invert[j], k > 0, base + k,
                             &cb->source[side][j], &cb->operand[side][j]);
                 }
                 cb->func[side] = plan[side].step[n].func;
                 cb->scale[side] = n == plan[side].steps - 1 ? (GPU_TEVSCALE)plan[side].scale : GPU_TEVSCALE_1;
             }
         }
-        e.count = base + steps;
-        e.written_by[e.stage->color_dest & 3] = (int)i;
-        e.written_by[e.stage->alpha_dest & 3] = (int)i;
-        e.written_by[0] = -1; /* PREV is the previous result, whoever wrote it */
+        ep->count = base + steps;
+        for (side = 0; side < 2; side++) {
+            int dest = (side ? ep->stage->alpha_dest : ep->stage->color_dest) & 3;
+            if (dest == 0) {
+                ep->prev_at[side] = AT_PREVIOUS;
+                continue;
+            }
+            ep->written_by[side][dest] = (int)i;
+            if (ep->prev_at[side] == AT_PREVIOUS) { /* PREV is the output of the PICA stage before: keep it */
+                if (capture(ep, side, base - 1)) ep->prev_at[side] = AT_BUFFER;
+                else ep->prev_at[side] = AT_LOST, prevs_lost++;
+            }
+        }
     }
-    if (e.count == 0) { /* no stage: the vertex colour */
-        Combiner *cb = &e.combiner[0];
+    if (ep->count == 0) { /* no stage: the vertex colour */
+        Combiner *cb = &ep->combiner[0];
         for (side = 0; side < 2; side++) {
             cb->source[side][0] = cb->source[side][1] = cb->source[side][2] = GPU_PRIMARY_COLOR;
             cb->func[side] = GPU_REPLACE;
             cb->scale[side] = GPU_TEVSCALE_1;
         }
         cb->operand[0][0] = GPU_TEVOP_RGB_SRC_COLOR;
-        e.count = 1;
+        ep->count = 1;
     }
-    commit(&e);
+    commit(ep);
+    env_committed = slot;
+    env_ras[slot] = ras_channel;
     bind_units(bound, tev_units);
 }
 
@@ -1432,27 +1912,20 @@ static void plain_environment(void)
     e.combiner[0].scale[0] = e.combiner[0].scale[1] = GPU_TEVSCALE_1;
     e.count = 1;
     commit(&e);
-    tev_input.count = 0;
+    tev_slots[0].count = tev_slots[1].count = 0;
+    env_committed = -1;
     unit_count = 0;
     unit_coords = 0;
     ras_channel = 0;
 }
 
+static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int planned);
+static void set_fog(const GfxState *state, const Environment *e); /* the fog, below the transform */
+
 static void apply_state(void)
 {
-    static const GPU_LOGICOP logic[16] = {
-        GPU_LOGICOP_CLEAR, GPU_LOGICOP_AND, GPU_LOGICOP_AND_REVERSE, GPU_LOGICOP_COPY,
-        GPU_LOGICOP_AND_INVERTED, GPU_LOGICOP_NOOP, GPU_LOGICOP_XOR, GPU_LOGICOP_OR,
-        GPU_LOGICOP_NOR, GPU_LOGICOP_EQUIV, GPU_LOGICOP_INVERT, GPU_LOGICOP_OR_REVERSE,
-        GPU_LOGICOP_COPY_INVERTED, GPU_LOGICOP_OR_INVERTED, GPU_LOGICOP_NAND, GPU_LOGICOP_SET};
-    const GfxState *state = &gfx_state;
-    const uint32_t *viewport = &gfx.xf_register[0x1A];
-    unsigned mask = 0;
     int prepare_raster = !grouped || prepared_bp != gfx.bp_clock || prepared_floor != gfx.xf_floor ||
-                         prepared_frame != frames || state->epoch != gfx.texture_epoch;
-    GPU_TESTFUNC depth;
-    GPU_BLENDFACTOR source = GPU_ONE, dest = GPU_ZERO;
-    GPU_BLENDEQUATION equation = GPU_BLEND_ADD;
+                         prepared_frame != frames || gfx_state.epoch != gfx.texture_epoch;
 
     if (!grouped) gfx_gl_flush();
     if (prepare_raster) {
@@ -1463,9 +1936,29 @@ static void apply_state(void)
     } else {
         gfx.state_changed = 0;
     }
+    lit_xf = gfx.xf_register;
+    apply_with(&gfx_state, &gfx.bp[0xC0], 0, prepare_raster);
+    pica_native = 0;
+}
+
+/* A prepared state onto the PICA, its environment's inputs `tev` (slot: environment); `planned`: the state was prepared
+ * again, its environment must be looked at. */
+static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int planned)
+{
+    static const GPU_LOGICOP logic[16] = {
+        GPU_LOGICOP_CLEAR, GPU_LOGICOP_AND, GPU_LOGICOP_AND_REVERSE, GPU_LOGICOP_COPY,
+        GPU_LOGICOP_AND_INVERTED, GPU_LOGICOP_NOOP, GPU_LOGICOP_XOR, GPU_LOGICOP_OR,
+        GPU_LOGICOP_NOR, GPU_LOGICOP_EQUIV, GPU_LOGICOP_INVERT, GPU_LOGICOP_OR_REVERSE,
+        GPU_LOGICOP_COPY_INVERTED, GPU_LOGICOP_OR_INVERTED, GPU_LOGICOP_NAND, GPU_LOGICOP_SET};
+    const uint32_t *viewport = &gfx.xf_register[0x1A];
+    unsigned mask = 0;
+    GPU_TESTFUNC depth;
+    GPU_BLENDFACTOR source = GPU_ONE, dest = GPU_ZERO;
+    GPU_BLENDEQUATION equation = GPU_BLEND_ADD;
+
     set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]), gfx_float(viewport[3]) - (float)state->offset_x,
                    gfx_float(viewport[4]) - (float)state->offset_y, gfx_float(viewport[2]), gfx_float(viewport[5]));
-    if (prepare_raster || !tev_input.count || unit_retry) environment(state);
+    if (planned || !tev_slots[slot].count || unit_retry || env_committed != slot) environment(state, tev, slot);
     set_transform();
 
     if (state->logic >= 0) {
@@ -1511,6 +2004,7 @@ static void apply_state(void)
         int counter_clockwise = ((state->cull == 1) != mirrored) != (cull_setting < 0);
         set_cull(counter_clockwise ? GPU_CULL_FRONT_CCW : GPU_CULL_BACK_CCW);
     }
+    set_fog(state, &env_slots[slot]);
 }
 
 /* -- the transform on the PICA ---------------------------------------------------------------------- */
@@ -1525,7 +2019,7 @@ static void apply_state(void)
 static int gpu_transform = 1;  /* SOAL_PICA_TRANSFORM */
 static int gpu_ok;             /* the state's lighting is one the shader does */
 static int final_at, m_at[3], n_at[3], lpos_at, ldir_at, lcol_at, latt_at, matreg_at, ambreg_at, matsel_at,
-           ambsel_at, litmask_at, dsel_at, spot_at, lights_at, anylight_at;
+           ambsel_at, litmask_at, dsel_at, lights_at, anylight_at;
 static uint32_t lighting_control, lights_checked;
 static uint32_t light_clock[LIGHTS];
 static uint8_t light_source[LIGHTS], light_attenuated[LIGHTS];
@@ -1763,8 +2257,8 @@ static void set_final_projection(void)
  * the type) times the PICA's (set_projection) takes view space to the PICA's clip space. */
 static void set_transform(void)
 {
-    unsigned channel = (unsigned)ras_channel, channels = gfx.xf_register[0x09] & 3, mask = 0, light;
-    uint32_t color = gfx.xf_register[0x0E + channel], alpha = gfx.xf_register[0x10 + channel];
+    unsigned channel = (unsigned)ras_channel, channels = lit_xf[0x09] & 3, mask = 0, light;
+    uint32_t color = lit_xf[0x0E + channel], alpha = lit_xf[0x10 + channel];
     int color_lit = channel < channels && (color & 2), alpha_lit = channel < channels && (alpha & 2), u, count = 0;
     float material[4], ambient[4], fn;
     unsigned layout;
@@ -1778,7 +2272,7 @@ static void set_transform(void)
     for (light = 0; light < 8; light++) count += (int)(mask >> light & 1);
     if (count > LIGHTS) return;
     for (u = 0; u < unit_count; u++) { /* coordinates made from a lit colour: the CPU's */
-        unsigned type = gfx.xf_register[0x40 + units[u].coord] >> 4 & 7;
+        unsigned type = lit_xf[0x40 + units[u].coord] >> 4 & 7;
         if (type == 2 || type == 3) return;
     }
 
@@ -1787,8 +2281,8 @@ static void set_transform(void)
         int mat_rgb = 1, mat_a = 1, amb_rgb = 0, amb_a = 0, k;
         int lit_rgb = color_lit && pica_debug != 1, lit_a = alpha_lit && pica_debug != 1;
         if (channel < channels) {
-            unpack(gfx.xf_register[0x0C + channel], material);
-            unpack(gfx.xf_register[0x0A + channel], ambient);
+            unpack(lit_xf[0x0C + channel], material);
+            unpack(lit_xf[0x0A + channel], ambient);
             mat_rgb = (color & 1) != 0, mat_a = (alpha & 1) != 0;
             amb_rgb = (color & 0x40) != 0, amb_a = (alpha & 0x40) != 0;
         } else {
@@ -1815,8 +2309,8 @@ static void set_transform(void)
         uniform_row(litmask_at, lit_rgb, lit_rgb, lit_rgb, lit_a, 0);
     }
     fn = (float)(lighting_control >> 7 & 3);
-    uniform_row(dsel_at, fn == 1.0f || fn == 3.0f, fn == 2.0f, fn == 0.0f, 0, 0);
-    uniform_row(spot_at, (lighting_control >> 9 & 1) && (lighting_control >> 10 & 1), 0, 0, 0, 0);
+    uniform_row(dsel_at, fn == 1.0f || fn == 3.0f, fn == 2.0f, fn == 0.0f,
+                (lighting_control >> 9 & 1) && (lighting_control >> 10 & 1), 0);
     if (check) {
         int k;
         for (k = 0; k < 4; k++) {
@@ -1835,13 +2329,159 @@ static void set_transform(void)
     gpu_ok = 1;
 }
 
+/* -- fog ------------------------------------------------------------------------------------------------------ */
+
+/* The console's fog (GXSetFog; gfx_raster.c fog() does it in software): the amount before its curve is e - c clamped to
+ * 0..1, with e = a 2^24 / (magnitude - (depth >> shift)), or a depth / 2^24 for the orthographic kind. Here the shader
+ * gives each vertex that amount in the coordinates of a ramp texture of the curve (256 texels, linear, clamped at its
+ * edges), unit 2 samples it, and a combiner stage after the environment's mixes the colour with the fog's by it (the
+ * alpha left as it was). The console's depth is -z / w of the PICA's clip space, and under the console's projection z
+ * and w are affine in view space, z = alpha w + beta when it is a perspective one (w = 1 for an orthographic one); so e
+ * is a ratio of two affine functions of z alone, whose coefficients are made here in double precision: far away the
+ * denominator is a small difference, which the PICA's 24-bit floats would lose. The shader makes it per vertex and the
+ * PICA interpolates it, so within a triangle long in depth it is not the console's per-pixel value. Draws whose
+ * environment takes all three units or all six stages go without fog (counted). SOAL_PICA_FOG=0 turns it off. (A
+ * first form stopped the console at its first fogged draw: see the shader's note on the coordinate's clamp.) */
+static int fog_setting = 1, fog_at = -1, fogon_at = -1, fog_bool;
+static C3D_Tex fog_ramp[8];
+static int8_t fog_ramp_made[8]; /* 1 made, -1 could not be */
+static uint32_t fog_draws, fog_missed;
+
+/* The curve of fog type t (GX_FOG_LIN 2, EXP 4, EXP2 5, REVEXP 6, REVEXP2 7; the others are taken as linear). */
+static int fog_curve(int type)
+{
+    return type >= 4 ? type & 7 : 2;
+}
+
+static void fog_init(void)
+{
+    static const int curves[5] = {2, 4, 5, 6, 7};
+    int c, i;
+
+    fog_setting = port_setting_number("SOAL_PICA_FOG", 1) != 0;
+    if (fogon_at >= 0) C3D_BoolUnifSet(GPU_VERTEX_SHADER, fogon_at, false);
+    fog_bool = 0;
+    if (!fog_setting || fog_at < 0 || fogon_at < 0) {
+        fog_setting = 0;
+        return;
+    }
+    for (c = 0; c < 5; c++) {
+        int type = curves[c];
+        C3D_Tex *t = &fog_ramp[type];
+        uint8_t *d;
+        if (fog_ramp_made[type]) continue;
+        if (!C3D_TexInit(t, 256, 8, GPU_L8)) {
+            fog_ramp_made[type] = -1;
+            continue;
+        }
+        d = (uint8_t *)t->data;
+        for (i = 0; i < 256 * 8; i++) { /* tiles of 8x8 from left to right, each in the PICA's Z order */
+            int j = i & 63, x = (i >> 6) * 8 + ((j & 1) | (j >> 1 & 2) | (j >> 2 & 4));
+            float a = (float)x / 255.0f;
+            switch (type) {
+            case 4: a = 1.0f - powf(2.0f, -8.0f * a); break;
+            case 5: a = 1.0f - powf(2.0f, -8.0f * a * a); break;
+            case 6: a = powf(2.0f, -8.0f * (1.0f - a)); break;
+            case 7: a = powf(2.0f, -8.0f * (1.0f - a) * (1.0f - a)); break;
+            default: break;
+            }
+            d[i] = (uint8_t)(a * 255.0f + 0.5f);
+        }
+        GSPGPU_FlushDataCache(d, 256 * 8);
+        C3D_TexSetFilter(t, GPU_LINEAR, GPU_LINEAR);
+        C3D_TexSetWrap(t, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        fog_ramp_made[type] = 1;
+    }
+}
+
+/* The shader's fog row for the state (q, p, s, r: the ramp's coordinate is (p + q z) / (r + s z)); 0 when there is none. */
+static int fog_row(const GfxState *state, float row[4])
+{
+    const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
+    double sz = gfx_float(viewport[2]) / 16777216.0, oz = gfx_float(viewport[5]) / 16777216.0;
+    double p4 = gfx_float(p[4]), p5 = gfx_float(p[5]), a = state->fog_a, offset;
+    double alpha = sz * p4 - oz, beta = -sz * p5, num[2], den[2]; /* constant, z */
+    int perspective = !(p[6] & 1);
+
+    if (perspective && alpha == 0.0) return 0;
+    if (!state->fog_orthographic) {
+        double m = (double)state->fog_magnitude / 16777216.0, k = ldexp(1.0, -state->fog_shift);
+        if (perspective) { /* a / (m - k Z), Z = -z alpha / (z - beta) */
+            num[0] = -a * beta, num[1] = a;
+            den[0] = -m * beta, den[1] = m + k * alpha;
+        } else { /* Z = -z */
+            num[0] = a, num[1] = 0.0;
+            den[0] = m, den[1] = k;
+        }
+    } else if (perspective) { /* a Z */
+        num[0] = 0.0, num[1] = -a * alpha;
+        den[0] = -beta, den[1] = 1.0;
+    } else {
+        num[0] = 0.0, num[1] = -a;
+        den[0] = 1.0, den[1] = 0.0;
+    }
+    /* (e - c) 255/256 + 1/512: texel i of the ramp holds the curve at i / 255 */
+    offset = (0.5 - 255.0 * (double)state->fog_c) / 256.0;
+    row[0] = (float)(num[1] * 255.0 / 256.0 + offset * den[1]);
+    row[1] = (float)(num[0] * 255.0 / 256.0 + offset * den[0]);
+    row[2] = (float)den[1];
+    row[3] = (float)den[0];
+    return 1;
+}
+
+/* After apply_with's environment (e, committed) and units: the fog's stage after the environment's last, unit 2 and the
+ * shader's row, or that stage left to pass its input through. */
+static void set_fog(const GfxState *state, const Environment *e)
+{
+    int k = e->count, on = 0, curve = fog_curve(state->fog_type);
+    float row[4];
+
+    if (fog_setting && state->fog_type) {
+        fog_draws++;
+        if (unit_count < UNITS && k < PICA_STAGES && fog_ramp_made[curve] > 0 && fog_row(state, row)) on = 1;
+        else fog_missed++;
+    }
+    if (k < PICA_STAGES) {
+        C3D_TexEnv env = {0};
+        C3D_TexEnvInit(&env);
+        if (on) {
+            C3D_TexEnvSrc(&env, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_TEXTURE2);
+            C3D_TexEnvFunc(&env, C3D_RGB, GPU_INTERPOLATE);
+            C3D_TexEnvColor(&env, GFX_RGBA(state->fog_color[0], state->fog_color[1], state->fog_color[2], 255));
+        } else if (grouped) {
+            C3D_TexEnvColor(&env, 0); /* as commit leaves a stage past the environment's */
+        }
+        if (!grouped || !(tev_known >> k & 1) || memcmp(&emitted_tev[k], &env, sizeof env)) {
+            change_state();
+            *C3D_GetTexEnv(k) = emitted_tev[k] = env;
+            tev_known |= 1u << k;
+        }
+    }
+    if (on) {
+        uint32_t mark = 0xFFFFFF00u | (uint32_t)curve; /* no texture's upload number */
+        if (!grouped || !(unit_known >> 2 & 1) || unit_upload[2] != mark) {
+            change_state();
+            unit_known |= 1u << 2;
+            unit_upload[2] = mark;
+            unit_texture[2] = fog_ramp[curve];
+            C3D_TexBind(2, &unit_texture[2]);
+        }
+        uniform_row(fog_at, row[0], row[1], row[2], row[3], 0);
+    }
+    if (fog_bool != on) {
+        change_state();
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER, fogon_at, on != 0);
+        fog_bool = on;
+    }
+}
+
 static void prepare_pica(void)
 {
     int changed;
     uint32_t light_stamp;
 
     if (!in_frame) begin_frame();
-    changed = gfx.state_changed || prepared_bp != gfx.bp_clock || gfx_state.epoch != gfx.texture_epoch;
+    changed = gfx.state_changed || prepared_bp != gfx.bp_clock || gfx_state.epoch != gfx.texture_epoch || pica_native;
     light_stamp = gfx.xf_light_stamp > gfx.xf_floor ? gfx.xf_light_stamp : gfx.xf_floor;
     if (!changed && !(gpu_ok && light_stamp != lights_checked && light_mask(lighting_control))) return;
 
@@ -1968,11 +2608,12 @@ void gfx_gl_flush(void)
     if (mesh_bound) bind_window();
     pica_time_push(PORT_TIME_VERTICES);
     if (index_used != batch_index) {
-        C3D_DrawElements(GPU_TRIANGLES, (int)(index_used - batch_index), C3D_UNSIGNED_SHORT, indices + batch_index);
+        EYE_DRAW(C3D_DrawElements(GPU_TRIANGLES, (int)(index_used - batch_index), C3D_UNSIGNED_SHORT,
+                                  indices + batch_index));
         gfx.triangles += (index_used - batch_index) / 3;
         batch_index = index_used;
     } else {
-        C3D_DrawArrays(GPU_TRIANGLES, (int)(batch_start - window), (int)(vertex_used - batch_start));
+        EYE_DRAW(C3D_DrawArrays(GPU_TRIANGLES, (int)(batch_start - window), (int)(vertex_used - batch_start)));
         gfx.triangles += (vertex_used - batch_start) / 3;
     }
     pica_time_pop();
@@ -2007,8 +2648,7 @@ static void put_in(const GfxVertex *v, int slot)
         if (u < unit_count) {
             const float *coord = v->tex[units[u].coord];
             float q = coord[2] != 0.0f ? coord[2] : 1.0f;
-            out->st[u][0] = coord[0] / q * units[u].scale[0];
-            out->st[u][1] = 1.0f - coord[1] / q * units[u].scale[1]; /* the PICA's rows go from the bottom up */
+            UNIT_ST(out->st[u], &units[u], coord[0] / q, coord[1] / q);
         } else {
             out->st[u][0] = out->st[u][1] = 0.0f;
         }
@@ -2314,8 +2954,7 @@ static void fast_vertex(PicaVertex *out, const FastLayout *fast, const uint8_t *
             s = x, t = y;
         }
         if (q != 0.0f && q != 1.0f) s /= q, t /= q;
-        out->st[i][0] = s * units[i].scale[0];
-        out->st[i][1] = 1.0f - t * units[i].scale[1];
+        UNIT_ST(out->st[i], &units[i], s, t);
     }
     for (; i < UNITS; i++) out->st[i][0] = out->st[i][1] = 0.0f;
 }
@@ -2488,11 +3127,17 @@ typedef struct KeptVertex {
     float st[2];
 } KeptVertex;
 
+/* The same with the vertex's colour (a batch with colours: fn_80287C14's models), 0..255 as the shader takes it. */
+typedef struct KeptColourVertex {
+    KeptVertex v;
+    uint8_t color[4];
+} KeptColourVertex;
+
 typedef struct KeptMesh {
     const NmBatch *batch;
     uint32_t serial, bytes, frame;
     unsigned bones; /* its largest bone + 1 */
-    KeptVertex *data;
+    void *data;     /* KeptVertex, or KeptColourVertex when the batch has colours */
     struct KeptMesh *next;
 } KeptMesh;
 
@@ -2570,8 +3215,8 @@ static void meshes_free_all(void)
 static KeptMesh *mesh_for(const NmBatch *b)
 {
     KeptMesh **at = &mesh_bucket[((uintptr_t)b >> 3 ^ (uintptr_t)b >> 15) & (MESH_BUCKETS - 1)], *m;
-    KeptVertex *data;
-    uint32_t bytes, i, pa;
+    uint8_t *data;
+    uint32_t bytes, i, pa, stride = b->colours ? (uint32_t)sizeof(KeptColourVertex) : (uint32_t)sizeof(KeptVertex);
     unsigned bones = 0;
 
     for (; *at; at = &(*at)->next) {
@@ -2584,7 +3229,7 @@ static KeptMesh *mesh_for(const NmBatch *b)
         break;
     }
     if (b->blended || !b->vertex_count || b->vertex_count > WINDOW_VERTICES) return NULL;
-    bytes = b->vertex_count * (uint32_t)sizeof(KeptVertex);
+    bytes = b->vertex_count * stride;
     while (mesh_bytes + bytes > mesh_limit && mesh_give_up_oldest()) {
     }
     data = mesh_bytes + bytes <= mesh_limit ? linearAlloc(bytes) : NULL;
@@ -2605,7 +3250,8 @@ static KeptMesh *mesh_for(const NmBatch *b)
     }
     for (i = 0; i < b->vertex_count; i++) {
         const NmVertex *v = &b->vertices[i];
-        KeptVertex *o = &data[i];
+        KeptVertex *o = (KeptVertex *)(void *)(data + stride * i);
+        if (b->colours) memcpy(((KeptColourVertex *)(void *)o)->color, b->colours + 4 * i, 4);
         o->position[0] = v->position[0], o->position[1] = v->position[1], o->position[2] = v->position[2];
         o->position[3] = (float)v->bone;
         o->normal[0] = v->normal[0], o->normal[1] = v->normal[1], o->normal[2] = v->normal[2];
@@ -2641,6 +3287,83 @@ static int native_batch(const NmBatch *b, const float *matrices, unsigned bones,
     return done;
 }
 
+/* ninja_native.h: an NM_DRAW made with an NM_STATE's state (NM_NATIVE_STATE), straight onto the PICA
+ * (SOAL_PICA_NATIVE_STATE, default 1; 0: gfx_draw.c puts the state into the registers and the draw takes them). The
+ * registers' prepared state with what NM_STATE gives in its place: one stage (its two words, map 0, coordinate 0,
+ * channel 0), map 0's texture when given, the blend when given, the alpha compare, the culling; its lighting from
+ * the channel's controls and colours it carries. The registers are left alone, so draws of theirs after it apply their
+ * state again (pica_native) without preparing it again. Returns 0 when the shader cannot do it: then that way. */
+static GfxState native_overlay;
+static NmState native_applied;
+
+static int native_state_batch(const NmBatch *b, const float *matrices, unsigned bones, unsigned flags, const NmState *s)
+{
+    uint32_t tev[2], light_stamp;
+    int prepare = !grouped || prepared_bp != gfx.bp_clock || prepared_floor != gfx.xf_floor || prepared_frame != frames ||
+                  gfx_state.epoch != gfx.texture_epoch;
+    /* as apply_state: the registers or the PICA's state changed since (gfx.state_changed), a texture to be bound again */
+    int changed = prepare || gfx.state_changed || unit_retry || !pica_native;
+
+    if (!gpu_transform) return 0;
+    if (!in_frame) begin_frame();
+    port_time_push(gfx.in_list ? PORT_TIME_STATE_LIST : PORT_TIME_STATE);
+    state_emitted = 0;
+    if (prepare) {
+        if (!grouped) gfx_gl_flush();
+        gfx_prepare_state(); /* the registers' state, which the overlay starts from; on the PICA later (pica_native) */
+        prepared_bp = gfx.bp_clock;
+        prepared_floor = gfx.xf_floor;
+        prepared_frame = frames;
+    }
+    gfx.state_changed = 0; /* a draw of the registers' applies theirs again whatever changed (pica_native) */
+    if (changed || memcmp(&native_applied, s, sizeof *s)) {
+        GfxState *o = &native_overlay;
+        unsigned k, given = s->given & NM_GIVEN_TEXTURE;
+        uint32_t image = given ? s->image0 : gfx.bp[0x88];
+        memcpy(o, &gfx_state, sizeof *o);
+        o->stage_count = 1;
+        o->cull = s->cull & 3u;
+        tev[0] = s->tevc & 0xFFFFFF;
+        tev[1] = (gfx.bp[0xC1] & 0xF) | (s->teva & 0xFFFFF0);
+        gfx_decode_stage(&o->stage[0], 0, tev[0], tev[1], 0x40, gfx.bp[0xF6]);
+        for (k = 0; k < 8; k++) o->map[k].texture = NULL;
+        gfx_decode_binding(&o->map[0], given ? s->mode0 : gfx.bp[0x80], image, given ? s->image3 : gfx.bp[0x94],
+                           given && s->ci ? s->tlut : gfx.bp[0x98]);
+        gfx_decode_lod(&o->map[0], given ? s->mode0 : gfx.bp[0x80], given ? s->mode1 : gfx.bp[0x84]);
+        o->coords_used = 1;
+        o->coord_scale[0][0] = (float)((image & 0x3FF) + 1);
+        o->coord_scale[0][1] = (float)((image >> 10 & 0x3FF) + 1);
+        gfx_decode_blend(o, s->given & NM_GIVEN_BLEND ? (gfx.bp[0x41] & ~NM_CMODE0_MASK) | (s->cmode0 & NM_CMODE0_MASK)
+                                                      : gfx.bp[0x41]);
+        gfx_decode_compare(o, s->alpha_compare);
+        o->depth_early = s->z_before & 1;
+        o->epoch = gfx.texture_epoch;
+        /* a channel, its controls and colours; coordinate 0 from TEX0, post-transform GX_PTIDENTITY (125) */
+        native_xf[0x09] = 1;
+        native_xf[0x0A] = s->ambient;
+        native_xf[0x0C] = s->material;
+        native_xf[0x0E] = s->chan_color;
+        native_xf[0x10] = s->chan_alpha;
+        native_xf[0x0F] = native_xf[0x11] = 1u << 10;
+        native_xf[0x12] = gfx.xf_register[0x12];
+        native_xf[0x3F] = 1;
+        native_xf[0x40] = 5u << 7;
+        native_xf[0x50] = 125 - 64;
+        lit_xf = native_xf;
+        apply_with(o, tev, 1, 1);
+        native_applied = *s;
+        pica_native = 1;
+    }
+    light_stamp = gfx.xf_light_stamp > gfx.xf_floor ? gfx.xf_light_stamp : gfx.xf_floor;
+    if (gpu_ok && light_stamp != lights_checked && light_mask(lighting_control)) upload_lights();
+    if (state_emitted) port_count(PORT_COUNT_STATES, 1);
+    port_time_pop();
+    if (!gpu_ok) return 0;
+    look();
+    gpu_draws++;
+    return native_batch(b, matrices, bones, flags);
+}
+
 static int native_batch_timed(const NmBatch *b, const float *matrices, unsigned bones, unsigned flags)
 {
     FastGenerator gen[UNITS];
@@ -2654,12 +3377,13 @@ static int native_batch_timed(const NmBatch *b, const float *matrices, unsigned 
     memset(gen, 0, sizeof gen);
     for (u = 0; u < (unsigned)unit_count; u++) {
         unsigned coord = (unsigned)units[u].coord;
-        uint32_t info = gfx.xf_register[0x40 + coord], post = gfx.xf_register[0x50 + coord];
+        uint32_t info = lit_xf[0x40 + coord], post = lit_xf[0x50 + coord];
         unsigned type = info >> 4 & 7, row = info >> 7 & 31;
-        if (coord >= (gfx.xf_register[0x3F] & 15) || type == 2 || type == 3 || row != 5) return 0;
-        gen[u].matrix = &gfx.xf_memory[default_matrix(1 + coord) * 4];
+        if (coord >= (lit_xf[0x3F] & 15) || type == 2 || type == 3 || row != 5) return 0;
+        /* NM_STATE's coordinate: TEX0 by GX_IDENTITY (60) */
+        gen[u].matrix = &gfx.xf_memory[(lit_xf == native_xf ? 60 : default_matrix(1 + coord)) * 4];
         gen[u].output_stq = (info >> 1 & 1) != 0;
-        if (gfx.xf_register[0x12] & 1) {
+        if (lit_xf[0x12] & 1) {
             gen[u].post = &gfx.xf_memory[0x500 + (post & 63) * 4];
             gen[u].normalize = (post >> 8 & 1) != 0;
         }
@@ -2719,7 +3443,12 @@ static int native_batch_timed(const NmBatch *b, const float *matrices, unsigned 
             o->normal[0] = d[0], o->normal[1] = d[1], o->normal[2] = d[2];
         }
         o->normal[3] = 1.0f;
-        o->color[0] = o->color[1] = o->color[2] = o->color[3] = 255.0f;
+        if (b->colours) {
+            const uint8_t *c = b->colours + 4 * i;
+            o->color[0] = c[0], o->color[1] = c[1], o->color[2] = c[2], o->color[3] = c[3];
+        } else {
+            o->color[0] = o->color[1] = o->color[2] = o->color[3] = 255.0f;
+        }
         for (u = 0; u < (unsigned)unit_count; u++) {
             const FastGenerator *g = &gen[u];
             const uint32_t *mm = g->matrix;
@@ -2738,8 +3467,7 @@ static int native_batch_timed(const NmBatch *b, const float *matrices, unsigned 
                 s = x, tt = y;
             }
             if (q != 0.0f && q != 1.0f) s /= q, tt /= q;
-            o->st[u][0] = s * units[u].scale[0];
-            o->st[u][1] = 1.0f - tt * units[u].scale[1];
+            UNIT_ST(o->st[u], &units[u], s, tt);
         }
         for (; u < UNITS; u++) o->st[u][0] = o->st[u][1] = 0.0f;
     }
@@ -2823,11 +3551,12 @@ static int kept_batch(const NmBatch *b, const float *matrices, unsigned bones, u
     for (j = 0; j < bones; j++) slot_owner[j] = 0;
     batch_slots = (1u << slot_count) - 1;
     /* As native_batch_timed: s = m0 u + m1 v + m2 + m3, t = m4 u + m5 v + m6 + m7, q 1; through the post-transform
-     * rows p (q stays 1), x = p0 s + p1 t + p2 + p3, y = p4 s + p5 t + p6 + p7; then scale x and 1 - scale y. */
+     * rows p (q stays 1), x = p0 s + p1 t + p2 + p3, y = p4 s + p5 t + p6 + p7; then the unit's st rows over (x, y, 1). */
     for (u = 0; u < UNITS; u++) {
         if (u < (unsigned)unit_count) {
             const uint32_t *mm = gen[u].matrix, *pp = gen[u].post;
-            float s0 = units[u].scale[0], s1 = units[u].scale[1], au, av, ac, bu, bv, bc;
+            const float(*st)[3] = units[u].st;
+            float au, av, ac, bu, bv, bc;
             float m0 = gfx_float(mm[0]), m1 = gfx_float(mm[1]), cs = gfx_float(mm[2]) + gfx_float(mm[3]);
             float m4 = gfx_float(mm[4]), m5 = gfx_float(mm[5]), ct = gfx_float(mm[6]) + gfx_float(mm[7]);
             if (pp) {
@@ -2837,22 +3566,30 @@ static int kept_batch(const NmBatch *b, const float *matrices, unsigned bones, u
             } else {
                 au = m0, av = m1, ac = cs, bu = m4, bv = m5, bc = ct;
             }
-            uniform_row(texgen_at + 2 * (int)u, s0 * au, s0 * av, 0.0f, s0 * ac, 1);
-            uniform_row(texgen_at + 2 * (int)u + 1, -s1 * bu, -s1 * bv, 0.0f, 1.0f - s1 * bc, 1);
+            uniform_row(texgen_at + 2 * (int)u, st[0][0] * au + st[0][1] * bu, st[0][0] * av + st[0][1] * bv, 0.0f,
+                        st[0][0] * ac + st[0][1] * bc + st[0][2], 1);
+            uniform_row(texgen_at + 2 * (int)u + 1, st[1][0] * au + st[1][1] * bu, st[1][0] * av + st[1][1] * bv, 0.0f,
+                        st[1][0] * ac + st[1][1] * bc + st[1][2], 1);
         } else {
             uniform_row(texgen_at + 2 * (int)u, 0.0f, 0.0f, 0.0f, 0.0f, 1);
             uniform_row(texgen_at + 2 * (int)u + 1, 0.0f, 0.0f, 0.0f, 0.0f, 1);
         }
     }
-    if (!mesh_bound) {
-        C3D_SetAttrInfo(&mesh_attributes);
-        C3D_FixedAttribSet(mesh_color_attribute, 255.0f, 255.0f, 255.0f, 255.0f);
-        C3D_FixedAttribSet(mesh_coords_attribute, 0.0f, 0.0f, 0.0f, 0.0f);
-        C3D_BoolUnifSet(GPU_VERTEX_SHADER, fromuv_at, true);
-        mesh_bound = 1;
+    if (mesh_bound != (b->colours ? 2 : 1)) {
+        if (b->colours) {
+            C3D_SetAttrInfo(&mesh_colour_attributes);
+            C3D_FixedAttribSet(mesh_colour_coords_attribute, 0.0f, 0.0f, 0.0f, 0.0f);
+        } else {
+            C3D_SetAttrInfo(&mesh_attributes);
+            C3D_FixedAttribSet(mesh_color_attribute, 255.0f, 255.0f, 255.0f, 255.0f);
+            C3D_FixedAttribSet(mesh_coords_attribute, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        if (!mesh_bound) C3D_BoolUnifSet(GPU_VERTEX_SHADER, fromuv_at, true);
+        mesh_bound = b->colours ? 2 : 1;
     }
     BufInfo_Init(&buffers);
-    BufInfo_Add(&buffers, m->data, sizeof(KeptVertex), 3, 0x210);
+    if (b->colours) BufInfo_Add(&buffers, m->data, sizeof(KeptColourVertex), 4, 0x3210);
+    else BufInfo_Add(&buffers, m->data, sizeof(KeptVertex), 3, 0x210);
     C3D_SetBufInfo(&buffers);
     out = indices + index_used;
     in = b->indices;
@@ -2865,7 +3602,7 @@ static int kept_batch(const NmBatch *b, const float *matrices, unsigned bones, u
         }
     }
     pica_time_push(PORT_TIME_VERTICES);
-    C3D_DrawElements(GPU_TRIANGLES, (int)b->index_count, C3D_UNSIGNED_SHORT, indices + index_used);
+    EYE_DRAW(C3D_DrawElements(GPU_TRIANGLES, (int)b->index_count, C3D_UNSIGNED_SHORT, indices + index_used));
     pica_time_pop();
     index_used += b->index_count;
     batch_index = index_used;
@@ -2931,7 +3668,10 @@ void gfx_gl_point(const GfxVertex *a)
  * two triangles in pixels, whatever the depth test. */
 void gfx_gl_clear(int left, int top, int width, int height)
 {
-    int colour = (gfx.bp[0x41] >> 3 & 1) != 0, alpha = (gfx.bp[0x41] >> 4 & 1) && (gfx.bp[0x43] & 7) == 1;
+    /* A frame without alpha reads as alpha 255 on the console (copies, destination alpha): its clears write that, and
+     * its draws no alpha. */
+    int no_alpha = (gfx.bp[0x43] & 7) != 1, colour = (gfx.bp[0x41] >> 3 & 1) != 0;
+    int alpha = no_alpha ? colour : (gfx.bp[0x41] >> 4 & 1) != 0;
     unsigned mask = (colour ? GPU_WRITE_RED | GPU_WRITE_GREEN | GPU_WRITE_BLUE : 0) | (alpha ? GPU_WRITE_ALPHA : 0) |
                     (gfx.bp[0x40] >> 4 & 1 ? GPU_WRITE_DEPTH : 0);
     GfxVertex corner[4];
@@ -2948,6 +3688,7 @@ void gfx_gl_clear(int left, int top, int width, int height)
     set_cull(GPU_CULL_NONE);
     set_depth(1, GPU_ALWAYS, mask);
     set_stencil(NM_STENCIL_OFF, GPU_STENCIL_KEEP);
+    eye_flat = 1;
     memset(corner, 0, sizeof corner);
     for (k = 0; k < 4; k++) {
         corner[k].x = (float)(k == 1 || k == 2 ? left + width : left);
@@ -2957,18 +3698,143 @@ void gfx_gl_clear(int left, int top, int width, int height)
         corner[k].color[0][0] = (float)(gfx.bp[0x4F] & 0xFF);
         corner[k].color[0][1] = (float)(gfx.bp[0x50] >> 8 & 0xFF);
         corner[k].color[0][2] = (float)(gfx.bp[0x50] & 0xFF);
-        corner[k].color[0][3] = (float)(gfx.bp[0x4F] >> 8 & 0xFF);
+        corner[k].color[0][3] = no_alpha ? 255.0f : (float)(gfx.bp[0x4F] >> 8 & 0xFF);
     }
     put(&corner[0]), put(&corner[1]), put(&corner[2]);
     put(&corner[0]), put(&corner[2]), put(&corner[3]);
     gfx_gl_flush();
+    eye_flat = 0;
     gfx.state_changed = 1; /* the next draw sets its own state again */
 }
 
-/* Not yet: the frame buffer stays on the GPU, and copies to textures see the software buffer. */
+/* The frame buffer stays on the GPU: nothing reads it back (copies to textures: gfx_gl_copy). */
 void gfx_gl_read(int left, int top, int width, int height, int depth)
 {
     (void)left, (void)top, (void)width, (void)height, (void)depth;
+}
+
+/* SOAL_PICA_COPY_CHECK (a measuring aid): 1 fills the copy's texture with a pattern before each copy and logs, when the
+ * frame is done, which of its rows of tiles the copy wrote ('#' all, '+' part, '.' none; 'g' a gap written) and the runs
+ * of 16-byte blocks written and kept; 2 to 99 also splits the copy into that many transfers; 100 + N copies only the
+ * first N rows of tiles. */
+static int copy_check_on = -1;
+static uint32_t copy_check_frame;
+
+static void copy_check(void)
+{
+    char map[80], runs[400];
+    const uint32_t *words;
+    unsigned w = power_of_two(TARGET_HEIGHT), h = power_of_two(TARGET_WIDTH), r, i, line, row, kept, gap_written;
+    unsigned blocks = texture_bytes(&screen_texture.tex) / 16u, run = 0, count = 0, written = 0, last = 0;
+    int state = -1;
+    size_t used = 0;
+
+    if (!copy_check_frame || frames < copy_check_frame || !screen_texture.ready) return;
+    copy_check_frame = 0;
+    GSPGPU_InvalidateDataCache(screen_texture.tex.data, texture_bytes(&screen_texture.tex));
+    words = (const uint32_t *)screen_texture.tex.data;
+    line = TARGET_HEIGHT * 8u, row = w * 8u; /* words in a row of tiles: the target's, the texture's */
+    for (r = 0; r < h / 8u && r < sizeof map - 1; r++) {
+        kept = gap_written = 0;
+        for (i = 0; i < line; i++) kept += words[r * row + i] == 0xA5A5A5A5u;
+        for (; i < row; i++) gap_written |= words[r * row + i] != 0xA5A5A5A5u;
+        map[r] = gap_written ? 'g' : kept == line ? '.' : kept == 0 ? '#' : '+';
+    }
+    map[r] = 0;
+    /* the 16-byte blocks written (W) and kept (K) in runs, in 16-byte units, the first ones */
+    runs[0] = 0;
+    for (i = 0; i <= blocks; i++) {
+        int now = -1;
+        if (i < blocks) {
+            const uint32_t *q = words + i * 4u;
+            now = !(q[0] == 0xA5A5A5A5u && q[1] == 0xA5A5A5A5u && q[2] == 0xA5A5A5A5u && q[3] == 0xA5A5A5A5u);
+            if (now) written++, last = i;
+        }
+        if (now == state) {
+            run++;
+            continue;
+        }
+        if (state >= 0 && count < 40 && used + 16 < sizeof runs) {
+            used += (size_t)snprintf(runs + used, sizeof runs - used, "%c%u ", state ? 'W' : 'K', run);
+            count++;
+        }
+        state = now, run = 1;
+    }
+    port_log("PICA: copy check, frame %lu: %s; %u of %u blocks of 16 bytes written, the last %u; runs %s",
+             (unsigned long)frames, map, written, blocks, last, runs);
+}
+
+/* A copy of the frame into the game's texture at `address` (gfx_fifo.c, after gfx_copy_to_texture), made by the GPU
+ * where the frame's commands have got to: the list so far is submitted, then the target's eye (the left one) goes
+ * into screen_texture row of tiles by row of tiles, each widened to the texture's width. 1 when made. */
+int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsigned format, int intensity, int halved,
+                int from_depth)
+{
+    unsigned w = power_of_two(TARGET_HEIGHT), h = power_of_two(TARGET_WIDTH);
+    u32 line = TARGET_HEIGHT * 32u, gap = (w - TARGET_HEIGHT) * 32u, *color;
+    uint8_t *at;
+
+    (void)width, (void)height;
+    if (copies_on < 0) copies_on = port_setting_number("SOAL_PICA_COPIES", 1) != 0;
+    if (!copies_on || from_depth || intensity || format < 4 || format > 6) return 0; /* 565, 5A3, RGBA8 */
+    if (copy_check_on < 0) copy_check_on = (int)port_setting_number("SOAL_PICA_COPY_CHECK", 0);
+    if (!in_frame) begin_frame();
+    if (!screen_texture.ready) {
+        if (!texture_make(&screen_texture.tex, w, h, GPU_RGBA8, 1, false)) {
+            copy_stats.refused++;
+            if (copy_check_on) port_log("PICA: copy refused: no texture");
+            return 0;
+        }
+        screen_texture.width = (uint16_t)w, screen_texture.height = (uint16_t)h;
+        screen_texture.levels = 1, screen_texture.ready = 1;
+    }
+    /* the split and the copy, with room kept as vram_copy_room keeps it */
+    if (splits + 1 >= MAX_FRAME_SPLITS ||
+        c3d_queue->numEntries + 2u + (MAX_FRAME_SPLITS - splits) + 3u + (unsigned)stereo +
+                (copy_check_on > 1 && copy_check_on < 100 ? (unsigned)copy_check_on - 1u : 0u) > c3d_queue->maxEntries) {
+        copy_stats.refused++;
+        if (copy_check_on) port_log("PICA: copy refused: splits %u, queue %u of %u", splits, c3d_queue->numEntries,
+                                    c3d_queue->maxEntries);
+        return 0;
+    }
+    gfx_gl_flush();
+    flush_buffers();
+    GPUCMD_AddWrite(GPUREG_FRAMEBUFFER_FLUSH, 1); /* the GPU's pixel cache into the target's memory first */
+    C3D_FrameSplit(GX_CMDLIST_FLUSH);
+    if (++splits == MAX_FRAME_SPLITS) split_at = UINT32_MAX;
+    color = (u32 *)target->frameBuf.colorBuf + (stereo ? eye_offset(0) : 0);
+    if (copy_check_on) { /* a measuring aid: the texture filled with a pattern, looked at when the frame is done */
+        memset(screen_texture.tex.data, 0xA5, texture_bytes(&screen_texture.tex));
+        GSPGPU_FlushDataCache(screen_texture.tex.data, texture_bytes(&screen_texture.tex));
+        copy_check_frame = frames + 1;
+    }
+    {
+        unsigned parts = copy_check_on > 1 && copy_check_on < 100 ? (unsigned)copy_check_on : 1u, rows = TARGET_WIDTH / 8u,
+                 part, first;
+        if (copy_check_on > 100 && (unsigned)copy_check_on - 100u < rows) rows = (unsigned)copy_check_on - 100u;
+        for (part = 0; part < parts; part++) {
+            first = rows * part / parts;
+            GX_TextureCopy(color + first * line / 4u, GX_BUFFER_DIM(line / 16, 0),
+                           (u32 *)screen_texture.tex.data + first * (line + gap) / 4u, GX_BUFFER_DIM(line / 16, gap / 16),
+                           line * (rows * (part + 1) / parts - first), 8);
+        }
+    }
+    screen_texture.upload = ++texture_upload; /* the units bind it again: the GPU's texture cache is cleared */
+    screen_copy.address = address;
+    screen_copy.serial++;
+    screen_copy.frame = frames;
+    screen_copy.left = left, screen_copy.top = top, screen_copy.step = halved ? 2 : 1;
+    at = gfx_ram(address, 32);
+    if (at) copy_stamp(screen_copy.serial, at);
+    copy_stats.made++;
+    if (copy_stats.made <= 8 || copy_stats.made % 600 == 0) {
+        port_log("PICA: frame %lu: copy %lu of the frame into the texture at %08lX (from %d,%d %dx%d, format %u%s); "
+                 "%lu refused, %lu draws from copies so far",
+                 (unsigned long)frames, (unsigned long)copy_stats.made, (unsigned long)address, left, top, width,
+                 height, format, halved ? ", halved" : "", (unsigned long)copy_stats.refused,
+                 (unsigned long)copy_stats.drawn);
+    }
+    return 1;
 }
 
 /* The display transfer halves the finished target into the top screen's buffer. */
@@ -2980,6 +3846,8 @@ void gfx_gl_present(int left, int top, int width, int height)
     if (!in_frame) begin_frame();
     port_time_push(PORT_TIME_PRESENT);
     gfx_gl_flush();
+    shown_at[frames % 4] = gfx_frame_made_at();
+    shown_eyes[frames % 4] = eyes;
     usage = end_frame();
     port_count(PORT_COUNT_CMDBUF, usage * 1000.0f);
     port_count(PORT_COUNT_SPLITS, splits);
@@ -2999,11 +3867,11 @@ void gfx_gl_present(int left, int top, int width, int height)
         for (k = 0; k < texture_count; k++) {
             if (!textures[k].ready) continue;
             if (textures[k].frame == frames) { /* drawn in this frame */
-                hot++, hot_kb += textures[k].tex.size / 1024;
+                hot++, hot_kb += texture_bytes(&textures[k].tex) / 1024;
                 if (in_vram(textures[k].tex.data)) hot_vram++;
             }
             if (!in_vram(textures[k].tex.data)) continue;
-            held += textures[k].tex.size / 1024;
+            held += texture_bytes(&textures[k].tex) / 1024;
             count++;
         }
         port_log("PICA: frames %lu-%lu: VRAM holds %lu textures (%lu KB), %lu KB free; copied in %lu (%lu KB), moved in "
@@ -3016,23 +3884,29 @@ void gfx_gl_present(int left, int top, int width, int height)
                  (unsigned long)hot_kb, (unsigned long)hot_vram);
         memset(&vram_stats, 0, sizeof vram_stats);
     }
+    if (frames % 600 == 0 && fog_draws) {
+        port_log("PICA: frame %lu: fog on %lu draws, %lu of them without it (three textures or six stages)",
+                 (unsigned long)frames, (unsigned long)fog_draws, (unsigned long)fog_missed);
+    }
     if (frames % 600 == 0 && port_trace("time")) {
         uint32_t held = 0, as_rgba8 = 0;
         int k;
         for (k = 0; k < texture_count; k++) {
             if (!textures[k].ready) continue;
-            held += textures[k].tex.size / 1024;
+            held += texture_bytes(&textures[k].tex) / 1024;
             as_rgba8 += (uint32_t)textures[k].width * textures[k].height / 256;
         }
         port_log("PICA: frame %lu: textures hold %lu KB (%lu KB as RGBA8)", (unsigned long)frames, (unsigned long)held,
                  (unsigned long)as_rgba8);
         port_log("PICA: frame %lu: %lu vertices in the last frame, %d textures, %lu triangles dropped, %lu "
                  "textures too large, command buffer %.0f%% full at the end; %lu environments cut at six "
-                 "PICA stages, %lu constant clashes, %lu textures without memory to decode; linear %lu KB free; "
+                 "PICA stages, %lu constant clashes, %lu stale register reads, %lu PREVs lost, %lu overbright idioms; %lu "
+                 "textures without memory to decode; linear %lu KB free; "
                  "draws transformed on the PICA %lu, on the CPU %lu, batches ended by a full palette %lu",
                  (unsigned long)frames, (unsigned long)vertex_used, texture_count, (unsigned long)dropped,
                  (unsigned long)too_big, usage * 100.0f, (unsigned long)too_many_stages,
-                 (unsigned long)constant_clashes, (unsigned long)no_memory, (unsigned long)linearSpaceFree() / 1024,
+                 (unsigned long)constant_clashes, (unsigned long)stale_reads, (unsigned long)prevs_lost,
+                 (unsigned long)excess_idioms, (unsigned long)no_memory, (unsigned long)linearSpaceFree() / 1024,
                  (unsigned long)gpu_draws, (unsigned long)cpu_draws, (unsigned long)palette_flushes);
     }
 }
@@ -3061,7 +3935,7 @@ const char *gfx_pica_toggle(int which)
     } else if (which == 1) {
         texture_flip ^= 1;
         for (i = 0; i < texture_count; i++) textures[i].version = ~textures[i].owner->version; /* upload again */
-        tev_input.count = 0;
+        tev_slots[0].count = tev_slots[1].count = 0;
     } else if (which == 2) {
         cull_setting = -cull_setting;
     }
@@ -3111,6 +3985,21 @@ int gfx_gl_start(void)
     split_bytes = split_setting > 0 ? (uint32_t)split_setting : 0;
     heap_flush = !split_bytes || port_setting_number("SOAL_PICA_HEAPFLUSH", 0) != 0;
     half = port_setting_number("SOAL_PICA_HALF", 0) != 0;
+    stereo = port_setting_number("SOAL_STEREO", 0) != 0;
+    mips_on = port_setting_number("SOAL_PICA_MIPS", 1) != 0;
+    if (stereo && (!half || !split_bytes)) {
+        port_log("PICA: stereo needs SOAL_PICA_HALF=1 and SOAL_PICA_SPLIT: off");
+        stereo = 0;
+    }
+    stereo_pixels = (float)port_setting_number("SOAL_STEREO_PIXELS", 6);
+    stereo_depth = (float)port_setting_number("SOAL_STEREO_DEPTH", 40);
+    stereo_out = (float)port_setting_number("SOAL_STEREO_OUT", 100) / 100.0f;
+    /* ninja_native.c leaves out the batches the screen shows nothing of (SOAL_NM_CULL): an eye's picture is moved by
+     * up to stereo_pixels of the target, more out of the screen with SOAL_STEREO_OUT over 100; twice that in the
+     * console's pixels (the target is the half one). */
+    if (stereo) port_nm_cull_margin = 4.0f + 2.0f * stereo_pixels * (stereo_out > 1.0f ? stereo_out : 1.0f);
+    /* A testing aid: the slider's place in hundredths, whatever the slider says (-1: the slider). */
+    stereo_slider = (float)port_setting_number("SOAL_STEREO_SLIDER", -1) / 100.0f;
     if (!C3D_Init(COMMAND_BYTES)) {
         port_log("PICA: citro3d does not start: drawing in software");
         return 0;
@@ -3126,7 +4015,7 @@ int gfx_gl_start(void)
      * transparent union of an int and an enum, which clang does not take as one with short enums; a
      * union of four bytes is passed as the int is. */
     depth.__i = GPU_RB_DEPTH24_STENCIL8;
-    target = C3D_RenderTargetCreate(TARGET_HEIGHT, TARGET_WIDTH, GPU_RB_RGBA8, depth);
+    target = C3D_RenderTargetCreate(TARGET_HEIGHT, TARGET_WIDTH * (stereo ? 2 : 1), GPU_RB_RGBA8, depth);
     vertex_limit = VERTEX_BYTES / sizeof(PicaVertex);
     grouped = port_setting_number("SOAL_PICA_GROUPS", 1) != 0;
     if (port_setting_number("SOAL_PICA_FASTDRAW", 1) != 0) {
@@ -3136,6 +4025,7 @@ int gfx_gl_start(void)
             indices = (uint16_t *)((uint8_t *)vertices + VERTEX_BYTES);
             gfx_pica_draw = draw_fast;
             gfx_pica_native = native_batch;
+            if (port_setting_number("SOAL_PICA_NATIVE_STATE", 1) != 0) gfx_pica_native_state = native_state_batch;
         }
     }
     if (!vertices) vertices = linearAlloc(VERTEX_BYTES);
@@ -3144,7 +4034,7 @@ int gfx_gl_start(void)
         gfx_pica_close();
         return 0;
     }
-    C3D_RenderTargetSetOutput(target, GFX_TOP, GFX_LEFT, TRANSFER_FLAGS);
+    if (!stereo) C3D_RenderTargetSetOutput(target, GFX_TOP, GFX_LEFT, TRANSFER_FLAGS);
     shader = DVLB_ParseFile((u32 *)port_pica_shader, port_pica_shader_size);
     shaderProgramInit(&program);
     shaderProgramSetVsh(&program, &shader->DVLE[0]);
@@ -3169,11 +4059,21 @@ int gfx_gl_start(void)
         ambsel_at = shaderInstanceGetUniformLocation(vs, "ambsel");
         litmask_at = shaderInstanceGetUniformLocation(vs, "litmask");
         dsel_at = shaderInstanceGetUniformLocation(vs, "dsel");
-        spot_at = shaderInstanceGetUniformLocation(vs, "spot");
         lights_at = shaderInstanceGetUniformLocation(vs, "lights");
         anylight_at = shaderInstanceGetUniformLocation(vs, "anylight");
         texgen_at = shaderInstanceGetUniformLocation(vs, "texgen");
         fromuv_at = shaderInstanceGetUniformLocation(vs, "fromuv");
+        eye_at = shaderInstanceGetUniformLocation(vs, "eye");
+        fog_at = shaderInstanceGetUniformLocation(vs, "fog");
+        fogon_at = shaderInstanceGetUniformLocation(vs, "fogon");
+    }
+    fog_init();
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, eye_at, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (stereo) {
+        gfxSet3D(true);
+        port_log("PICA: stereo while the 3D slider is up: %.0f pixels at infinity, the screen's plane at depth %.0f, "
+                 "at most %.0f%% of that out of the screen", (double)stereo_pixels, (double)stereo_depth,
+                 (double)stereo_out * 100.0);
     }
     meshes_on = texgen_at >= 0 && fromuv_at >= 0 ? (int)port_setting_number("SOAL_PICA_MESHES", 1) : 0;
     mesh_limit = (uint32_t)port_setting_number("SOAL_PICA_MESH_KB", 4096) * 1024u;
@@ -3184,7 +4084,8 @@ int gfx_gl_start(void)
     gfx_check_vertex = check ? check_vertex : NULL;
     projection_flip = -1;
     projection_stamp = final_projection_stamp = 0;
-    pixel_known = tev_input.count = tev_known = unit_known = 0;
+    pixel_known = tev_slots[0].count = tev_slots[1].count = tev_known = unit_known = 0;
+    env_committed = -1;
     emitted_buffer_mask = -1;
     buffer_color_known = 0;
     light_count = light_enabled = -1;
@@ -3204,6 +4105,12 @@ int gfx_gl_start(void)
     AttrInfo_AddLoader(&mesh_attributes, 2, GPU_FLOAT, 2); /* v2: the model's texture coordinate */
     mesh_color_attribute = AttrInfo_AddFixed(&mesh_attributes, 1);
     mesh_coords_attribute = AttrInfo_AddFixed(&mesh_attributes, 3);
+    AttrInfo_Init(&mesh_colour_attributes);
+    AttrInfo_AddLoader(&mesh_colour_attributes, 0, GPU_FLOAT, 4);         /* v0: position and bone */
+    AttrInfo_AddLoader(&mesh_colour_attributes, 4, GPU_FLOAT, 3);         /* v4: the normal */
+    AttrInfo_AddLoader(&mesh_colour_attributes, 2, GPU_FLOAT, 2);         /* v2: the model's texture coordinate */
+    AttrInfo_AddLoader(&mesh_colour_attributes, 1, GPU_UNSIGNED_BYTE, 4); /* v1: the colour, 0..255 */
+    mesh_colour_coords_attribute = AttrInfo_AddFixed(&mesh_colour_attributes, 3);
     mesh_bound = 0;
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, fromuv_at, false);
     window = 0;

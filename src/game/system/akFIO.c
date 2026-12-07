@@ -349,7 +349,9 @@ s32 akFioStepAsyncRead(akFioFile *file)
         }
         /* fall through */
     case 9:
+        port_time_guest_push(PORT_TIME_DECODE); /* the port: its time in the console's status */
         akFioDecodeLzssAsync(file);
+        port_time_guest_pop();
         break;
     case 8:
         DVDCancelAsync(file->dvdFileInfoPrefix, 0);

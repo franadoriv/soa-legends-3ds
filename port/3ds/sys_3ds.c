@@ -137,6 +137,15 @@ void port_console_retrace(uint32_t count)
     if (retraces < MAX_RETRACES) retrace_ticks[retraces] = (u32)(now - last_tick);
     retraces++;
     last_tick = now;
+    { /* SOAL_STUCK_AT=N (a testing aid for remote_3ds.c's restart of a stuck program): the game thread stops here for
+       * good at retrace N. */
+        static long stuck_at = -1;
+        if (stuck_at < 0) stuck_at = (long)port_setting_number("SOAL_STUCK_AT", 0);
+        if (stuck_at > 0 && retraces == (u32)stuck_at) {
+            port_log("stuck on purpose at retrace %lu (SOAL_STUCK_AT)", (unsigned long)retraces);
+            for (;;) svcSleepThread(100000000LL);
+        }
+    }
     show_rates(now);
     if (retraces % 60 == 0) {
         u32 i, sum = 0;
@@ -196,16 +205,27 @@ void port_time_pop(void)
  * Ninja they run a few thousand times a retrace, which cost the game's thread about 4.5 ms a retrace in the
  * heavy window 4100-4700. */
 static int guest_times = -1;
+static int always_open; /* the game thread's open timers of kinds timed always (PORT_TIME_DECODE: a few calls a second) */
 
 void port_time_guest_push(int kind)
 {
     if (guest_times < 0) guest_times = port_setting_number("SOAL_GUEST_TIMES", 0) != 0;
-    if (guest_times) port_time_push(kind);
+    if (guest_times) {
+        port_time_push(kind);
+    } else if (kind == PORT_TIME_DECODE) {
+        always_open++;
+        port_time_push(kind);
+    }
 }
 
 void port_time_guest_pop(void)
 {
-    if (guest_times > 0) port_time_pop();
+    if (guest_times > 0) {
+        port_time_pop();
+    } else if (always_open) {
+        always_open--;
+        port_time_pop();
+    }
 }
 
 uint32_t port_counts[8] __attribute__((aligned(32))); /* port_host.h */
@@ -257,7 +277,10 @@ void port_sys_pause(void)
  * the GPU's commands, the files, the sound output. A share of 80, or this thread at 0x18 with 30, left
  * the network starved (2026-12-04: answers took seconds, then none came). 40 by default (2026-12-06): with 30 the
  * game thread waited for the mix in the lighter scenes (2.7 ms a retrace in 8000-8600 of the attract demo, 5.4 at the
- * title), with 50 the GPU's commands waited on that core (the heaviest scene a retrace a second slower). */
+ * title), with 50 the GPU's commands waited on that core (the heaviest scene a retrace a second slower).
+ * SOAL_SOUND_CORE=2 puts it on the New 3DS's third core instead, the drawing thread's (all of it the application's),
+ * a priority below that thread (SOAL_SOUND_PRIORITY too, if given): it runs while the drawing thread waits for work
+ * (port_sys_pause). On a 3DS without that core, the second core as above. */
 static void (*sound_run)(void);
 static LightEvent sound_event;
 
@@ -274,6 +297,19 @@ int port_sys_sound_thread(void (*run)(void))
     long share = port_setting_number("SOAL_CORE1_SHARE", 40), priority;
     Result result;
 
+    if (port_setting_number("SOAL_SOUND_CORE", 1) == 2) {
+        s32 game = 0x30;
+        svcGetThreadPriority(&game, CUR_THREAD_HANDLE);
+        priority = port_setting_number("SOAL_SOUND_PRIORITY", game < 0x3F ? game + 1 : 0x3F);
+        if (priority < 0x18 || priority > 0x3F) priority = 0x3F;
+        sound_run = run;
+        LightEvent_Init(&sound_event, RESET_ONESHOT);
+        if (threadCreate(sound_main, NULL, 0x8000, (s32)priority, 2, true)) {
+            port_log("sound thread on the third core, priority 0x%lX", priority);
+            return 1;
+        }
+        port_log("no sound thread on the third core: on the second");
+    }
     if (share <= 0) return 0;
     result = APT_SetAppCpuTimeLimit((u32)(share > 80 ? 80 : share));
     if (R_FAILED(result)) {
@@ -421,6 +457,23 @@ static void serve(void)
     close(server);
 }
 
+/* Ends the program from another thread than the game's, which is stuck (remote_3ds.c). Not through exit(): libctru's
+ * exit gives the heaps back to the system before it ends the process, and a thread still running then faults. On the
+ * console the drawing thread did: the process never ended (svcExitProcess waited for that thread), it kept the GPU,
+ * and the next program, already started, waited for it in gspInit. So nothing is freed and no thread is waited for:
+ * the log is closed, the GPU's right given up, the jump to the next program asked of the system (aptExit, as exit
+ * would), and the process ended with its threads as they are. */
+void port_3ds_end_forced(void)
+{
+    fflush(stderr);
+    fclose(stderr);
+    socExit();
+    GSPGPU_ReleaseRight();
+    aptExit();
+    svcExitProcess();
+    for (;;) svcSleepThread(100000000LL);
+}
+
 static void finish(void)
 {
     static int done;
@@ -443,8 +496,8 @@ static void finish(void)
     if (port_3ds_remote_wants_restart()) { /* no report: the loader starts the program again */
         port_3ds_remote_close();
         socExit();
-        svcControlMemory(&out, GUEST_HW_BASE, 0, GUEST_HW_SIZE, MEMOP_FREE, 0);
         romfsExit();
+        svcControlMemory(&out, GUEST_HW_BASE, 0, GUEST_HW_SIZE, MEMOP_FREE, 0);
         gfxExit();
         return;
     }
@@ -873,6 +926,8 @@ int main(int argc, char **argv)
     if (romfsInit() != 0) printf("no RomFS\n");
     mkdir("sdmc:/3ds", 0777);
     mkdir(FOLDER, 0777);
+    remove(FOLDER "/log-before.txt"); /* the log of the run before: what it said last, if it took the console down */
+    rename(LOG_PATH, FOLDER "/log-before.txt");
     if (!freopen(LOG_PATH, "w", stderr)) printf("cannot write %s\n", LOG_PATH);
     setvbuf(stderr, NULL, _IOLBF, 1024); /* line by line: the log keeps what came before a hang */
     {

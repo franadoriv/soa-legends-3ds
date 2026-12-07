@@ -32,6 +32,7 @@
  *
  * SOAL_NINJA_NATIVE=1 asks for it (default off); it needs the drawing thread, the typed way and the host
  * transforms (a 3DS). */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +49,13 @@
 #define CHANGES_ALLOWED 4 /* conversions again of a model whose lists changed, before it stays faithful */
 #define BUILDS_ALLOWED 6  /* meshes made for a strip chunk (its slots made another way), before it stays faithful */
 #define LOG_RETRACES 600
+/* The records of fn_80287C14's models of type 0x2A (position, normal and colour, 28 bytes), in the same buffer from its
+ * start (fn_80287D98). */
+#define RECORD_BYTES 28
+#define RECORDS (SLOTS * SLOT_BYTES / RECORD_BYTES)
+/* A slot some bytes of which belong to records met and not made yet (meet_records): made by making those records. No
+ * link has this value (an implicit one would name record 4095: a chunk of 4096 records or more gets explicit links). */
+#define SLOT_RECORDS 0xFFFFFFFFu
 
 #define NATIVE_DEFAULT 0 /* off until it pays (AGENTS.md) */
 
@@ -64,7 +72,7 @@ typedef struct NmChunk {
     uint32_t hash;           /* the model's serial and the chunk's number, mixed */
     uint16_t first, count;   /* the slot offset, the records */
     uint16_t flags;          /* the chunk's flags word (w & 0x7FFF): 0x2C adds when bits 8-15 are not 0 */
-    uint8_t kind;            /* 0x29 or 0x2C */
+    uint8_t kind;            /* 0x29 or 0x2C; 0x2A, records of fn_80287C14's models (meet_records) */
 } NmChunk;
 
 /* A chunk met in a model drawn natively, not transformed: what the faithful transform needs. */
@@ -93,6 +101,7 @@ typedef struct NmStrips {
     uint16_t strips, skip;   /* their number, and the shorts more per vertex (nuv) */
     uint8_t kind;            /* 0x41 or 0x42 */
     uint8_t faithful, builds, dependent;
+    uint8_t records;         /* fn_80287C14's (fn_802A52C4's strips): the vertices name records of 28 bytes */
     NmBatch *batch;          /* and in its memory, the bones and the slots read */
     uint32_t bytes;          /* the batch's memory */
     uint32_t drawn;          /* the strips' vertices (Ninja's count, lbl_80347EF0) */
@@ -122,6 +131,7 @@ typedef struct NmEntry {
     uint8_t *copy;           /* vlist's bytes, then plist's, when converted */
     int why;                 /* WHY_NATIVE, or why it stays faithful */
     int skinned;             /* weighted chunks or none at all */
+    int tree;                /* a model of fn_80287C14 (port_nm_tree_model): its chunks of type 0x2A */
     uint32_t serial;         /* a number of its own, in its chunks' hashes */
     uint32_t strip_vertices; /* its strips' vertices, for the counts */
     uint32_t dirty_seen;     /* the ranges stored for the GPU (port_nm_dirty) it was checked against */
@@ -156,6 +166,11 @@ static NmEvent events[EVENTS];
 static NmLink links[LINKS];
 static uint32_t event_head, link_head;
 static uint32_t slot_last[SLOTS], slot_made[SLOTS], slot_hash[SLOTS];
+/* Each record of type 0x2A met and not transformed: its implicit link (meet_records), and the one it was made from. */
+static uint32_t record_last[RECORDS], record_made[RECORDS];
+static uint32_t records_from = RECORDS, records_to; /* the entries of those that may not be zero: [from, to) */
+static int record_marks; /* some record has a link */
+static int trees = -1;   /* SOAL_NM_TREE */
 int port_nm_marks; /* some slot has a chain (ninja_fast.c looks before calling port_nm_written) */
 static int replaying;
 static NmEntry *current;
@@ -169,7 +184,10 @@ static struct {
     uint32_t models[WHY_COUNT], model_vertices[WHY_COUNT], not_ready[2], not_ready_vertices[2], skinned_models, batches, vertices, blended, bones, strip_fallbacks,
         made_slots, lost, builds, changed, evicted, fails[FAIL_COUNT], built[2], built_vertices, built_blended,
         terms[4], bone_sizes[3], max_bones, mismatches, given_up, links, walk, dirty, dirty_since, list_batches,
-        list_vertices, no_handle, kept_native, kept_faithful;
+        list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], made_records;
+    /* batches the screen shows nothing of, not drawn (cull): into the pipe, into a list, in a called list; their
+     * vertices; boxed batches not tested because the view was not known; NM_LIST_VIEW written */
+    uint32_t hidden[3], hidden_vertices, unboxed, view_unknown, view_marks;
     uint32_t since;
 } stats;
 static uint32_t stale_handles; /* lists' batches given up before the list was called (port_nm_batch) */
@@ -320,6 +338,55 @@ static inline int pending(unsigned s)
     return slot_last[s] && slot_last[s] != slot_made[s];
 }
 
+static inline int record_pending(unsigned r)
+{
+    return record_last[r] && record_last[r] != record_made[r];
+}
+
+/* Record `r` made as fn_802A5D20 would have made it (port_ninja_pairs: the position and the normal by the chunk's
+ * matrix, the colour copied). */
+static void make_record(unsigned r)
+{
+    NmLink k;
+    const NmEvent *ev;
+
+    record_made[r] = record_last[r];
+    if (!link_get(record_last[r], &k)) {
+        stats.lost++;
+        return;
+    }
+    ev = &events[k.event & (EVENTS - 1)];
+    replaying = 1;
+    port_ninja_pairs(1, (uint8_t *)slot_base + r * RECORD_BYTES, ev->source + k.record * RECORD_BYTES, RECORD_BYTES,
+                     ev->matrix);
+    replaying = 0;
+    stats.made_records++;
+}
+
+/* The records not made yet that hold bytes of the buffer's [first, first + bytes). */
+static void make_records_over(uint32_t first, uint32_t bytes)
+{
+    uint32_t r, last = (first + bytes - 1) / RECORD_BYTES;
+    for (r = first / RECORD_BYTES; r <= last && r < RECORDS; r++) {
+        if (record_pending(r)) make_record(r);
+    }
+}
+
+/* The buffer's [first, first + bytes) about to be written whole (for real, or by a chunk met): the records not made
+ * yet that its ends cut are made first (their other bytes stay), and every record in it is forgotten. A pending
+ * record's bytes are all in slots marked SLOT_RECORDS: so is what a reader of a slot must make first. */
+static void records_written(uint32_t first, uint32_t bytes)
+{
+    uint32_t last = first + bytes - 1, r0 = first / RECORD_BYTES, r1 = last / RECORD_BYTES, r, from, to;
+    if (!records_to) return; /* no record met: most scenes */
+    if (first % RECORD_BYTES && r0 < RECORDS && record_pending(r0)) make_record(r0);
+    if ((last + 1) % RECORD_BYTES && r1 < RECORDS && record_pending(r1)) make_record(r1);
+    from = r0 > records_from ? r0 : records_from;
+    to = r1 + 1 < records_to ? r1 + 1 : records_to;
+    for (r = from; r < to; r++) record_last[r] = record_made[r] = 0;
+    if (r0 <= records_from && r1 + 1 >= records_to) records_from = RECORDS, records_to = 0; /* none left */
+}
+
 /* The slot made from its chain, as the faithful transforms would have made it: the links since the last
  * store (or since it was last made), oldest first. */
 static void make_slot(unsigned s)
@@ -328,6 +395,11 @@ static void make_slot(unsigned s)
     NmLink chain[CHAIN];
     int n = 0, i;
 
+    if (l == SLOT_RECORDS) { /* bytes of records (meet_records): those records made */
+        slot_last[s] = slot_made[s] = 0;
+        make_records_over(s * SLOT_BYTES, SLOT_BYTES);
+        return;
+    }
     slot_made[s] = slot_last[s];
     while (l && l != made) {
         if (n == CHAIN || !link_get(l, &chain[n])) {
@@ -364,6 +436,7 @@ void port_nm_written(const uint8_t *dst, uint32_t bytes)
     if (first % SLOT_BYTES && pending(first / SLOT_BYTES)) make_slot(first / SLOT_BYTES);
     if ((last + 1) % SLOT_BYTES && last / SLOT_BYTES < SLOTS && pending(last / SLOT_BYTES)) make_slot(last / SLOT_BYTES);
     for (s = first / SLOT_BYTES; s <= last / SLOT_BYTES && s < SLOTS; s++) slot_last[s] = slot_made[s] = slot_hash[s] = 0;
+    if (record_marks) records_written(first, bytes);
 }
 
 void port_nm_read(const uint8_t *dst, uint32_t bytes)
@@ -385,8 +458,13 @@ static void sweep_implicit(void)
     unsigned s;
     for (s = 0; s < SLOTS; s++) {
         NmLink k;
-        if ((slot_last[s] & IMPLICIT) && !link_get(slot_last[s], &k)) slot_last[s] = 0;
+        if (slot_last[s] != SLOT_RECORDS && (slot_last[s] & IMPLICIT) && !link_get(slot_last[s], &k)) slot_last[s] = 0;
         if ((slot_made[s] & IMPLICIT) && !link_get(slot_made[s], &k)) slot_made[s] = 0;
+    }
+    for (s = 0; s < RECORDS && record_marks; s++) {
+        NmLink k;
+        if (record_last[s] && !link_get(record_last[s], &k)) record_last[s] = 0;
+        if (record_made[s] && !link_get(record_made[s], &k)) record_made[s] = 0;
     }
 }
 
@@ -402,7 +480,16 @@ static void meet(const NmChunk *c, const uint8_t *matrix, float scale)
     ev->source = c->source, ev->scale = scale, ev->first = c->first, ev->flags = c->flags, ev->kind = c->kind;
     ev->count = c->count;
     memcpy(ev->matrix, matrix, 48);
-    if (c->count <= IMPLICIT_RECORDS && (c->kind == 0x29 || (c->flags & 0xFF00u) == 0)) { /* stored: implicit links */
+    if (record_marks) { /* records not made under the slots it writes: made or forgotten first (records_written) */
+        if (c->kind == 0x29) {
+            records_written(c->first * SLOT_BYTES, c->count * SLOT_BYTES);
+        } else {
+            for (i = 0; i < c->count; i++) {
+                if (slot_last[c->slots[i]] == SLOT_RECORDS) make_slot(c->slots[i]);
+            }
+        }
+    }
+    if (c->count < IMPLICIT_RECORDS && (c->kind == 0x29 || (c->flags & 0xFF00u) == 0)) { /* stored: implicit links */
         uint32_t tag = IMPLICIT | (e & 0x7FFFFu) << 12, hash = c->hash;
         if (c->kind == 0x29) {
             uint32_t *last = &slot_last[c->first], *hashes = &slot_hash[c->first];
@@ -442,6 +529,214 @@ static void meet(const NmChunk *c, const uint8_t *matrix, float scale)
     port_nm_marks = 1;
 }
 
+/* A chunk of type 0x2A of a model of fn_80287C14 met and not transformed (it stores every record): an event, and in
+ * each record it writes an implicit link. The slots under its records are marked (SLOT_RECORDS), after those its ends
+ * cut are made, so that a reader of them makes the records first. */
+static void meet_records(const NmChunk *c, const uint8_t *matrix)
+{
+    uint32_t e = ++event_head, i, first = c->first * RECORD_BYTES, bytes = c->count * RECORD_BYTES, tag;
+    uint32_t s0 = first / SLOT_BYTES, s1 = (first + bytes - 1) / SLOT_BYTES, s;
+    NmEvent *ev;
+
+    if (!e) e = ++event_head;
+    if (!(e & 0x3FFFFu)) sweep_implicit();
+    ev = &events[e & (EVENTS - 1)];
+    ev->source = c->source, ev->scale = 0.0f, ev->first = c->first, ev->flags = c->flags, ev->kind = c->kind;
+    ev->count = c->count;
+    memcpy(ev->matrix, matrix, 48);
+    if (first % SLOT_BYTES && pending(s0)) make_slot(s0);
+    if ((first + bytes) % SLOT_BYTES && s1 < SLOTS && pending(s1)) make_slot(s1);
+    for (s = s0; s <= s1 && s < SLOTS; s++) slot_last[s] = SLOT_RECORDS, slot_made[s] = slot_hash[s] = 0;
+    tag = IMPLICIT | (e & 0x7FFFFu) << 12;
+    for (i = 0; i < c->count; i++) record_last[c->first + i] = tag | i;
+    if (c->count) {
+        if (c->first < records_from) records_from = c->first;
+        if (c->first + c->count > records_to) records_to = c->first + c->count;
+    }
+    stats.links += c->count;
+    port_nm_marks = record_marks = 1;
+}
+
+/* -- batches the screen shows nothing of (SOAL_NM_CULL, default 1) ----------------------------------------
+ * A batch has for each of its bones the box of the positions that bone transforms (build; none when a vertex is
+ * built from terms with a negative weight, or weights that add up to more than one). A bone's matrix (Ninja's) takes its box
+ * into view space when the position matrix is the identity (fn_8029C8A0 loads it before a model's lists:
+ * port_gx_view_identity); the projection, the viewport and the scissor box offset then say where on the screen
+ * each point falls (ninja_native.h, NM_VIEW_WORDS). The batch is not drawn when every box is on the far side of
+ * one same edge of the picture: left of pixel 0 or right of 640, above 0 or below 528 (what the software
+ * rasterizer and the PICA can show at most; the game's scissor box only makes that smaller), by
+ * `port_nm_cull_margin` pixels more; or before the near plane, or past the far one when the console clips there.
+ * (A vertex built from terms lies among its terms' points, each in its bone's box: beyond the edge with them. When
+ * its weights add up to less than one, as bytes over 255 often do (254/255), it is such a point drawn toward the
+ * eye: still beyond the picture's edges, which pass through the eye, but not the depth planes; a batch with one is
+ * tested against the picture's edges only, NmBatch.box_edges.)
+ * The depth planes are only used with the whole depth range in the viewport (the PICA's clip volume is the
+ * console's then). Each comparison keeps a ten-thousandth of the sizes compared as room for what the arithmetic
+ * of each drawer rounds another way, so a batch is only left out when it is clearly outside. An orthographic
+ * projection: never. */
+float port_nm_cull_margin = 2.0f;
+int port_gx_view_identity(void);             /* GXTransform.c */
+int port_gx_view_shadow(uint32_t *words);    /* ... the library's last values, for a list being recorded */
+int port_gx_view_shadow_epoch(uint32_t *epoch);
+uint32_t port_gx_native_context(void);       /* gfx_fifo.c: the stream a command goes into */
+static int cull = -1;
+static int cull_at_call;       /* a list's guess was wrong once (port_nm_view_differs): lists' batches tested at the call */
+static uint32_t view_differed; /* how often */
+
+typedef struct NmView {
+    uint32_t words[NM_VIEW_WORDS];
+    uint32_t epoch; /* view_now: the number its source gave with the words */
+    float margin;
+    int valid, usable, depth, far;
+    /* a point's pixel x times its w is xa x + xb z in view space: left of the picture when xa x + xl z < 0, right of
+     * it when xa x + xr z > 0; the same for y; before the near plane when zn z + zd < 0, past the far one when
+     * zf z + zd > 0 */
+    float xa, xl, xr, ya, yt, yb, zn, zf, zd;
+} NmView;
+static NmView view_pipe, view_list, view_call;
+
+static void view_derive(NmView *v, const uint32_t *words)
+{
+    float f[12], ox, oy;
+    unsigned i;
+
+    memcpy(v->words, words, sizeof v->words);
+    v->margin = port_nm_cull_margin;
+    v->valid = 1;
+    for (i = 0; i < 12; i++) memcpy(&f[i], &words[i < 6 ? i : i + 1], 4); /* the projection's six, the viewport's six */
+    v->usable = words[6] == 0; /* GX_PERSPECTIVE */
+    for (i = 0; i < 12; i++) {
+        if (!(fabsf(f[i]) < 1.0e30f)) v->usable = 0;
+    }
+    if (!v->usable) return;
+    /* f[6..11]: the viewport's scales of x, y, z and its offsets; pixel = offset + scale * clip / w - box offset */
+    ox = f[9] - (float)((words[13] & 0x3FF) * 2);
+    oy = f[10] - (float)((words[13] >> 10 & 0x3FF) * 2);
+    v->xa = f[6] * f[0];
+    v->xl = f[6] * f[1] - ox - v->margin;
+    v->xr = f[6] * f[1] - ox + 640.0f + v->margin;
+    v->ya = f[7] * f[2];
+    v->yt = f[7] * f[3] - oy - v->margin;
+    v->yb = f[7] * f[3] - oy + 528.0f + v->margin;
+    v->depth = f[8] == f[11] && f[11] == 16777215.0f;
+    v->far = !(words[14] & 1);
+    v->zn = f[4] - 1.0f;
+    v->zf = f[4] + 1.0e-6f;
+    v->zd = f[5];
+}
+
+#define CULL_ROOM 1.0e-4f
+
+/* The edges the box (centre, half sides) is wholly beyond under matrix `m`, a bit each: left, right, top, bottom,
+ * near, far. */
+static unsigned box_beyond(const NmView *v, const float *box, const float *m)
+{
+    float cx = box[0], cy = box[1], cz = box[2], ex = box[3], ey = box[4], ez = box[5];
+    float x = (m[0] * cx + m[1] * cy) + (m[2] * cz + m[3]);
+    float y = (m[4] * cx + m[5] * cy) + (m[6] * cz + m[7]);
+    float z = (m[8] * cx + m[9] * cy) + (m[10] * cz + m[11]);
+    float rx = fabsf(m[0]) * ex + fabsf(m[1]) * ey + fabsf(m[2]) * ez;
+    float ry = fabsf(m[4]) * ex + fabsf(m[5]) * ey + fabsf(m[6]) * ez;
+    float rz = fabsf(m[8]) * ex + fabsf(m[9]) * ey + fabsf(m[10]) * ez;
+    float sx = fabsf(x) + rx, sy = fabsf(y) + ry, sz = fabsf(z) + rz, a, c;
+    unsigned beyond = 0;
+
+    /* a function a x + c z of the box's points lies within its value at the centre, give or take |a| rx + |c| rz */
+    a = fabsf(v->xa), c = fabsf(v->xl);
+    if (v->xa * x + v->xl * z + (a * rx + c * rz) < -CULL_ROOM * (a * sx + c * sz)) beyond |= 1;
+    c = fabsf(v->xr);
+    if (v->xa * x + v->xr * z - (a * rx + c * rz) > CULL_ROOM * (a * sx + c * sz)) beyond |= 2;
+    a = fabsf(v->ya), c = fabsf(v->yt);
+    if (v->ya * y + v->yt * z + (a * ry + c * rz) < -CULL_ROOM * (a * sy + c * sz)) beyond |= 4;
+    c = fabsf(v->yb);
+    if (v->ya * y + v->yb * z - (a * ry + c * rz) > CULL_ROOM * (a * sy + c * sz)) beyond |= 8;
+    if (v->depth) {
+        c = fabsf(v->zn);
+        if (v->zn * z + v->zd + c * rz < -CULL_ROOM * (c * sz + fabsf(v->zd))) beyond |= 16;
+        c = fabsf(v->zf);
+        if (v->far && v->zf * z + v->zd - c * rz > CULL_ROOM * (c * sz + fabsf(v->zd))) beyond |= 32;
+    }
+    return beyond;
+}
+
+/* Whether the screen shows nothing of the batch under its bones' matrices: every box beyond one same edge. */
+static int view_hides(const NmView *v, const NmBatch *b, const float *matrices, unsigned bones)
+{
+    unsigned beyond = b->box_edges, i;
+    for (i = 0; i < bones && beyond; i++) {
+        const float *box = b->boxes + 6 * i;
+        if (box[3] < 0.0f) continue; /* a bone that transforms nothing */
+        beyond &= box_beyond(v, box, matrices + 12 * i);
+    }
+    return beyond != 0;
+}
+
+/* The view of a draw written now: into the pipe (the framer's registers) or, `listed`, into the display list being
+ * recorded (the GX library's last values); NULL when it is not known. Derived again only when its source's number
+ * says a word changed. */
+static NmView *view_now(int listed)
+{
+    NmView *v = listed ? &view_list : &view_pipe;
+    uint32_t epoch, words[NM_VIEW_WORDS];
+
+    if (!(listed ? port_gx_view_shadow_epoch(&epoch) : port_gx_view_framed_epoch(&epoch))) return NULL;
+    if (!v->valid || v->epoch != epoch || v->margin != port_nm_cull_margin) {
+        if (!(listed ? port_gx_view_shadow(words) : port_gx_view_framed(words))) return NULL;
+        view_derive(v, words);
+        v->epoch = epoch;
+    }
+    return v;
+}
+
+static int view_test(NmView *v, const uint32_t *words, const NmBatch *b, const float *matrices, unsigned bones)
+{
+    if (!v->valid || v->margin != port_nm_cull_margin || memcmp(v->words, words, sizeof v->words)) view_derive(v, words);
+    return v->usable && view_hides(v, b, matrices, bones);
+}
+
+/* gfx_fifo.c's framer, for a batch in a called list (cull_at_call): the registers' words are its own. */
+int port_nm_hidden(const NmBatch *batch, const float *matrices, unsigned bones, const uint32_t *words)
+{
+    if (!view_test(&view_call, words, batch, matrices, bones)) return 0;
+    stats.hidden[2]++;
+    stats.hidden_vertices += batch->vertex_count;
+    return 1;
+}
+
+int port_nm_cull_at_call(void)
+{
+    return cull > 0 && cull_at_call;
+}
+
+/* The framer met an NM_LIST_VIEW whose words are not the registers': the batches left out of that list were tested
+ * with a view the list was not called with. */
+void port_nm_view_differs(void)
+{
+    if (!view_differed++) {
+        port_log("Ninja native: a display list was called with another view than the one its batches were tested "
+                 "with while it was recorded (retrace %u): from now on they are tested when the list is called",
+                 port_frame);
+    }
+    cull_at_call = 1;
+}
+
+/* Batches were left out of the display list being recorded for the view `v` (view_now's): the list says so, once a
+ * view. */
+static void view_mark(const NmView *v)
+{
+    static uint32_t marked_context = ~0u, marked_epoch;
+    uint32_t context = port_gx_native_context();
+    uint8_t command[NM_LIST_VIEW_BYTES];
+
+    if (context == marked_context && marked_epoch == v->epoch) return;
+    command[0] = NM_LIST_VIEW, command[1] = command[2] = command[3] = 0;
+    memcpy(command + 4, v->words, 4 * NM_VIEW_WORDS);
+    port_wg_write(command, (int)sizeof command);
+    marked_context = context;
+    marked_epoch = v->epoch;
+    stats.view_marks++;
+}
+
 /* -- meshes ---------------------------------------------------------------------------------------------- */
 
 typedef struct Builder {
@@ -460,6 +755,7 @@ typedef struct Builder {
     unsigned bone_count;
     uint16_t *slots;
     uint32_t slot_count;
+    uint8_t *colours;        /* fn_80287C14's: each vertex's colour */
     int fail;
 } Builder;
 
@@ -562,6 +858,43 @@ static uint16_t vertex_of(Builder *b, unsigned slot, const uint8_t *uv)
     return (uint16_t)(b->count - 1);
 }
 
+/* The mesh vertex for a strip vertex of fn_802A52C4 (fn_80287C14's models) whose record is `r` and whose texture
+ * coordinate is at `uv`: the record as the current model's chunk met stores it, its colour as it is. A record no chunk
+ * of the current model wrote is not done here. */
+static uint16_t vertex_of_record(Builder *b, int r, const uint8_t *uv)
+{
+    uint64_t key = (uint64_t)(uint32_t)r << 32 | be32(uv);
+    uint32_t h = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 40) & (b->hash_size - 1);
+    const NmEvent *ev;
+    const uint8_t *q;
+    NmVertex *v;
+    NmLink k;
+
+    while (b->hash[h]) {
+        if (b->keys[b->hash[h] - 1] == key) return (uint16_t)(b->hash[h] - 1);
+        h = (h + 1) & (b->hash_size - 1);
+    }
+    if (r < 0 || r >= RECORDS || !record_last[r] || !link_get(record_last[r], &k) ||
+        (int32_t)(k.event - current_events) < 0) {
+        b->fail = FAIL_REAL + 1;
+        return 0;
+    }
+    ev = &events[k.event & (EVENTS - 1)];
+    q = ev->source + k.record * RECORD_BYTES;
+    v = &b->vertices[b->count];
+    v->uv[0] = (int16_t)be16(uv), v->uv[1] = (int16_t)be16(uv + 2);
+    v->st[0] = (float)v->uv[0] * b->scale, v->st[1] = (float)v->uv[1] * b->scale;
+    v->position[0] = be_float(q), v->position[1] = be_float(q + 4), v->position[2] = be_float(q + 8);
+    v->normal[0] = be_float(q + 12), v->normal[1] = be_float(q + 16), v->normal[2] = be_float(q + 20);
+    memcpy(b->colours + 4 * b->count, q + 24, 4);
+    v->terms = 0, v->first = 0;
+    v->bone = (uint8_t)bone_of(b, k.event, (unsigned)r, 0);
+    b->bones[v->bone].uses++;
+    b->keys[b->count] = key;
+    b->hash[h] = ++b->count;
+    return (uint16_t)(b->count - 1);
+}
+
 /* The mesh of strip chunk `s` from the chains of the slots it reads now (fn_802A49F4's strips; each
  * vertex's texture coordinate is read where the console's strip reads it: from the strip's first record
  * on, 6 bytes a vertex). 0 and the reason counted when it cannot be. */
@@ -599,6 +932,10 @@ static int build(NmStrips *s)
     for (b.hash_size = 16; b.hash_size < total * 2; b.hash_size *= 2) {
     }
     b.hash = calloc(b.hash_size, sizeof *b.hash);
+    if (s->records) {
+        b.colours = malloc((total ? total : 1) * 4);
+        if (!b.colours) port_fatal("Ninja native: no memory");
+    }
     local = malloc((total ? total : 1) * sizeof *local);
     indices = malloc((triangles ? triangles : 1) * 3 * sizeof *indices);
     negative = malloc(triangles ? triangles : 1);
@@ -613,7 +950,11 @@ static int build(NmStrips *s)
         const uint8_t *record = q + 2;
         if (neg) length = -length;
         for (i = 0; i < (unsigned)length && !b.fail; i++) {
-            local[i] = vertex_of(&b, be16(record + i * step), s->kind == 0x40 ? no_uv : record + i * step + 2);
+            if (s->records) { /* fn_802A52C4: the coordinates from the strip's first record on, 6 bytes a vertex */
+                local[i] = vertex_of_record(&b, (int16_t)be16(record + i * step), record + 2 + 6 * i);
+            } else {
+                local[i] = vertex_of(&b, be16(record + i * step), s->kind == 0x40 ? no_uv : record + i * step + 2);
+            }
         }
         for (i = 2; i < (unsigned)length && !b.fail; i++) {
             uint16_t a = local[i - 2 + (i & 1)], c = local[i - 1 - (i & 1)], d = local[i];
@@ -630,7 +971,7 @@ static int build(NmStrips *s)
     if (b.fail) {
         stats.fails[b.fail - 1]++;
         free(b.vertices), free(b.keys), free(b.slots), free(b.hash), free(b.terms), free(local), free(indices),
-            free(negative);
+            free(negative), free(b.colours);
         return 0;
     }
 
@@ -651,7 +992,8 @@ static int build(NmStrips *s)
     for (i = 0; i < b.slot_count; i++) expected += slot_hash[b.slots[i]];
 
     bytes = sizeof *batch + b.count * sizeof(NmVertex) + b.term_count * sizeof(NmTerm) +
-            b.bone_count * sizeof(NmBone) + 3 * t * sizeof(uint16_t) + b.slot_count * sizeof(uint16_t) + t + 8;
+            b.bone_count * sizeof(NmBone) + 3 * t * sizeof(uint16_t) + b.slot_count * sizeof(uint16_t) + t + 8 +
+            (b.colours ? 4 * b.count : 0) + 4 + b.bone_count * 6 * sizeof(float);
     batch = nm_alloc(bytes);
     at = (uint8_t *)(batch + 1);
     memcpy(at, b.vertices, b.count * sizeof(NmVertex));
@@ -675,9 +1017,70 @@ static int build(NmStrips *s)
     at += b.slot_count * sizeof *b.slots;
     memcpy(at, negative, t);
     batch->negative = at;
+    at += t;
+    if (b.colours) {
+        memcpy(at, b.colours, 4 * b.count);
+        batch->colours = at;
+        at += 4 * b.count;
+    }
     batch->vertex_count = b.count;
     batch->index_count = 3 * t;
     for (i = 0; i < b.count; i++) batch->blended += b.vertices[i].terms != 0;
+    if (b.count && b.bone_count) { /* each bone's box of the positions it transforms (above, the test) */
+        float *boxes = (float *)(((uintptr_t)at + 3) & ~(uintptr_t)3), low[NM_BONES][3], high[NM_BONES][3];
+        int ok = b.bone_count <= NM_BONES;
+        uint32_t edges = 0x3F;
+        for (i = 0; i < b.bone_count && ok; i++) {
+            for (k = 0; k < 3; k++) low[i][k] = 3.0e38f, high[i][k] = -3.0e38f;
+        }
+#define BOX_ADD(bone_, position_)                                                                                      \
+    do {                                                                                                               \
+        unsigned box_bone = (bone_);                                                                                   \
+        if (box_bone >= b.bone_count) {                                                                                \
+            ok = 0;                                                                                                    \
+            break;                                                                                                     \
+        }                                                                                                              \
+        for (k = 0; k < 3; k++) {                                                                                      \
+            float box_value = (position_)[k];                                                                          \
+            if (!(fabsf(box_value) < 1.0e30f)) ok = 0;                                                                 \
+            if (box_value < low[box_bone][k]) low[box_bone][k] = box_value;                                            \
+            if (box_value > high[box_bone][k]) high[box_bone][k] = box_value;                                          \
+        }                                                                                                              \
+    } while (0)
+        for (i = 0; i < b.count && ok; i++) {
+            const NmVertex *v = &b.vertices[i];
+            if (!v->terms) {
+                BOX_ADD(v->bone, v->position);
+            } else { /* built from terms: among their points when the weights are not negative and add up to one */
+                float sum = 0.0f;
+                unsigned n;
+                if ((uint32_t)v->first + v->terms > b.term_count) ok = 0;
+                for (n = 0; n < v->terms && ok; n++) {
+                    const NmTerm *term = &b.terms[v->first + n];
+                    if (!(term->weight >= 0.0f)) ok = 0;
+                    sum = term->add ? sum + term->weight : term->weight;
+                    BOX_ADD(term->bone, term->position);
+                }
+                /* weights of bytes over 255 often add up to 254/255: the vertex is then that much nearer the eye than
+                 * a point among its terms' points, which is beyond the picture's edges with it but not the depths */
+                if (!(sum >= 1.0e-3f && sum <= 1.0f + 1.0e-5f)) ok = 0;
+                else if (sum < 1.0f - 1.0e-5f) edges = 0x0F;
+            }
+        }
+#undef BOX_ADD
+        if (ok) {
+            for (i = 0; i < b.bone_count; i++) {
+                float *box = boxes + 6 * i;
+                for (k = 0; k < 3; k++) {
+                    float centre = 0.5f * (low[i][k] + high[i][k]), up = high[i][k] - centre, down = centre - low[i][k];
+                    box[k] = low[i][k] <= high[i][k] ? centre : 0.0f;
+                    box[3 + k] = low[i][k] <= high[i][k] ? (up > down ? up : down) : -1.0f;
+                }
+            }
+        }
+        batch->boxes = ok ? boxes : NULL;
+        batch->box_edges = edges;
+    }
     batch->handle = handle_new(batch);
     batch->serial = ++batch_serial;
     s->batch = batch;
@@ -696,7 +1099,7 @@ static int build(NmStrips *s)
     stats.bone_sizes[b.bone_count <= 1 ? 0 : b.bone_count <= 7 ? 1 : 2]++;
     if (b.bone_count > stats.max_bones) stats.max_bones = b.bone_count;
     free(b.vertices), free(b.keys), free(b.slots), free(b.hash), free(b.terms), free(local), free(indices),
-        free(negative);
+        free(negative), free(b.colours);
     return 1;
 }
 
@@ -747,7 +1150,7 @@ static int kept_lists_native(void)
 
 /* Converts a model: its chunks, and whether it can be drawn natively. The strip chunks' meshes are made
  * when they are first drawn, from the slots' chains then. */
-static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
+static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist, int tree)
 {
     static uint8_t stored[SLOTS / 8], read[SLOTS / 8];
     const uint8_t *v = vlist, *p = plist;
@@ -759,6 +1162,8 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
     e->why = WHY_NATIVE;
     e->serial = ++serial;
     e->skinned = !vlist;
+    e->tree = tree;
+    if (tree && !vlist) note(e, WHY_TYPE); /* fn_80287C14's strips read their own model's records */
 #define READ_SLOTS(byte, bytes)                                                                     \
     do {                                                                                            \
         unsigned s_ = (byte) / SLOT_BYTES, last_ = ((byte) + (bytes) - 1) / SLOT_BYTES;             \
@@ -780,6 +1185,7 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
                 break;
             }
             h = be32(v + 4), idx = h & 0xFFFF, cnt = h >> 16;
+            if (tree && t != 0x2A) note(e, WHY_TYPE);
             switch (t) {
             case 0x29:
                 if (idx + cnt > SLOTS || !cnt) {
@@ -790,7 +1196,9 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
                 chunks++;
                 break;
             case 0x2A:
-                note(e, WHY_COLOURS);
+                if (!tree) note(e, WHY_COLOURS);
+                else if (idx + cnt > RECORDS || !cnt || cnt >= IMPLICIT_RECORDS) note(e, WHY_LIMITS);
+                else chunks++;
                 for (i = idx * 28 / SLOT_BYTES; i < SLOTS && (i + 1) * SLOT_BYTES <= (idx + cnt) * 28; i++) {
                     if (i * SLOT_BYTES >= idx * 28) stored[i >> 3] |= (uint8_t)(1u << (i & 7));
                 }
@@ -821,7 +1229,7 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
                 break;
             }
         }
-        if (type != 0x29) note(e, WHY_TYPE);
+        if (type != (tree ? 0x2Au : 0x29u)) note(e, WHY_TYPE);
         stride = type == 0x2A ? 28 : SLOT_BYTES;
         e->vbytes = (uint32_t)(v - vlist);
     }
@@ -833,6 +1241,7 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
         p += 2;
         if (c == 0xFF) break;
         if (kind < 8) {
+            if (tree && (kind == 4 || kind == 5)) note(e, WHY_KEPT); /* the tree walk does not take them */
             if (kind == 4) break; /* the rest is kept, for another model's chunk 5 */
             if (kind == 5 && !kept_lists_native()) note(e, WHY_KEPT);
         } else if (kind < 0x10) {
@@ -843,6 +1252,8 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
         } else {
             unsigned size = be16(p), count = be16(p + 2), nstrips = count & 0x3FFF, skip = count >> 14, rec, k;
             const uint8_t *q = p + 4;
+            if (tree && kind == 0x40) note(e, WHY_UNTEXTURED);
+            if (tree && kind > 0x42) note(e, WHY_TYPE);
             if (kind <= 0x42) {
                 rec = 2 * ((kind == 0x40 ? 1 : 3) + skip);
                 for (k = 0; k < nstrips; k++) {
@@ -883,7 +1294,7 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
         NmChunk *c;
         if (t == 0xFF) break;
         h = be32(v + 4);
-        if (t == 0x29 || t == 0x2C) {
+        if (t == 0x29 || t == 0x2C || (tree && t == 0x2A)) {
             c = &e->chunks[e->chunk_count];
             c->kind = (uint8_t)t;
             c->first = (uint16_t)(h & 0xFFFF), c->count = (uint16_t)(h >> 16);
@@ -919,6 +1330,7 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
                 s->at = p + 4;
                 s->strips = (uint16_t)(count & 0x3FFF), s->skip = (uint16_t)(count >> 14);
                 s->kind = (uint8_t)kind;
+                s->records = (uint8_t)(tree != 0);
             }
             p += 2 + 2 * size;
         }
@@ -970,16 +1382,37 @@ static int same_bytes(const uint8_t *a, const uint8_t *b, uint32_t n)
             if (x[i] != y[i]) return 0;
         }
         a += 4 * words, b += 4 * words, n -= 4 * words;
+        while (n) {
+            n--;
+            if (a[n] != b[n]) return 0;
+        }
+        return 1;
     }
     return !n || !memcmp(a, b, n);
 }
 
 /* A list's first and last bytes the same: enough for a model drawn the faithful way, whose meshes are not
- * kept (only the slots its strips read, made before it is drawn). */
+ * kept (only the slots its strips read, made before it is drawn). The last part starts on a word when both
+ * lists do (a poly list's size is often 2 more than a multiple of 4, and memcmp took the misaligned rest). */
+static inline int same_32(const uint8_t *a, const uint8_t *b)
+{
+    const NmWord *x = (const NmWord *)(const void *)a, *y = (const NmWord *)(const void *)b;
+    return !((x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]) | (x[4] ^ y[4]) | (x[5] ^ y[5]) |
+             (x[6] ^ y[6]) | (x[7] ^ y[7]));
+}
+
 static int same_ends(const uint8_t *a, const uint8_t *b, uint32_t n)
 {
-    uint32_t k = n < 32 ? n : 32;
-    return same_bytes(a, b, k) && same_bytes(a + n - k, b + n - k, k);
+    uint32_t k = n < 32 ? n : 32, start = n - k;
+    if (n >= 32 && !(((uintptr_t)a | (uintptr_t)b) & 3)) {
+        start &= ~3u;
+        if (!same_32(a, b) || !same_32(a + start, b + start)) return 0;
+        for (start += 32; start < n; start++) {
+            if (a[start] != b[start]) return 0;
+        }
+        return 1;
+    }
+    return same_bytes(a, b, k) && same_bytes(a + start, b + start, n - start);
 }
 
 /* Ranges the game stored for the GPU (DCFlushRange and the others, port/host/os.c): a model it rewrites in
@@ -1047,7 +1480,7 @@ static int unchanged(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
     return !n || same_bytes(e->copy + at, plist + (at - e->vbytes), n);
 }
 
-static NmEntry *entry_for(const uint8_t *vlist, const uint8_t *plist)
+static NmEntry *entry_for(const uint8_t *vlist, const uint8_t *plist, int tree)
 {
     unsigned bucket = bucket_of(vlist, plist);
     NmEntry **at = &buckets[bucket], *e;
@@ -1055,7 +1488,7 @@ static NmEntry *entry_for(const uint8_t *vlist, const uint8_t *plist)
 
     for (e = *at; e; at = &e->next, e = e->next) {
         if (++walk > stats.walk) stats.walk = walk;
-        if (e->plist != plist || e->vlist != vlist) continue;
+        if (e->plist != plist || e->vlist != vlist || e->tree != tree) continue;
         if (e->why == WHY_CHANGING) return e; /* one that kept changing stays so */
         if (unchanged(e, vlist, plist)) return e;
         /* changed since it was converted: again, a few times */
@@ -1066,8 +1499,8 @@ static NmEntry *entry_for(const uint8_t *vlist, const uint8_t *plist)
             stats.changed++;
             e = nm_alloc(sizeof *e);
             e->vlist = vlist, e->plist = plist, e->changes = changes;
-            convert(e, vlist, plist);
-    e->dirty_seen = dirty_count;
+            convert(e, vlist, plist, tree);
+            e->dirty_seen = dirty_count;
             if (changes > CHANGES_ALLOWED && e->why == WHY_NATIVE) e->why = WHY_CHANGING;
             e->next = buckets[bucket];
             buckets[bucket] = e;
@@ -1077,7 +1510,7 @@ static NmEntry *entry_for(const uint8_t *vlist, const uint8_t *plist)
     if (memory_used > memory_limit) evict(memory_limit / 2, 120);
     e = nm_alloc(sizeof *e);
     e->vlist = vlist, e->plist = plist;
-    convert(e, vlist, plist);
+    convert(e, vlist, plist, tree);
     e->dirty_seen = dirty_count;
     stats.builds++;
     e->next = buckets[bucket];
@@ -1109,10 +1542,20 @@ static void log_stats(void)
              stats.not_ready[1], stats.not_ready_vertices[1],
              stats.batches, stats.vertices, stats.blended, stats.bones, stats.list_batches, stats.list_vertices,
              stats.no_handle, stale_handles, stats.strip_fallbacks, stats.made_slots, stats.lost, stats.links);
+    if (stats.tree_models[0] || stats.tree_models[1] || stats.tree_models[2])
+        port_log("Ninja native, retraces %u-%u: models of fn_80287C14 %u native, %u the faithful way, %u not walkable then; "
+                 "records made %u", stats.since, port_frame, stats.tree_models[0], stats.tree_models[1],
+                 stats.tree_models[2], stats.made_records);
     if (stats.kept_native || stats.kept_faithful)
         port_log("Ninja native, retraces %u-%u: kept lists drawn by native models %u, of them the faithful way %u", stats.since,
                  port_frame, stats.kept_native + stats.kept_faithful, stats.kept_faithful);
     stale_handles = 0;
+    if (cull > 0)
+        port_log("Ninja native, retraces %u-%u: batches the screen shows nothing of, not drawn: %u into the pipe, %u into "
+                 "display lists (%u lists told), %u when their list was called (%u vertices in all); not tested: %u "
+                 "without a box, %u with the view not known; lists called with another view %u",
+                 stats.since, port_frame, stats.hidden[0], stats.hidden[1], stats.view_marks, stats.hidden[2],
+                 stats.hidden_vertices, stats.unboxed, stats.view_unknown, view_differed);
     port_log("Ninja native: meshes made %u own, %u shared (vertices %u, %u blended: 2 terms %u, 3 %u, 4 %u, more %u; "
              "bones 1: %u, 2-7: %u, 8+: %u, most %u); not made%s; slots made another way %u, given up %u; models "
              "converted %u, changed %u, evicted %u (longest lookup %u, compared whole after a store %u of %u stores); %u KB",
@@ -1129,12 +1572,48 @@ static void log_stats(void)
  * not transformed), 0 for the faithful way, after the slots it reads that other models skipped are made.
  * `type` is the vertex type the model before left (aramSize), which a model without vertex chunks draws
  * with. */
+static int model_begin(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
+                       const uint8_t *scale, uint32_t type, int tree, int allowed);
+
 int port_nm_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
                   const uint8_t *scale, uint32_t type)
 {
+    return model_begin(vlist, plist, matrix, base, scale, type, 0, 1);
+}
+
+/* fn_80287C14, before its vertex chunks (SOAL_NM_TREE, default 0; it needs SOAL_NM_WALK and SOAL_NINJA_NATIVE): 1 when
+ * the model is drawn natively, its chunks of type 0x2A then met and not transformed (meet_records) and its poly list
+ * walked in host code (nm_state.c port_nm_walk_tree), which draws its strips from meshes whose vertices carry the
+ * records' colours. Only a model whose list that walk takes now (port_nm_tree_walkable); `type` is the vertex type the
+ * model before left (lbl_80347E18). */
+int port_nm_tree_walkable(const uint8_t *plist); /* nm_state.c */
+
+int port_nm_tree_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
+                       uint32_t type)
+{
+    int native;
+    if (trees < 0) {
+        trees = port_setting_number("SOAL_NM_TREE", 0) != 0;
+        if (trees) port_log("Ninja's other drawer's models (fn_80287C14) drawn from meshes (SOAL_NM_TREE)");
+    }
+    current = NULL;
+    externals_made = 0;
+    if (!trees) return 0;
+    if (plist && !port_nm_tree_walkable(plist)) {
+        stats.tree_models[2]++;
+        return model_begin(vlist, plist, matrix, base, NULL, type, 1, 0);
+    }
+    native = model_begin(vlist, plist, matrix, base, NULL, type, 1, 1);
+    stats.tree_models[native ? 0 : 1]++;
+    return native;
+}
+
+static int model_begin(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
+                       const uint8_t *scale, uint32_t type, int tree, int allowed)
+{
     NmEntry *e;
     unsigned i, s;
-    float weight_scale;
+    float weight_scale = 0.0f;
 
     current = NULL;
     externals_made = 0;
@@ -1143,6 +1622,7 @@ int port_nm_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *mat
         memory_limit = (uint32_t)port_setting_number("SOAL_NM_MEMORY", 8 << 20);
         check_bytes = (uint32_t)port_setting_number("SOAL_NM_CHECK", 128);
         in_lists = port_setting_number("SOAL_NM_LISTS", 1) != 0;
+        cull = port_setting_number("SOAL_NM_CULL", 1) != 0;
         vertex_models = port_setting_number("SOAL_NM_VERTEX_MODELS", 1) != 0;
         if (enabled) dirty_pages = calloc(DIRTY_PAGES, sizeof *dirty_pages);
         if (!dirty_pages) enabled = 0;
@@ -1156,12 +1636,13 @@ int port_nm_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *mat
         free_retired();
     }
     slot_base = base;
-    e = entry_for(vlist, plist);
+    e = entry_for(vlist, plist, tree);
     e->used = port_frame;
     if (e->why == WHY_NATIVE && !vlist && (type & 0xFF) != 0x29) {
         stats.models[WHY_TYPE]++;
         stats.model_vertices[WHY_TYPE] += e->strip_vertices;
-    } else if (e->why == WHY_NATIVE && !port_gx_native_ready() && !(in_lists && port_gx_list_natives())) {
+    } else if (e->why == WHY_NATIVE &&
+               (!allowed || (!port_gx_native_ready() && !(in_lists && port_gx_list_natives())))) {
         stats.not_ready[e->skinned]++;
         stats.not_ready_vertices[e->skinned] += e->strip_vertices;
     } else {
@@ -1172,8 +1653,11 @@ int port_nm_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *mat
             current = e;
             e->cursor = 0;
             current_events = event_head + 1;
-            memcpy(&weight_scale, &(uint32_t){be32(scale)}, 4);
-            for (i = 0; i < e->chunk_count; i++) meet(&e->chunks[i], matrix, weight_scale);
+            if (scale) memcpy(&weight_scale, &(uint32_t){be32(scale)}, 4);
+            for (i = 0; i < e->chunk_count; i++) {
+                if (e->chunks[i].kind == 0x2A) meet_records(&e->chunks[i], matrix);
+                else meet(&e->chunks[i], matrix, weight_scale);
+            }
             return 1;
         }
     }
@@ -1212,7 +1696,7 @@ void port_nm_kept_begin(NmKeptSave *save, const uint8_t *kept, uint32_t type)
         externals_made = 0;
         return;
     }
-    e = entry_for(NULL, kept);
+    e = entry_for(NULL, kept, 0);
     e->used = port_frame;
     if (e->why == WHY_NATIVE && (type & 0xFF) == 0x29) {
         current = e;
@@ -1273,11 +1757,41 @@ uint32_t port_nm_strip_result(void)
     return nm_result;
 }
 
-/* The event of a bone now: the link `depth` before the newest of its slot's chain. */
-static const NmEvent *bone_event(const NmBone *b)
+/* The same for fn_802A52C4's strips (fn_80287C14's models: records of 28 bytes; `shorts` shorts a vertex, the record
+ * first): the slots under each record made, which makes the records met there and not made yet. */
+void port_nm_make_tree(const uint8_t *p, uint32_t strips, uint32_t shorts)
+{
+    unsigned step = 2 * shorts, k;
+    if (!port_nm_marks || !slot_base) return;
+    for (k = 0; k < strips; k++) {
+        int length = (int16_t)be16(p), i;
+        if (length < 0) length = -length;
+        p += 2;
+        for (i = 0; i < length; i++, p += step) {
+            int r = (int16_t)be16(p);
+            unsigned s, last;
+            if (r < 0) continue;
+            last = ((unsigned)r * RECORD_BYTES + RECORD_BYTES - 1) / SLOT_BYTES;
+            for (s = (unsigned)r * RECORD_BYTES / SLOT_BYTES; s <= last && s < SLOTS; s++) {
+                if (pending(s)) make_slot(s);
+            }
+        }
+    }
+}
+
+/* The event of a bone now: the link `depth` before the newest of its slot's chain; for records (fn_80287C14's), the
+ * record's chunk met, which must be the current model's. */
+static const NmEvent *bone_event(const NmBone *b, int records)
 {
     uint32_t l = slot_last[b->slot];
     unsigned d;
+    if (records) {
+        NmLink k;
+        if (b->slot >= RECORDS || !link_get(record_last[b->slot], &k) || (int32_t)(k.event - current_events) < 0) {
+            return NULL;
+        }
+        return &events[k.event & (EVENTS - 1)];
+    }
     for (d = 0;; d++) {
         NmLink k;
         if (!link_get(l, &k)) return NULL;
@@ -1287,6 +1801,8 @@ static const NmEvent *bone_event(const NmBone *b)
 }
 
 void port_gx_vertex_kept(void);
+extern unsigned int port_nm_draw_flags; /* nm_state.c: NM_NATIVE_STATE for a draw with the walk's state */
+void port_nm_state_send(void);          /* ... which the stream gets when the draw is made */
 
 /* fn_802A49F4's strip chunk at `p` of the current model (or fn_802A2F84's, format 0: chunk 0x40, records of a slot
  * and `skip` shorts), as one NM_DRAW; the stream after it, or NULL when it
@@ -1336,7 +1852,7 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
     if (s->batch->index_count) {
         float m[12 * NM_BONES];
         for (i = 0; i < s->bone_count; i++) {
-            const NmEvent *ev = bone_event(&s->bones[i]);
+            const NmEvent *ev = bone_event(&s->bones[i], s->records);
             if (!ev) {
                 stats.strip_fallbacks++;
                     stats.lost++;
@@ -1350,6 +1866,26 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
             stats.strip_fallbacks++;
             return NULL;
         }
+        if (cull > 0) { /* nothing of it on the screen: not drawn (above) */
+            int hidden = 0;
+            if (!s->batch->boxes) {
+                stats.unboxed++;
+            } else if (!port_gx_view_identity()) {
+                stats.view_unknown++;
+            } else if (!listed || !cull_at_call) {
+                const NmView *v = view_now(listed);
+                if (!v) stats.view_unknown++;
+                else hidden = v->usable && view_hides(v, s->batch, m, s->bone_count);
+                if (hidden && listed) view_mark(v);
+            }
+            if (hidden) {
+                stats.hidden[listed]++;
+                stats.hidden_vertices += s->batch->vertex_count;
+                port_gx_vertex_kept(); /* as after a draw: the next GX draw's descriptor counts as written */
+                goto after;
+            }
+        }
+        if (port_nm_draw_flags & NM_NATIVE_STATE) port_nm_state_send(); /* nm_state.c: the walk's state, before its draw */
         /* GXBegin's state, without the flush primitive a draw after raster writes gets (GXSetMisc's
          * GX_MT_XF_FLUSH): NM_DRAW does not use the GX vertex state; the next draw sends none either, as after
          * the faithful strips with the vertex format memo. While a list is recorded, into the list. */
@@ -1362,7 +1898,8 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
         }
         memcpy(to + 8, m, 48 * s->bone_count);
         to[0] = listed ? NM_LIST_DRAW : NM_DRAW;
-        to[1] = (uint8_t)((flip ? NM_FLIP : 0) | (format == 3 ? NM_FORMAT3 : 0) | (format == 0 ? NM_UNTEXTURED : 0));
+        to[1] = (uint8_t)((flip ? NM_FLIP : 0) | (format == 3 ? NM_FORMAT3 : 0) | (format == 0 ? NM_UNTEXTURED : 0) |
+                          port_nm_draw_flags);
         to[2] = (uint8_t)s->bone_count;
         to[3] = 0;
         {
@@ -1381,6 +1918,7 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
         stats.blended += s->batch->blended;
         stats.bones += s->bone_count;
     }
+after:
     /* the stream after the chunk's strips */
     {
         const uint8_t *q = p;
@@ -1401,7 +1939,8 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
  * In the strip drawer (ninja_802A44F0.c): 12 no strips while a display list is recorded; 13 strips drawn
  * straight: their state only, no draw. 14 (gfx_draw.c): the drawing thread draws nothing, the game thread does
  * all its work. Per strip chunk's material: 15 20 GX calls more that change nothing; 16 20 calls of a host
- * function that does nothing. Ninja's other drawer (fn_80287C14): 20 the whole model; 21 its poly list. */
+ * function that does nothing. Ninja's other drawer (fn_80287C14): 20 the whole model; 21 its poly list. The host walk
+ * (nm_state.c): 22 its textures, materials, blends and culling not applied to the GX library. */
 int port_nj_probe(void)
 {
     static int probe = -1;
@@ -1486,19 +2025,34 @@ void port_nj_census(int32_t what, uint32_t a, uint32_t b, uint32_t c)
  * textured strips (0x41, 0x42) of models of type 0x2A, how many read only slots the model's own chunks 0x2A store.
  * Logged every 600 retraces. */
 extern int32_t fn_8029CFF0(void);
+static uint32_t tree_marks[2], tree_counts[3];
+static int tree_on;
+
+/* After fn_80287C14's walks: what they began. */
+void port_nj_census_tree_end(void)
+{
+    extern unsigned int port_gx_begin_count, port_gx_flush_count;
+    tree_counts[0] += port_gx_begin_count - tree_marks[0];
+    tree_counts[1] += port_gx_flush_count - tree_marks[1];
+    tree_counts[2]++;
+}
+
 void port_nj_census_tree(const uint32_t *vlist, const int16_t *plist)
 {
     enum { RANGES = 64 };
     static int on = -1;
     static uint32_t since, models, model_mask[16], mask_vertices[16], strips[3][4], strip_vertices[3][4];
-    static uint32_t own, foreign, lighted, kept_lists, model_vertices;
+    static uint32_t own, foreign, lighted, kept_lists, model_vertices, kept_calls, strip_count[3][4], env;
+    extern unsigned int port_gx_begin_count, port_gx_flush_count;
+    extern uint8_t lbl_803458A8[]; /* the kept lists (chunk 4), called by chunk 5 */
     uint16_t first[RANGES], count[RANGES];
-    unsigned ranges = 0, mask = 0, type = 0, i;
-    const uint8_t *v = (const uint8_t *)vlist, *p = (const uint8_t *)plist;
+    unsigned ranges = 0, mask = 0, type = 0, i, depth = 0;
+    const uint8_t *v = (const uint8_t *)vlist, *p = (const uint8_t *)plist, *stack[4];
 
-    if (on < 0) on = port_setting_number("SOAL_NJ_CENSUS", 0) == 2, since = port_frame;
+    if (on < 0) on = tree_on = port_setting_number("SOAL_NJ_CENSUS", 0) == 2, since = port_frame;
     if (!on) return;
     models++;
+    tree_marks[0] = port_gx_begin_count, tree_marks[1] = port_gx_flush_count;
     while (v && (be32(v) & 0xFF) != 0xFF) {
         uint32_t w = be32(v), h = be32(v + 4), kind = w & 0xFF;
         type = w & 0x7FFF;
@@ -1516,9 +2070,24 @@ void port_nj_census_tree(const uint32_t *vlist, const int16_t *plist)
     while (p) {
         int c = (int16_t)be16(p), kind = c & 0xFF;
         p += 2;
-        if (c == 0xFF) break;
+        if (c == 0xFF) {
+            if (!depth) break;
+            p = stack[--depth]; /* back from a kept list */
+            continue;
+        }
         if (kind < 8) {
-            if (kind == 4) { kept_lists++; break; }
+            if (kind == 4) {
+                kept_lists++;
+                if (!depth) break;
+                p = stack[--depth];
+                continue;
+            }
+            if (kind == 5 && depth < 4) { /* the kept list it calls, walked here as fn_80287F00 does */
+                kept_calls++;
+                stack[depth++] = p;
+                p = (const uint8_t *)(uintptr_t)be32(lbl_803458A8 + 4 * (((unsigned)c >> 8) & 0xFF));
+                if (!p) p = stack[--depth];
+            }
         } else if (kind < 0x10) {
             p += 2;
             if (be16(p) & 0x18) p += 16;
@@ -1531,6 +2100,8 @@ void port_nj_census_tree(const uint32_t *vlist, const int16_t *plist)
             uint32_t total = 0;
             t = (type & 0xFF) == 0x29 ? 0 : (type & 0xFF) == 0x2A ? 1 : 2;
             k = kind == 0x40 ? 0 : kind == 0x41 || kind == 0x42 ? 1 : kind < 0x48 ? 2 : 3;
+            if (k == 1 && (c >> 8 & 0x40)) env++;
+            strip_count[t][k] += cnt;
             for (i = 0; i < cnt; i++) {
                 int length = (int16_t)be16(q);
                 q += 2;
@@ -1570,8 +2141,25 @@ void port_nj_census_tree(const uint32_t *vlist, const int16_t *plist)
                  strip_vertices[0][0], strip_vertices[0][1], strips[1][0], strips[1][1], strips[1][2], strips[1][3],
                  strip_vertices[1][0], strip_vertices[1][1], strips[2][0], strips[2][1], strips[2][2], strips[2][3], own,
                  foreign, lighted);
+        port_log("Ninja tree census: kept lists called %u; strips in the chunks of type 0x29 %u %u %u %u, 0x2A %u %u %u %u, "
+                 "other %u %u %u %u; textured chunks with the normal's coordinates (flag 0x40) %u", kept_calls,
+                 strip_count[0][0], strip_count[0][1], strip_count[0][2], strip_count[0][3], strip_count[1][0],
+                 strip_count[1][1], strip_count[1][2], strip_count[1][3], strip_count[2][0], strip_count[2][1],
+                 strip_count[2][2], strip_count[2][3], env);
+        {
+            static uint32_t all_begins, all_flushes, all_calls, all_bytes;
+            extern unsigned int port_gx_list_calls, port_gx_list_call_bytes;
+            port_log("Ninja tree census: in the walks (fn_80287F00) draws begun %u, flush primitives %u, walks %u; in all, "
+                     "draws begun %u, flush primitives %u, display lists called %u (%u bytes)", tree_counts[0],
+                     tree_counts[1], tree_counts[2], port_gx_begin_count - all_begins, port_gx_flush_count - all_flushes,
+                     port_gx_list_calls - all_calls, port_gx_list_call_bytes - all_bytes);
+            all_begins = port_gx_begin_count, all_flushes = port_gx_flush_count;
+            all_calls = port_gx_list_calls, all_bytes = port_gx_list_call_bytes;
+        }
+        memset(tree_counts, 0, sizeof tree_counts);
         since = port_frame;
-        models = model_vertices = own = foreign = lighted = kept_lists = 0;
+        models = model_vertices = own = foreign = lighted = kept_lists = kept_calls = env = 0;
+        memset(strip_count, 0, sizeof strip_count);
         memset(model_mask, 0, sizeof model_mask), memset(mask_vertices, 0, sizeof mask_vertices);
         memset(strips, 0, sizeof strips), memset(strip_vertices, 0, sizeof strip_vertices);
     }

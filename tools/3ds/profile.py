@@ -2,15 +2,17 @@
 """Where the program's threads spend their time on the console: samples taken through Luma3DS's debugger
 (Rosalina's GDB server), with no special build.
 
-    python tools/3ds/profile.py CONSOLE_IP [--seconds 30] [--interval 0.02] [--depth 12] [--pid PID]
+    python tools/3ds/profile.py CONSOLE_IP [--seconds 30] [--interval 0.02] [--depth 12] [--pid PID] [--main]
     python tools/3ds/profile.py CONSOLE_IP --list        # the processes the debugger sees
 
 The debugger must be on: Rosalina's menu (L, Down, Select), "Debugger options...", "Enable debugger". The
 script attaches to the program's process (the one named "3dsx_app", as Luma's loader starts it, or --pid),
 then stops it every --interval seconds, reads every thread's registers and the frames on its stack, lets it
 go on, and at the end detaches. Each stop holds all threads for a few milliseconds, so the program runs
-slower while it is sampled; where each thread is when it is stopped is what counts. The report gives, by
-thread, the functions the samples were in (self) and those on the stack (including callers, through the
+slower while it is sampled; where each thread is when it is stopped is what counts. Each thread read at a stop
+costs a few exchanges with the console (tens of milliseconds each over Wi-Fi): --main reads only the process's
+first thread (the game's), and a longer --interval lets the program run at its own speed between stops. The
+report gives, by thread, the functions the samples were in (self) and those on the stack (including callers, through the
 frame pointers the build keeps), named from the ELF's symbols (llvm-nm, or devkitARM's nm in WSL).
 Samples go to build/arm-probe/3ds/profile-TIME.txt as well."""
 import argparse
@@ -233,6 +235,7 @@ def main():
     parser.add_argument("--pid", type=lambda s: int(s, 0))
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--top", type=int, default=30)
+    parser.add_argument("--main", action="store_true", help="only the process's first thread (the game's)")
     args = parser.parse_args()
 
     gdb = connect(args.address)
@@ -259,9 +262,11 @@ def main():
     deadline = time.monotonic() + args.seconds
     samples = 0
     watched = gdb.threads()
+    if args.main:
+        watched = watched[:1]
     try:
         while time.monotonic() < deadline:
-            if samples == 3:  # from here on, only the threads that were not waiting in the kernel each time
+            if samples == 3 and not args.main:  # from here on, only the threads that were not waiting in the kernel each time
                 watched = [t for t in watched if any(not n.startswith("svc") for n in selfs[t])] or watched
             for thread in watched:
                 regs = gdb.registers(thread)

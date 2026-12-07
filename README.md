@@ -71,5 +71,7 @@ build over the network.
 
 ## Credits
 The decompilation this port is built from, and the libraries' sources, are described in
-`extern/README.md`. *Skies of Arcadia Legends* is © SEGA. This project is not affiliated with SEGA or
+`extern/README.md`. Comments and notes that cite `docs/port.md`, `docs/ninja.md`, `docs/engine.md`,
+`docs/recon.md`, `docs/sdk.md` or `docs/phase4.md` refer to that decompilation's documents, which are not
+part of this repository; `docs/` here holds only this port's own. *Skies of Arcadia Legends* is © SEGA. This project is not affiliated with SEGA or
 Nintendo.

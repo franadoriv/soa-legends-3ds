@@ -5,7 +5,9 @@ port 5001 (port/3ds/remote_3ds.c): screenshots, buttons, the log, the run's pace
     python tools/3ds/remote.py CONSOLE_IP status
     python tools/3ds/remote.py CONSOLE_IP shot [--bottom] [--out FILE.png]
     python tools/3ds/remote.py CONSOLE_IP press A [FRAMES]       # A+UP, STICK_LEFT, C_UP ...
-    python tools/3ds/remote.py CONSOLE_IP log [--from BYTE] [--follow]
+    python tools/3ds/remote.py CONSOLE_IP log [--from BYTE] [--follow] [--before]
+    python tools/3ds/remote.py CONSOLE_IP get SD_PATH [--out FILE]   # sdmc:/luma/dumps/arm11/NAME.dmp ...
+    python tools/3ds/remote.py CONSOLE_IP list SD_FOLDER
     python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE ...] [--no-pack] [--no-restart]
     python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE ...]
     python tools/3ds/remote.py CONSOLE_IP wait [--timeout SECONDS]
@@ -15,7 +17,10 @@ send packs build/arm-probe/3ds/soal (build_arm.py --3ds) as run.py --live does, 
 console under a name of its own (sdmc:/3ds/soal/soal-NNNNNNNN.3dsx: Luma's loader started a file of the
 name it had loaded before as it was then) and restarts the program from it; the first run is started with
 run.py --live, or from the Homebrew Launcher's menu, which lists those files. Screenshots go to the ignored
-build/arm-probe/3ds/shots/: they hold the game's pictures and stay out of the repository."""
+build/arm-probe/3ds/shots/: they hold the game's pictures and stay out of the repository. log --before
+gives the log of the run before this one (kept at each start): what a run that took the console down said
+last. get reads any file of the SD card into build/arm-probe/3ds/files/ (crash.py reads Luma3DS's exception
+dumps)."""
 import argparse
 import socket
 import struct
@@ -100,29 +105,40 @@ def to_rgb(data, pixel_format):
     sys.exit("no conversion for %s yet" % pixel_format)
 
 
-def shot(address, bottom, out):
-    answer, connection = ask(address, "shot bottom" if bottom else "shot top", timeout=30)
+def shot(address, bottom, out, at=None):
+    """The screen's buffer as a PNG. With `at` (the top screen), the first frame shown that the game made at that
+    retrace or later, copied by the program when it comes: exact whatever the network's delays."""
+    if at is not None:
+        answer, connection = ask(address, "shot top %d" % at, timeout=90)
+    else:
+        answer, connection = ask(address, "shot bottom" if bottom else "shot top", timeout=30)
     words = answer.split()
-    if len(words) != 6 or words[0] != "shot":
+    if len(words) not in (6, 7) or words[0] != "shot":
         sys.exit(answer)
-    _, screen, columns, rows, pixel_format, size = words
+    _, screen, columns, rows, pixel_format, size = words[:6]
     columns, rows, size = int(columns), int(rows), int(size)
     data = read_exactly(connection, size)
     connection.close()
-    rgb = to_rgb(data, pixel_format)
-    # The buffer is the screen turned: each of its lines of `columns` pixels is one column of the screen,
-    # from the left, its pixels from the bottom up. On the screen: `rows` wide, `columns` high.
-    width, height = rows, columns
-    lines = []
-    for y in range(height):
-        source = height - 1 - y
-        lines.append(b"".join(rgb[(x * columns + source) * 3:(x * columns + source) * 3 + 3] for x in range(width)))
     if out is None:
         out = SHOTS / ("%s-%s.png" % (screen, datetime.now().strftime("%Y%m%d-%H%M%S")))
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    write_png(out, width, height, lines)
-    print("%s: %dx%d, %s" % (out, width, height, pixel_format))
+    made = " (made at retrace %s)" % words[6] if len(words) == 7 else ""
+    one = len(data)
+    if len(words) == 7 and size == 2 * columns * rows * {"BGR8": 3, "RGBA8": 4}.get(pixel_format, 2):
+        one = size // 2  # stereo: the left eye, then the right
+    for eye, start in enumerate(range(0, len(data), one)):
+        rgb = to_rgb(data[start:start + one], pixel_format)
+        # The buffer is the screen turned: each of its lines of `columns` pixels is one column of the screen,
+        # from the left, its pixels from the bottom up. On the screen: `rows` wide, `columns` high.
+        width, height = rows, columns
+        lines = []
+        for y in range(height):
+            source = height - 1 - y
+            lines.append(b"".join(rgb[(x * columns + source) * 3:(x * columns + source) * 3 + 3] for x in range(width)))
+        path = out if eye == 0 else out.with_name(out.stem + "-right" + out.suffix)
+        write_png(path, width, height, lines)
+        print("%s: %dx%d, %s%s" % (path, width, height, pixel_format, made))
 
 
 def log(address, start, follow):
@@ -142,6 +158,32 @@ def log(address, start, follow):
             return
         if size < 65536:
             time.sleep(1)
+
+
+def get(address, path, out):
+    """A file of the console's SD card, read in pieces of 64 KB at most."""
+    data, at = b"", 0
+    while True:
+        answer, connection = ask(address, "get %s %d" % (path, at))
+        words = answer.split()
+        if len(words) != 3 or words[0] != "file":
+            connection.close()
+            sys.exit(answer)
+        at, size = int(words[1]), int(words[2])
+        data += read_exactly(connection, size)
+        connection.close()
+        if size < 65536:
+            return data if out is None else Path(out).write_bytes(data)
+
+
+def list_folder(address, path):
+    answer, connection = ask(address, "list %s" % path)
+    words = answer.split()
+    if len(words) != 2 or words[0] != "list":
+        connection.close()
+        sys.exit(answer)
+    sys.stdout.write(read_exactly(connection, int(words[1])).decode("utf-8", "replace"))
+    connection.close()
 
 
 def wait(address, timeout):
@@ -194,15 +236,15 @@ def measure(address, start, end, shots, tag):
     if first > start + 3:
         print("(started late, at %d)" % first)
     for wanted in sorted(r for r in shots if r < end):
-        wait_for(address, wanted)
-        shot(address, False, SHOTS / ("%s-%05d.png" % (tag, wanted)))
+        wait_for(address, wanted - 120)
+        shot(address, False, SHOTS / ("%s-%05d.png" % (tag, wanted)), wanted)
     wait_for(address, max(end - 300, first + 1))
     last, line = retrace_line(address, "status %d" % end)
     print(line)
     print("covered retraces %d to %d" % (first, last))
     for wanted in sorted(r for r in shots if r >= end):
-        wait_for(address, wanted)
-        shot(address, False, SHOTS / ("%s-%05d.png" % (tag, wanted)))
+        wait_for(address, wanted - 120)
+        shot(address, False, SHOTS / ("%s-%05d.png" % (tag, wanted)), wanted)
     return True
 
 
@@ -234,6 +276,12 @@ def main():
     one = commands.add_parser("log", help="the program's log")
     one.add_argument("--from", dest="start", type=int, help="from this byte (default: the last 4096)")
     one.add_argument("--follow", action="store_true", help="keep reading as it grows (Ctrl+C ends)")
+    one.add_argument("--before", action="store_true", help="the log of the run before this one, whole")
+    one = commands.add_parser("get", help="a file of the console's SD card")
+    one.add_argument("path", help="sdmc:/...")
+    one.add_argument("--out", help="where to write it (default build/arm-probe/3ds/files/NAME)")
+    one = commands.add_parser("list", help="a folder of the console's SD card")
+    one.add_argument("path", help="sdmc:/...")
     one = commands.add_parser("send", help="pack the build, save it on the console and restart into it")
     one.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting in the RomFS")
     one.add_argument("--trace", default="time", help="SOAL_TRACE (default time)")
@@ -257,8 +305,20 @@ def main():
             ok = True
         elif args.command == "press":
             ok = simple(args.address, "press %s %d" % (args.names, args.frames))
+        elif args.command == "log" and args.before:
+            sys.stdout.write(get(args.address, "sdmc:/3ds/soal/log-before.txt", None).decode("utf-8", "replace"))
+            ok = True
         elif args.command == "log":
             log(args.address, args.start, args.follow)
+            ok = True
+        elif args.command == "get":
+            out = Path(args.out) if args.out else run.OUT / "files" / args.path.replace("\\", "/").split("/")[-1]
+            out.parent.mkdir(parents=True, exist_ok=True)
+            get(args.address, args.path, out)
+            print("%s: %d bytes" % (out, out.stat().st_size))
+            ok = True
+        elif args.command == "list":
+            list_folder(args.address, args.path)
             ok = True
         elif args.command == "send":
             send(args.address, args.set, not args.no_pack, not args.no_restart, args.trace)

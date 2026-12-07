@@ -56,6 +56,74 @@ typedef struct Screen {
 
 /* -- prepared state --------------------------------------------------------------------------------- */
 
+/* A stage's colour and alpha combiners (0xC0 + 2i, 0xC1 + 2i), its order (the stage's 12 bits of 0x28 + i/2, moved
+ * down) and the konstant selection word (0xF6 + i/2); the swap tables from the registers. */
+void gfx_decode_stage(GfxStage *stage, unsigned i, uint32_t color, uint32_t alpha, uint32_t order, uint32_t select)
+{
+    unsigned ras_table = alpha & 3, tex_table = alpha >> 2 & 3;
+
+    stage->color_in[3] = color & 15, stage->color_in[2] = color >> 4 & 15;
+    stage->color_in[1] = color >> 8 & 15, stage->color_in[0] = color >> 12 & 15;
+    stage->color_bias = color >> 16 & 3, stage->color_op = color >> 18 & 1;
+    stage->color_clamp = color >> 19 & 1, stage->color_scale = color >> 20 & 3;
+    stage->color_dest = color >> 22 & 3;
+    stage->alpha_in[3] = alpha >> 4 & 7, stage->alpha_in[2] = alpha >> 7 & 7;
+    stage->alpha_in[1] = alpha >> 10 & 7, stage->alpha_in[0] = alpha >> 13 & 7;
+    stage->alpha_bias = alpha >> 16 & 3, stage->alpha_op = alpha >> 18 & 1;
+    stage->alpha_clamp = alpha >> 19 & 1, stage->alpha_scale = alpha >> 20 & 3;
+    stage->alpha_dest = alpha >> 22 & 3;
+    stage->tex_map = order & 7, stage->tex_coord = order >> 3 & 7;
+    stage->tex_enable = order >> 6 & 1, stage->ras_channel = order >> 7 & 7;
+    stage->konst_color = (i & 1 ? select >> 14 : select >> 4) & 31;
+    stage->konst_alpha = (i & 1 ? select >> 19 : select >> 9) & 31;
+    /* GXSetTevSwapModeTable: table t keeps red and green in 0xF6+2t, blue and alpha in 0xF7+2t. */
+    stage->ras_swap[0] = gfx.bp[0xF6 + 2 * ras_table] & 3, stage->ras_swap[1] = gfx.bp[0xF6 + 2 * ras_table] >> 2 & 3;
+    stage->ras_swap[2] = gfx.bp[0xF7 + 2 * ras_table] & 3, stage->ras_swap[3] = gfx.bp[0xF7 + 2 * ras_table] >> 2 & 3;
+    stage->tex_swap[0] = gfx.bp[0xF6 + 2 * tex_table] & 3, stage->tex_swap[1] = gfx.bp[0xF6 + 2 * tex_table] >> 2 & 3;
+    stage->tex_swap[2] = gfx.bp[0xF7 + 2 * tex_table] & 3, stage->tex_swap[3] = gfx.bp[0xF7 + 2 * tex_table] >> 2 & 3;
+}
+
+/* A texture map's mode (0x80), image (0x88), address (0x94) and palette (0x98) registers. */
+void gfx_decode_binding(GfxBinding *binding, uint32_t mode0, uint32_t image, uint32_t address, uint32_t palette)
+{
+    binding->texture = gfx_texture(address << 5, (image & 0x3FF) + 1, (image >> 10 & 0x3FF) + 1, image >> 20 & 15,
+                                   palette & 0x3FF, palette >> 10 & 3);
+    binding->wrap_s = mode0 & 3, binding->wrap_t = mode0 >> 2 & 3;
+    binding->linear = mode0 >> 4 & 1;
+}
+
+/* A texture mode's level of detail (0x80 and 0x84, GXInitTexObjLOD): the minifying filter in the hardware's numbers
+ * (bit 2 linear within a level, bits 0-1 none, nearest or blended between levels), the bias in 32nds (bits 9-16), the
+ * smallest and largest level in sixteenths. Only the PICA's mipmaps read them: the software rasterizer samples the
+ * first level. */
+void gfx_decode_lod(GfxBinding *binding, uint32_t mode0, uint32_t mode1)
+{
+    unsigned filter = mode0 >> 5 & 7;
+    binding->min_linear = filter >> 2 & 1;
+    binding->mip = (filter & 3) == 3 ? 0 : filter & 3;
+    binding->lod_bias = (int8_t)(mode0 >> 9 & 0xFF);
+    binding->min_lod = mode1 & 0xFF, binding->max_lod = mode1 >> 8 & 0xFF;
+}
+
+/* The blend mode register (0x41). */
+void gfx_decode_blend(GfxState *to, uint32_t mode)
+{
+    to->blend = mode & 1, to->subtract = mode >> 11 & 1;
+    to->color_write = mode >> 3 & 1, to->alpha_write = mode >> 4 & 1;
+    to->dest_factor = mode >> 5 & 7, to->source_factor = mode >> 8 & 7;
+    /* GXPixel.c, GXSetBlendMode: GX_BM_LOGIC sets bit 1 and leaves blending off; the operation is in
+     * bits 12-15. Subtraction and blending come first when their bits are set as well. */
+    to->logic = !to->blend && !to->subtract && (mode >> 1 & 1) ? (int)(mode >> 12 & 15) : -1;
+}
+
+/* The alpha compare register (0xF3). */
+void gfx_decode_compare(GfxState *to, uint32_t compare)
+{
+    to->reference0 = compare & 0xFF, to->reference1 = compare >> 8 & 0xFF;
+    to->compare0 = compare >> 16 & 7, to->compare1 = compare >> 19 & 7;
+    to->compare_logic = compare >> 22 & 3;
+}
+
 void gfx_prepare_state(void)
 {
     uint32_t mode = gfx.bp[0x00];
@@ -67,41 +135,15 @@ void gfx_prepare_state(void)
     for (i = 0; i < 8; i++) state.map[i].texture = NULL;
     for (i = 0; i < state.stage_count; i++) {
         Stage *stage = &state.stage[i];
-        uint32_t color = gfx.bp[0xC0 + 2 * i], alpha = gfx.bp[0xC1 + 2 * i];
-        uint32_t order = gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0);
-        uint32_t select = gfx.bp[0xF6 + i / 2];
-        unsigned ras_table = alpha & 3, tex_table = alpha >> 2 & 3;
-
-        stage->color_in[3] = color & 15, stage->color_in[2] = color >> 4 & 15;
-        stage->color_in[1] = color >> 8 & 15, stage->color_in[0] = color >> 12 & 15;
-        stage->color_bias = color >> 16 & 3, stage->color_op = color >> 18 & 1;
-        stage->color_clamp = color >> 19 & 1, stage->color_scale = color >> 20 & 3;
-        stage->color_dest = color >> 22 & 3;
-        stage->alpha_in[3] = alpha >> 4 & 7, stage->alpha_in[2] = alpha >> 7 & 7;
-        stage->alpha_in[1] = alpha >> 10 & 7, stage->alpha_in[0] = alpha >> 13 & 7;
-        stage->alpha_bias = alpha >> 16 & 3, stage->alpha_op = alpha >> 18 & 1;
-        stage->alpha_clamp = alpha >> 19 & 1, stage->alpha_scale = alpha >> 20 & 3;
-        stage->alpha_dest = alpha >> 22 & 3;
-        stage->tex_map = order & 7, stage->tex_coord = order >> 3 & 7;
-        stage->tex_enable = order >> 6 & 1, stage->ras_channel = order >> 7 & 7;
-        stage->konst_color = (i & 1 ? select >> 14 : select >> 4) & 31;
-        stage->konst_alpha = (i & 1 ? select >> 19 : select >> 9) & 31;
-        /* GXSetTevSwapModeTable: table t keeps red and green in 0xF6+2t, blue and alpha in 0xF7+2t. */
-        stage->ras_swap[0] = gfx.bp[0xF6 + 2 * ras_table] & 3, stage->ras_swap[1] = gfx.bp[0xF6 + 2 * ras_table] >> 2 & 3;
-        stage->ras_swap[2] = gfx.bp[0xF7 + 2 * ras_table] & 3, stage->ras_swap[3] = gfx.bp[0xF7 + 2 * ras_table] >> 2 & 3;
-        stage->tex_swap[0] = gfx.bp[0xF6 + 2 * tex_table] & 3, stage->tex_swap[1] = gfx.bp[0xF6 + 2 * tex_table] >> 2 & 3;
-        stage->tex_swap[2] = gfx.bp[0xF7 + 2 * tex_table] & 3, stage->tex_swap[3] = gfx.bp[0xF7 + 2 * tex_table] >> 2 & 3;
-
+        gfx_decode_stage(stage, i, gfx.bp[0xC0 + 2 * i], gfx.bp[0xC1 + 2 * i], gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0),
+                         gfx.bp[0xF6 + i / 2]);
         if (stage->tex_enable) {
             unsigned map = stage->tex_map, base = map < 4 ? map : 0x20 + map - 4;
-            uint32_t mode0 = gfx.bp[0x80 + base], image = gfx.bp[0x88 + base], palette = gfx.bp[0x98 + base];
             Binding *binding = &state.map[map];
             state.coords_used |= 1u << stage->tex_coord;
             if (!binding->texture) {
-                binding->texture = gfx_texture(gfx.bp[0x94 + base] << 5, (image & 0x3FF) + 1, (image >> 10 & 0x3FF) + 1,
-                                               image >> 20 & 15, palette & 0x3FF, palette >> 10 & 3);
-                binding->wrap_s = mode0 & 3, binding->wrap_t = mode0 >> 2 & 3;
-                binding->linear = mode0 >> 4 & 1;
+                gfx_decode_binding(binding, gfx.bp[0x80 + base], gfx.bp[0x88 + base], gfx.bp[0x94 + base], gfx.bp[0x98 + base]);
+                gfx_decode_lod(binding, gfx.bp[0x80 + base], gfx.bp[0x84 + base]);
             }
         }
     }
@@ -126,16 +168,9 @@ void gfx_prepare_state(void)
     state.depth_write = gfx.bp[0x40] >> 4 & 1;
     state.depth_early = gfx.bp[0x43] >> 6 & 1;
     state.frame_has_alpha = (gfx.bp[0x43] & 7) == 1;
-    state.blend = gfx.bp[0x41] & 1, state.subtract = gfx.bp[0x41] >> 11 & 1;
-    state.color_write = gfx.bp[0x41] >> 3 & 1, state.alpha_write = gfx.bp[0x41] >> 4 & 1;
-    state.dest_factor = gfx.bp[0x41] >> 5 & 7, state.source_factor = gfx.bp[0x41] >> 8 & 7;
-    /* GXPixel.c, GXSetBlendMode: GX_BM_LOGIC sets bit 1 and leaves blending off; the operation is in
-     * bits 12-15. Subtraction and blending come first when their bits are set as well. */
-    state.logic = !state.blend && !state.subtract && (gfx.bp[0x41] >> 1 & 1) ? (int)(gfx.bp[0x41] >> 12 & 15) : -1;
+    gfx_decode_blend(&state, gfx.bp[0x41]);
     state.dest_alpha = gfx.bp[0x42] & 0xFF, state.dest_alpha_on = gfx.bp[0x42] >> 8 & 1;
-    state.reference0 = gfx.bp[0xF3] & 0xFF, state.reference1 = gfx.bp[0xF3] >> 8 & 0xFF;
-    state.compare0 = gfx.bp[0xF3] >> 16 & 7, state.compare1 = gfx.bp[0xF3] >> 19 & 7;
-    state.compare_logic = gfx.bp[0xF3] >> 22 & 3;
+    gfx_decode_compare(&state, gfx.bp[0xF3]);
 
     /* GXSetFog: a and c are floats cut to sign, 8 exponent and 11 mantissa bits. */
     state.fog_type = gfx.bp[0xF1] >> 21 & 7;

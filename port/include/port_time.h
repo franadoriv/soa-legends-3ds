@@ -13,6 +13,10 @@ enum { PORT_TIME_GAME, PORT_TIME_DRAW, PORT_TIME_SOUND, PORT_TIME_STATE, PORT_TI
        PORT_TIME_MOTION, PORT_TIME_LISTS,
        /* the game's thread: a disc read due by the drive's time not made yet (dvd.c) */
        PORT_TIME_IO_WAIT,
+       /* the game's thread, in Ninja: the other drawer's (fn_80287C14) poly lists, and its vertex chunks */
+       PORT_TIME_TREE, PORT_TIME_TREE_VERTICES,
+       /* the game's thread: the game's LZSS decoder of files read in the background (akFIO.c), timed always */
+       PORT_TIME_DECODE,
        PORT_TIME_KINDS };
 
 void port_time_guest_push(int kind);

@@ -61,7 +61,29 @@ state or use the generic vertex path, respectively. `SOAL_NINJA_STRIPS=0` has th
 models' triangle strips to the pipe store by store, as it does on the PC, instead of host code writing
 each strip whole straight into the drawing thread's ring (on by default).
 `SOAL_PICA_HEAPFLUSH=1` flushes the whole linear heap at the end of the frame (default 0, forced to 1
-when splitting is off). Touching the bottom screen's left, middle or right third toggles
+when splitting is off). `SOAL_STEREO=1` (default 0; needs `SOAL_PICA_HALF=1`) draws the top screen in
+stereoscopic 3D while the 3D slider is up: each draw twice, once for each eye (400x240 each), the eye's
+picture moved by k (1 - D / w), 2D and clears on the screen's plane; with the slider down, one picture as
+without it. `SOAL_STEREO_PIXELS` (default 6) is each eye's shift for what is far away at full slider, in
+the screen's pixels; `SOAL_STEREO_DEPTH` (default 40, the game's view-space units: the characters of a
+close shot) the depth that stays on the screen's plane; `SOAL_STEREO_OUT` (default 100) how far anything
+nearer comes out of the screen, in hundredths of that shift; `SOAL_STEREO_SLIDER` (a testing aid, in
+hundredths) the slider's place whatever the slider says. `SOAL_PICA_MIPS=0` (default 1) uploads only
+the first level of each texture: by default a texture the game samples with mipmaps gets its smaller levels
+too (down to 8x8, as many as the game's largest level of detail names), and the GPU filters between them
+with the game's filter, bias and levels of detail. `SOAL_PICA_COPIES=0` (default 1) leaves the game's copies of
+the frame into textures (the change to a battle) as a constant texture: by default the GPU copies its own frame where
+the game asks, and the draws that read that texture read the copy (`SOAL_PICA_COPY_CHECK=1`, a measuring aid, logs what
+each copy wrote into its texture). `SOAL_PICA_FOG=0` (default 1) leaves out the game's fog. It is drawn with a ramp texture of the fog's curve on the
+third texture unit, its coordinate made per vertex from the depth, and a combiner stage after the game's that mixes in
+the fog's colour; draws whose combiners take all three units or all six stages go without it. `SOAL_SOUND_THREAD=1` (default 0) runs the sound
+processor's work (AX's mixing, MusyX's reverb and chorus) on a thread of its own on the second core, in the share of its
+time `SOAL_CORE1_SHARE` gives (percent, default 40); `SOAL_SOUND_CORE=2` puts that thread on the New 3DS's third core
+instead, below the drawing thread, where it runs while that thread waits for work. `SOAL_AX_CHECK=1` (a testing aid)
+mixes each voice's millisecond also the way the mixer did before and logs how many differ. `SOAL_NM_CULL` (default 1;
+with `SOAL_NM_WALK=1 SOAL_NINJA_NATIVE=1`) leaves out the models' batches the screen shows nothing of: each batch has a
+box for each of its bones, and it is not drawn when every box is beyond one same edge of the picture or of the depth
+range (the log counts them every 600 retraces). Touching the bottom screen's left, middle or right third toggles
 the picture, the textures or the culled side while the game runs, for trials; the bottom screen and the
 log say what is set.
 
@@ -101,11 +123,24 @@ start. `--set SOAL_PMU=E0,E1` (a measuring aid) adds to each status the ARM11's 
 (the game's thread, the disc's reads, the remote server): cycles and two events a retrace, in thousands
 (libctru's PerfCounterEvent numbers: 0 instruction cache misses, 1 cycles waiting for instructions, 2 cycles
 stalled on a data dependency, 8 instructions, 10 and 11 data cache reads and read misses...); `SOAL_PMU=off` stops them. A screenshot is the top screen's buffer as
-libctru keeps it, a frame behind the one shown; it holds the game's picture and stays in the ignored
-`build/`. `status` also gives the C heap and the linear memory left, to follow memory while the game runs.
+libctru keeps it; it holds the game's picture and stays in the ignored `build/`. `measure`'s shots are
+exact: `shot top RETRACE` has the drawing thread copy the first frame the game made at that retrace or
+later, so runs of one build give the same pictures (the game is deterministic on the console; builds of
+different speeds can still differ by an animation's phase). With stereo drawn, the right eye's picture is
+written beside the left's, as NAME-right.png. `status` also gives the C heap and the linear memory left, to follow memory while the game runs.
 After the game ends or stops on an error the server keeps answering while the report is served on port
 5000, so `send` still works. A program that hangs in the game's thread still answers `shot`, `status` and
-`log`, but cannot restart: the console is reset by hand. All of it was tried on the user's New 3DS on
+`log`; its restart is made by the game's thread at a retrace, so when none comes for 4 seconds after `send` or
+`restart`, the server's thread ends the program itself, its other threads as they are, and the loader starts the next
+one (tried with `SOAL_STUCK_AT=N`, a testing aid that stops the game's thread for good at retrace N; a hang of the GPU
+itself was not tried: if the console stays stuck, it is reset by hand). When the whole console went down (no answer
+to a ping: a fault, which Luma3DS shows on its exception screen), the next start keeps what the run said last:
+the program renames its log to `log-before.txt` when it starts (`remote.py log --before`), `remote.py list
+sdmc:/luma/dumps/arm11` and `remote.py get sdmc:/luma/dumps/arm11/NAME.dmp` fetch Luma3DS's dump of the fault, and
+`tools/3ds/crash.py DUMP` names its registers and the code addresses on its stack with the build's symbols (the ELF
+must be the build that ran). `tools/3ds/profile.py` samples the running program through Rosalina's debugger (its own
+help says how; `--main` with a long `--interval` reads only the game's thread and lets it run at its own speed between
+samples). All of it was tried on the user's New 3DS on
 2026-12-03: status, log, both screens, START pressed from the PC (the attract demo gave way to the title)
 and `send` with its restart.
 

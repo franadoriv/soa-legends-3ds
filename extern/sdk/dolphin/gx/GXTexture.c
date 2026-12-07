@@ -546,6 +546,7 @@ GXTlutRegionCallback GXSetTlutRegionCallback(GXTlutRegionCallback f) {
 }
 
 void GXSetTexCoordScaleManually(GXTexCoordID coord, u8 enable, u16 ss, u16 ts) {
+  GX_NATIVE_SYNC();
   __GXData->tcsManEnab = (__GXData->tcsManEnab & ~(1 << coord)) | (enable << coord);
   if (enable != 0) {
     SET_REG_FIELD(__GXData->suTs0[coord], 16, 0, (u16)(ss - 1));
@@ -557,6 +558,7 @@ void GXSetTexCoordScaleManually(GXTexCoordID coord, u8 enable, u16 ss, u16 ts) {
 }
 
 void GXSetTexCoordBias(GXTexCoordID coord, u8 s_enable, u8 t_enable) {
+  GX_NATIVE_SYNC();
   SET_REG_FIELD(__GXData->suTs0[coord], 1, 16, s_enable);
   SET_REG_FIELD(__GXData->suTs1[coord], 1, 16, t_enable);
   if (__GXData->tcsManEnab & (1 << coord)) {

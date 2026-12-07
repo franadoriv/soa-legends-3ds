@@ -694,6 +694,8 @@ const uint8_t *gfx_frame_references(const GfxCp *cp, unsigned format, unsigned c
 
 #ifdef __3DS__
 int (*gfx_pica_native)(const NmBatch *batch, const float *matrices, unsigned bones, unsigned flags);
+int (*gfx_pica_native_state)(const NmBatch *batch, const float *matrices, unsigned bones, unsigned flags,
+                             const NmState *state);
 #endif
 
 /* A float stored as Ninja's transforms store it (ninja_fast.c): a subnormal as a zero of its sign. */
@@ -710,21 +712,23 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
 /* The vertices native_on_cpu writes, whatever the registers hold (the game thread does not set the descriptor and
  * formats for an NM_DRAW): position and normal as direct floats, then in formats 2 and 3 the texture coordinate by
  * a 16-bit index, as S16 with 8 or 10 fraction bits, as fn_802A49F4 sets them; in format 0 (NM_UNTEXTURED) nothing
- * more, as fn_802A2F84 sets it. */
-static const Layout *native_layout(unsigned format)
+ * more, as fn_802A2F84 sets it. A batch with colours (fn_80287C14's) has the colour after the normal, direct RGBA8,
+ * as fn_802A52C4 sets it. */
+static const Layout *native_layout(unsigned format, int colour)
 {
-    static Layout layouts[3];
+    static Layout layouts[5];
     static int made;
     if (!made) {
         unsigned f;
         make_layout(&layouts[0], 1u << 9 | 1u << 11, 0, 1u | 4u << 1 | 4u << 10, 0, 0);
-        for (f = 1; f < 3; f++) {
-            uint32_t a = 1u | 4u << 1 | 4u << 10 | 1u << 21 | 3u << 22 | (f == 2 ? 10u : 8u) << 25;
-            make_layout(&layouts[f], 1u << 9 | 1u << 11, 3u, a, 0, 0);
+        for (f = 1; f < 5; f++) {
+            uint32_t a = 1u | 4u << 1 | 4u << 10 | 1u << 21 | 3u << 22 | (f & 1 ? 8u : 10u) << 25;
+            if (f >= 3) a |= 1u << 13 | 5u << 14;
+            make_layout(&layouts[f], 1u << 9 | 1u << 11 | (f >= 3 ? 1u << 13 : 0), 3u, a, 0, 0);
         }
         made = 1;
     }
-    return &layouts[format == 0 ? 0 : format == 3 ? 2 : 1];
+    return &layouts[format == 0 ? 0 : (format == 3 ? 2 : 1) + (colour ? 2 : 0)];
 }
 
 /* A batch of Ninja's (ninja_native.h) as the triangles the faithful way would have sent: the vertices
@@ -734,13 +738,14 @@ static void native_on_cpu(const NmBatch *batch, const float *m, unsigned flags, 
 {
     static uint8_t *data, *refs;
     static uint32_t room;
-    uint32_t count = batch->index_count, i, size = format ? 26 : 24;
+    const uint8_t *colours = format ? batch->colours : NULL;
+    uint32_t count = batch->index_count, i, size = format ? (colours ? 30 : 26) : 24;
     uint8_t *out, *ref;
 
     if (!count) return;
     if (count > room) {
         room = count * 2;
-        data = realloc(data, room * 26);
+        data = realloc(data, room * 30);
         refs = realloc(refs, room * 4);
         if (!data || !refs) port_fatal("GX: no memory for a batch of Ninja's");
     }
@@ -752,6 +757,7 @@ static void native_on_cpu(const NmBatch *batch, const float *m, unsigned flags, 
         if ((flags & NM_FLIP) && batch->negative[t] && corner) corner = 3 - corner;
         v = &batch->vertices[batch->indices[3 * t + corner]];
         nm_vertex_after(batch, v, m, p, n);
+        if (colours) memcpy(out + 24, colours + 4 * (uint32_t)(v - batch->vertices), 4);
         put_slot_float(out, p[0]);
         put_slot_float(out + 4, p[1]);
         put_slot_float(out + 8, p[2]);
@@ -759,7 +765,7 @@ static void native_on_cpu(const NmBatch *batch, const float *m, unsigned flags, 
         put_slot_float(out + 16, n[1]);
         put_slot_float(out + 20, n[2]);
         if (format) {
-            out[24] = (uint8_t)(i >> 8), out[25] = (uint8_t)i;
+            out[size - 2] = (uint8_t)(i >> 8), out[size - 1] = (uint8_t)i;
             put_be16(ref, (uint16_t)v->uv[0]), put_be16(ref + 2, (uint16_t)v->uv[1]);
             ref += 4;
         }
@@ -768,9 +774,95 @@ static void native_on_cpu(const NmBatch *batch, const float *m, unsigned flags, 
     for (i = 0; i < count; i += 65535 - 65535 % 3) {
         uint32_t part = count - i < 65535 - 65535 % 3 ? count - i : 65535 - 65535 % 3;
         if (format) gfx_draw_with(refs + 4 * i);
-        draw_layout(2, format, native_layout(format), part, data + size * i);
+        draw_layout(2, format, native_layout(format, colours != NULL), part, data + size * i);
         given = NULL;
     }
+}
+
+/* ninja_native.h: NM_STATE and the draws made with it. The state goes into the registers it stands for (the GX
+ * library's values for fn_80287610's material, map 0's texture, the blend, the culling) while such draws are made,
+ * and the registers' own values come back before anything else uses them: every way of drawing then takes it as it
+ * takes the registers. */
+static NmState native_state;
+int gfx_native_swapped;
+uint8_t gfx_native_bp[256], gfx_native_xf[0x80];
+static const uint8_t native_bp_list[] = {0x00, 0x28, 0x30, 0x31, 0x41, 0x43, 0x80, 0x84, 0x88, 0x94, 0x98, 0xC0, 0xC1, 0xF3};
+static const uint8_t native_xf_list[] = {0x09, 0x0A, 0x0C, 0x0E, 0x0F, 0x10, 0x11, 0x18, 0x3F, 0x40, 0x50};
+static uint32_t native_saved_bp[sizeof native_bp_list], native_saved_xf[sizeof native_xf_list], native_saved_index;
+
+void gfx_native_state(const uint8_t *command)
+{
+    if (gfx_native_swapped) gfx_native_restore();
+    memcpy(&native_state, command, sizeof native_state);
+    if (!gfx_native_bp[0x00]) {
+        unsigned i;
+        for (i = 0; i < sizeof native_bp_list; i++) gfx_native_bp[native_bp_list[i]] = 1;
+        for (i = 0; i < sizeof native_xf_list; i++) gfx_native_xf[native_xf_list[i]] = 1;
+    }
+}
+
+static void native_changed(void)
+{
+    gfx.state_changed = 1;
+#ifdef __3DS__
+    gfx.bp_clock++;
+#endif
+}
+
+void gfx_native_restore(void)
+{
+    unsigned i;
+
+    gfx_native_swapped = 0;
+    for (i = 0; i < sizeof native_bp_list; i++) gfx.bp[native_bp_list[i]] = native_saved_bp[i];
+    for (i = 0; i < sizeof native_xf_list; i++) gfx.xf_register[native_xf_list[i]] = native_saved_xf[i];
+    gfx.matrix_index_a = native_saved_index;
+    native_changed();
+}
+
+/* The registers as fn_80287610's calls, set_blend, fn_8029D0F4 and GXBegin's state (the coordinate scales) leave
+ * them (nm_state.c: port_nj_material_writes, port_nj_blend_writes, port_gx_texture_writes; GXGeometry.c port_su_regs). */
+static void native_swap(void)
+{
+    const NmState *s = &native_state;
+    uint32_t *bp = gfx.bp, *xf = gfx.xf_register, mode0;
+    unsigned i;
+
+    for (i = 0; i < sizeof native_bp_list; i++) native_saved_bp[i] = bp[native_bp_list[i]];
+    for (i = 0; i < sizeof native_xf_list; i++) native_saved_xf[i] = xf[native_xf_list[i]];
+    native_saved_index = gfx.matrix_index_a;
+    gfx_native_swapped = 1;
+    /* one coordinate, one channel, one stage; the culling */
+    bp[0x00] = (bp[0x00] & ~(0xFu | 7u << 4 | 0xFu << 10 | 3u << 14)) | 1u | 1u << 4 | (uint32_t)(s->cull & 3) << 14;
+    bp[0x28] = (bp[0x28] & ~0x3FFu) | 0x40; /* map 0, coordinate 0, colour channel 0 */
+    bp[0xC0] = s->tevc & 0xFFFFFF;
+    bp[0xC1] = (bp[0xC1] & 0xF) | (s->teva & 0xFFFFF0);
+    bp[0xF3] = s->alpha_compare & 0xFFFFFF;
+    bp[0x43] = (bp[0x43] & ~0x40u) | (uint32_t)(s->z_before & 1) << 6;
+    if (s->given & NM_GIVEN_BLEND) bp[0x41] = (bp[0x41] & ~NM_CMODE0_MASK) | (s->cmode0 & NM_CMODE0_MASK);
+    if (s->given & NM_GIVEN_TEXTURE) {
+        bp[0x80] = s->mode0 & 0xFFFFFF;
+        bp[0x84] = s->mode1 & 0xFFFFFF;
+        bp[0x88] = s->image0 & 0xFFFFFF;
+        bp[0x94] = s->image3 & 0xFFFFFF;
+        if (s->ci) bp[0x98] = s->tlut & 0xFFFFFF;
+    }
+    mode0 = bp[0x80];
+    bp[0x30] = (bp[0x30] & ~0x1FFFFu) | (bp[0x88] & 0x3FF) | (uint32_t)((mode0 & 3) == 1) << 16;
+    bp[0x31] = (bp[0x31] & ~0x1FFFFu) | (bp[0x88] >> 10 & 0x3FF) | (uint32_t)((mode0 >> 2 & 3) == 1) << 16;
+    /* the transform unit: a channel, its controls and colours; coordinate 0 from TEX0 by matrix 0x3C, post 0x7D */
+    xf[0x09] = 1;
+    xf[0x0A] = s->ambient;
+    xf[0x0C] = s->material;
+    xf[0x0E] = s->chan_color;
+    xf[0x10] = s->chan_alpha;
+    xf[0x0F] = xf[0x11] = 1u << 10; /* GXSetChanCtrl(colour 1 or alpha 1, off, register, register, none, GX_DF_NONE, GX_AF_NONE) */
+    xf[0x18] = (xf[0x18] & ~(0x3Fu << 6)) | 0x3Cu << 6;
+    xf[0x3F] = 1;
+    xf[0x40] = 5u << 7;
+    xf[0x50] = 0x7D - 64;
+    gfx.matrix_index_a = (gfx.matrix_index_a & ~(0x3Fu << 6)) | 0x3Cu << 6;
+    native_changed();
 }
 
 /* ninja_native.h: NM_DRAW. On the PICA when it can; otherwise the CPU's way, as above. */
@@ -791,6 +883,21 @@ void gfx_native_draw(const uint8_t *command)
         if (probe) return;
     }
 #ifdef __3DS__
+    /* NM_STATE's state straight onto the PICA, the registers left as they are */
+    if ((flags & NM_NATIVE_STATE) && !gfx.skip_drawing && gfx.gl && gfx_pica_native_state) {
+        if (gfx_native_swapped) gfx_native_restore();
+        if (gfx_pica_native_state(batch, m, bones, flags, &native_state)) {
+            gfx.draws++;
+            return;
+        }
+    }
+#endif
+    if (flags & NM_NATIVE_STATE) {
+        if (!gfx_native_swapped) native_swap();
+    } else if (gfx_native_swapped) {
+        gfx_native_restore();
+    }
+#ifdef __3DS__
     if (!gfx.skip_drawing && gfx.gl && gfx_pica_native && gfx_gl_gpu_draw(2) &&
         gfx_pica_native(batch, m, bones, flags)) {
         gfx.draws++;
@@ -807,11 +914,13 @@ void gfx_native_draw(const uint8_t *command)
 /* GXGeometry.c, GXBegin: the primitive is the opcode's bits 3-5. */
 void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t *data)
 {
+    if (gfx_native_swapped) gfx_native_restore();
     draw_layout(primitive, format, layout_of(format), count, data);
 }
 
 /* gfx_draw with the layout given (`format` only names it in traces). */
-static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count, const uint8_t *data)
+static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count,
+                        const uint8_t *data)
 {
     GfxVertex ring[4], *r[4] = {&ring[0], &ring[1], &ring[2], &ring[3]}, *spare;
     Raw raw;

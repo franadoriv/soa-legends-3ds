@@ -35,8 +35,17 @@ typedef struct NmBatch {
     const uint16_t *indices;
     const uint8_t *negative;
     uint32_t vertex_count, index_count, blended;
+    /* each vertex's colour (red, green, blue, alpha), as Ninja's records of type 0x2A hold it and fn_802A52C4 sends it
+     * (GXColor1u32): a batch of fn_80287C14's models; NULL for the others, which have none */
+    const uint8_t *colours;
     uint32_t handle;         /* its number in display lists (NM_LIST_DRAW), NM_NO_HANDLE if none */
     uint32_t serial;         /* a number no other batch had: the memory of one freed may hold a later one */
+    /* With `boxes`: for each bone the box (its centre, then its half sides) of the positions it transforms, in its
+     * space: a vertex is in its bone's box after that bone's matrix, or, built from terms whose weights are not
+     * negative and add up to one (or less: then nearer the eye), among the boxes of its terms' bones (the test
+     * against what the screen shows, ninja_native.c). A bone that transforms nothing has half sides below zero. */
+    const float *boxes;
+    uint32_t box_edges; /* the edges the boxes can be tested against (ninja_native.c box_beyond's bits) */
 } NmBatch;
 
 /* The ring command (gfx_fifo.c): NM_DRAW, flags, the number of bones, a byte unused, the batch (a pointer
@@ -53,6 +62,28 @@ typedef struct NmBatch {
 #define NM_NO_HANDLE 0xFFFFFFFFu
 const NmBatch *port_nm_batch(uint32_t handle);
 
+/* Batches that the screen shows nothing of are not drawn (ninja_native.c, SOAL_NM_CULL). What a vertex's place on
+ * the screen comes from, NM_VIEW_WORDS words as the registers hold them: the projection (transform unit 0x1020 to
+ * 0x1026), the viewport (0x101A to 0x101F), the scissor box offset (raster register 0x59), the clip mode (0x1005).
+ * For a draw into the pipe they are the framer's (port_gx_view_framed, gfx_fifo.c). While a display list is recorded
+ * nobody knows what they will be when it is called: the batches left out of a list were tested with the GX library's
+ * last values (port_gx_view_shadow), and the list says so with NM_LIST_VIEW: the opcode, three bytes unused, the
+ * words. The framer compares them with its own when it meets the command in a called list; if they differ
+ * (port_nm_view_differs) batches were left out wrongly in that frame, and from then on the test of a batch in a list
+ * is made by the framer when the list is called (port_nm_hidden), with nothing left to guess. */
+#define NM_LIST_VIEW 0xFA
+#define NM_VIEW_WORDS 15
+#define NM_LIST_VIEW_BYTES (4u + 4u * NM_VIEW_WORDS)
+int port_gx_view_framed(uint32_t *words);
+int port_gx_view_framed_epoch(uint32_t *epoch);                              /* gfx_fifo.c */
+void port_nm_view_differs(void);                                       /* ninja_native.c, from the framer */
+/* ... for a list's batch, with its bones' matrices */
+int port_nm_hidden(const NmBatch *batch, const float *matrices, unsigned bones, const uint32_t *words);
+int port_nm_cull_at_call(void);
+/* The test's margin in the console's pixels, each side: 2, more when the picture is drawn for two eyes
+ * (gfx_pica.c, as far as an eye's picture is moved). */
+extern float port_nm_cull_margin;
+
 /* Ninja's shadows on the 3DS (ninja_802A7680.c, port_nj_shadow): the console counts the shadow volumes in the
  * frame buffer's red, which it saves and restores with copies of the screen; here they are counted in the
  * stencil buffer. The ring command (gfx_fifo.c -> gfx_gl_stencil): NM_STENCIL, then the mode the next draws
@@ -61,6 +92,41 @@ const NmBatch *port_nm_batch(uint32_t handle);
  * where the stencil is past 0x80, that is where more volumes were entered than left. */
 #define NM_STENCIL 0xF7
 enum { NM_STENCIL_OFF, NM_STENCIL_CLEAR, NM_STENCIL_VOLUMES, NM_STENCIL_SHADOW };
+/* Ninja's strip state without the GX library (nm_state.c, SOAL_NM_PICA, default 0). The host walk keeps a textured
+ * strip material, the texture of map 0, the blend and the culling it sets to itself and hands them to the drawing
+ * thread with the draws that use them; the GX library gets them only when something else would see them (a GX setter
+ * of those registers, a draw, a display list begun, ended or called: GX_NATIVE_SYNC in GXPriv.h). The ring command
+ * (gfx_fifo.c -> gfx_native_state): NM_STATE, then the rest of an NmState, as this program holds it; in a display
+ * list being recorded the same, framed whole when the list is called. A draw made with it (NM_DRAW with
+ * NM_NATIVE_STATE in its flags) takes these values where the registers would give them: as fn_80287610's calls would
+ * leave them, a stage reading map 0 with coordinate 0 (generated from TEX0 by the identity 0x3C, post-transform
+ * 0x7D) and channel 0, one channel, one coordinate. The texture and the blend are given or left to the registers
+ * (the GX library has the walk's: none set since, or set again by the GX library). */
+#define NM_STATE 0xF9
+#define NM_GIVEN_TEXTURE 1
+#define NM_GIVEN_BLEND 2
+#define NM_CMODE0_MASK (1u << 11 | 1u | 2u | 0xFu << 12 | 7u << 8 | 7u << 5) /* the fields set_blend writes */
+typedef struct NmState {
+    uint8_t opcode, given;
+    uint8_t cull;            /* genMode's (bits 14-15) */
+    uint8_t z_before;        /* GXSetZCompLoc (peCtrl bit 6) */
+    uint32_t tevc, teva;     /* stage 0's colour and alpha combiners (teva without its swap bits 0-3) */
+    uint32_t alpha_compare;  /* 0xF3 */
+    uint32_t cmode0;         /* the blend's fields (NM_CMODE0_MASK), with NM_GIVEN_BLEND */
+    uint32_t chan_color, chan_alpha, material, ambient; /* channel 0's: transform unit 0x100E, 0x1010, 0x100C, 0x100A */
+    uint32_t mode0, mode1, image0, image3, tlut;        /* map 0's (0x80, 0x84, 0x88, 0x94, 0x98), with NM_GIVEN_TEXTURE;
+                                                           tlut only for a colour-indexed one */
+    uint32_t ci;
+} NmState;
+#define NM_NATIVE_STATE 8 /* NM_DRAW's flags: drawn with the last NM_STATE */
+void gfx_native_state(const uint8_t *command); /* gfx_draw.c */
+/* gfx_draw.c: the drawing thread's registers hold the last NM_STATE's values (gfx_native_swapped) from a draw made
+ * with it until something else needs the registers' own: a write of one of them (gfx_native_bp, gfx_native_xf, the
+ * matrix index A) or another draw (gfx_native_restore puts them back). */
+extern int gfx_native_swapped;
+extern uint8_t gfx_native_bp[256], gfx_native_xf[0x80];
+void gfx_native_restore(void);
+
 /* nm_state.c's chunk 5 (ninja_native.c): the model's state while the list kept by another model is drawn. */
 typedef struct NmKeptSave {
     void *current;
@@ -126,6 +192,10 @@ void gfx_native_draw(const uint8_t *command);
 /* gfx_pica.c: the batch drawn by the PICA with the state the registers hold; 0 when it cannot be (the CPU's
  * way then, gfx_draw.c). */
 extern int (*gfx_pica_native)(const NmBatch *batch, const float *matrices, unsigned bones, unsigned flags);
+/* gfx_pica.c: a draw made with an NM_STATE (NM_NATIVE_STATE) drawn with that state put straight onto the PICA, the
+ * registers left alone (SOAL_PICA_NATIVE_STATE, default 1); 0 when it cannot be (the registers swapped then). */
+extern int (*gfx_pica_native_state)(const NmBatch *batch, const float *matrices, unsigned bones, unsigned flags,
+                                    const NmState *state);
 #endif
 
 /* gfx_fifo.c: room in the ring for a command of `bytes` that host code writes whole, when the typed way is

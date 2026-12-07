@@ -158,6 +158,7 @@ void GXSetIndTexOrder(GXIndTexStageID ind_stage, GXTexCoordID tex_coord, GXTexMa
 }
 
 void GXSetNumIndStages(u8 nIndStages) {
+  GX_NATIVE_SYNC();
   SET_REG_FIELD(__GXData->genMode, 3, 16, nIndStages);
   __GXData->dirtyState |= 6;
 }

@@ -42,11 +42,18 @@ volatile PPCWGPipe __GXWGFifo AT_ADDRESS(GX_FIFO_ADDR);
 extern unsigned int port_gx_material_writes;
 extern unsigned int port_gx_vertex_writes;
 extern unsigned int port_gx_texture_loads; /* GXLoadTexObjPreLoaded, GXLoadTlut (nm_state.c, the walk's texture memo) */
-#define GX_TEXTURE_LOAD() (port_gx_texture_loads++)
+/* Ninja's strip state the host walk kept to itself (ninja_native.h, NM_STATE): given to the library before anything
+ * that reads or writes those registers or draws (nm_state.c, port_gx_native_sync), at the start of such a function,
+ * before the shadow is read. */
+extern unsigned int port_gx_native_pending;
+void port_gx_native_sync(void);
+#define GX_NATIVE_SYNC() (port_gx_native_pending ? port_gx_native_sync() : (void)0)
+#define GX_TEXTURE_LOAD() (GX_NATIVE_SYNC(), port_gx_texture_loads++)
 extern int port_gx_setters_counted; /* set by GXInit: the setters count */
-#define GX_MATERIAL_WRITE() (port_gx_material_writes++)
+#define GX_MATERIAL_WRITE() (GX_NATIVE_SYNC(), port_gx_material_writes++)
 #define GX_VERTEX_WRITE() (port_gx_vertex_writes++)
 #else
+#define GX_NATIVE_SYNC() ((void)0)
 #define GX_MATERIAL_WRITE() ((void)0)
 #define GX_VERTEX_WRITE() ((void)0)
 #define GX_TEXTURE_LOAD() ((void)0)

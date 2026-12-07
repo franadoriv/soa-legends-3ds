@@ -6,6 +6,8 @@
  *   shot [top|bottom]       the screen's buffer as libctru keeps it: "shot SCREEN WIDTH HEIGHT FORMAT
  *                           BYTES\n" and the bytes (the top screen: 240x400, BGR8, columns from the left,
  *                           each from the bottom up; remote.py turns it into a picture)
+ *   shot top RETRACE        the first frame shown that the game made at that retrace or later (remote.py
+ *                           measure): the header ends with the retrace it was made at
  *   press NAMES FRAMES      the buttons (A, B, X, Y, START, L, R, Z, UP, DOWN, LEFT, RIGHT, STICK_UP,
  *                           STICK_DOWN, STICK_LEFT, STICK_RIGHT, C_UP, C_DOWN, C_LEFT, C_RIGHT; joined by
  *                           +) held for FRAMES retraces from now, added to the console's own (live_3ds.c)
@@ -16,6 +18,12 @@
  *   retrace                 "retrace N\n" only, the counts left alone
  *   log [FROM]              the log from byte FROM (default: its last 4096 bytes), at most 64 KB:
  *                           "log NEXT BYTES\n" and the bytes; remote.py follows it by asking from NEXT
+ *   get PATH [FROM]         a file of the SD card (the log of the run before, sdmc:/3ds/soal/log-before.txt,
+ *                           which sys_3ds.c keeps at each start; Luma3DS's exception dumps in
+ *                           sdmc:/luma/dumps/arm11) from byte FROM, at most 64 KB: "file NEXT BYTES\n"
+ *                           and the bytes
+ *   list FOLDER             the folder's entries, a line each ("NAME BYTES", "NAME/" for a folder):
+ *                           "list BYTES\n" and the text
  *   put BYTES               a new program, BYTES of a 3dsx, saved as sdmc:/3ds/soal/soal-NNNNNNNN.3dsx, a
  *                           name of its own (below)
  *   restart [NAME=VALUE...] the program ends and the Homebrew Launcher's loader starts the program put last
@@ -28,8 +36,9 @@
  * deleted when the next starts, and the settings go in sdmc:/3ds/soal/restart.txt, which sys_3ds.c reads
  * and deletes. When the port cannot be reached the answer says so. After the
  * game's end or a fatal error the server keeps answering while the report is served (sys_3ds.c), so a new
- * build can be sent; a program that hangs still needs the console reset by hand. SOAL_REMOTE=0 leaves the
- * server out. */
+ * build can be sent; a program whose game thread hangs is ended by this thread when a restart is asked
+ * (restart_if_stuck), and one that takes the whole console down needs it reset by hand. SOAL_REMOTE=0 leaves
+ * the server out. */
 #include <3ds.h>
 
 #include <arpa/inet.h>
@@ -57,12 +66,14 @@
 
 int port_3ds_sockets(void);                         /* sys_3ds.c */
 void port_3ds_timing(uint32_t *retraces, double *ms); /* sys_3ds.c */
+void port_3ds_end_forced(void);                       /* sys_3ds.c */
 void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS]);
 extern uint32_t gfx_pica_frames_shown;              /* gfx_pica.c */
 extern uint32_t gfx_pica_gaps[4];                  /* gfx_pica.c */
 
 static Thread thread;
 static volatile int stopping, restart_wanted;
+static int wifi_known;
 static LightLock lock;
 static uint32_t held_buttons, held_until;
 static int8_t held_stick[4]; /* x, y, c x, c y */
@@ -164,7 +175,12 @@ static int read_line(int client, char *line, size_t size)
     return 1;
 }
 
-static void shot(int client, const char *which)
+int gfx_pica_shot_ask(uint32_t retrace);                                                               /* gfx_pica.c */
+const uint8_t *gfx_pica_shot_get(uint32_t *bytes, uint16_t *columns, uint16_t *rows, uint32_t *made_at); /* gfx_pica.c */
+
+/* With `at` (the top screen only), the first frame shown that the game made at that retrace or later, copied by the
+ * drawing thread (gfx_pica.c), waiting a minute at most; the header then ends with the retrace it was made at. */
+static void shot(int client, const char *which, const char *at)
 {
     gfxScreen_t screen = which && strcmp(which, "bottom") == 0 ? GFX_BOTTOM : GFX_TOP;
     GSPGPU_FramebufferFormat format = gfxGetScreenFormat(screen);
@@ -174,8 +190,30 @@ static void shot(int client, const char *which)
     u8 *buffer = gfxGetFramebuffer(screen, GFX_LEFT, &width, &height);
     size_t size = (size_t)width * height * bytes[format < 5 ? format : 1];
     char header[96];
-    u8 *copy = malloc(size);
+    u8 *copy;
 
+    if (at && screen == GFX_TOP) {
+        uint32_t taken_bytes = 0, made_at = 0;
+        const uint8_t *taken = NULL;
+        int waited;
+        if (!gfx_pica_shot_ask((uint32_t)strtoul(at, NULL, 10))) {
+            send_text(client, "error: no memory for the shot\n");
+            return;
+        }
+        for (waited = 0; waited < 60000 && !stopping; waited++) {
+            if ((taken = gfx_pica_shot_get(&taken_bytes, &width, &height, &made_at))) break;
+            svcSleepThread(1000000);
+        }
+        if (!taken) {
+            send_text(client, "error: the frame did not come\n");
+            return;
+        }
+        snprintf(header, sizeof header, "shot top %u %u %s %lu %lu\n", width, height, names[format < 5 ? format : 1],
+                 (unsigned long)taken_bytes, (unsigned long)made_at);
+        if (send_text(client, header)) send_all(client, taken, taken_bytes);
+        return;
+    }
+    copy = malloc(size);
     if (!buffer || !copy) {
         send_text(client, "error: no frame buffer\n");
         free(copy);
@@ -252,17 +290,19 @@ static void status(int client)
     uint32_t retrace;
     double ms, rate = 0.0;
     u64 now = svcGetSystemTick();
-    char text[1536];
+    char text[2048];
 
     struct mallinfo heap = mallinfo(); /* newlib's: not under the heap's lock, so a close reading */
 
     static const char *const kinds[3][PORT_TIME_KINDS] = {
         {"game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
-         "model", "vertices", "strips", "material", "texture-state", "motion", "lists", "io-wait"},
+         "model", "vertices", "strips", "material", "texture-state", "motion", "lists", "io-wait", "tree",
+         "tree-vertices", "decode"},
         {"parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list",
-         "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18"}, /* the last: gfx_pica.c, SOAL_PICA_TIMES */
+         "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21"},
+        /* the last: gfx_pica.c, SOAL_PICA_TIMES */
         {"idle", "draw", "work", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
-         "kind11", "kind12", "kind13", "kind14", "kind15", "kind16", "kind17", "kind18"}};
+         "kind11", "kind12", "kind13", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21"}};
     static const char *const names[3] = {"", "; drawing thread:", "; sound thread:"};
     enum { PIPE_BYTES = PORT_COUNT_KINDS, TYPED, DROPPED, COUNTS }; /* the game thread's, in port_wg_quick */
     static uint64_t last_spent[3][PORT_TIME_KINDS];
@@ -335,28 +375,59 @@ static void status(int client)
 
 /* The log from byte FROM (or its last 4096 bytes), at most 64 KB: "log NEXT BYTES\n" and the bytes; the
  * PC asks again from NEXT to follow it. */
-static void read_log(int client, const char *from)
+static char file_buffer[0x10000];
+
+/* A piece of a file: the log (word "log", from its last 4096 bytes when no place is given) or any file of the
+ * SD card (word "file", from its start). */
+static void read_file(int client, const char *path, const char *word, const char *from)
 {
-    static char buffer[0x10000];
-    FILE *log = fopen(LOG_PATH, "rb");
+    FILE *file = path ? fopen(path, "rb") : NULL;
     long at, end;
     size_t n;
     char header[64];
 
-    if (!log) {
-        send_text(client, "error: no log\n");
+    if (!file) {
+        snprintf(header, sizeof header, "error: no %s\n", word);
+        send_text(client, header);
         return;
     }
-    fseek(log, 0, SEEK_END);
-    end = ftell(log);
-    at = from ? strtol(from, NULL, 10) : end - 4096;
+    fseek(file, 0, SEEK_END);
+    end = ftell(file);
+    at = from ? strtol(from, NULL, 10) : strcmp(word, "log") == 0 ? end - 4096 : 0;
     if (at < 0) at = 0;
     if (at > end) at = end;
-    fseek(log, at, SEEK_SET);
-    n = fread(buffer, 1, sizeof buffer, log);
-    fclose(log);
-    snprintf(header, sizeof header, "log %ld %lu\n", at + (long)n, (unsigned long)n);
-    if (send_text(client, header)) send_all(client, buffer, n);
+    fseek(file, at, SEEK_SET);
+    n = fread(file_buffer, 1, sizeof file_buffer, file);
+    fclose(file);
+    snprintf(header, sizeof header, "%s %ld %lu\n", word, at + (long)n, (unsigned long)n);
+    if (send_text(client, header)) send_all(client, file_buffer, n);
+}
+
+static void list_folder(int client, const char *path)
+{
+    DIR *folder = path ? opendir(path) : NULL;
+    struct dirent *entry;
+    size_t used = 0;
+    char header[64];
+
+    if (!folder) {
+        send_text(client, "error: no such folder\n");
+        return;
+    }
+    while ((entry = readdir(folder)) != NULL && used + sizeof entry->d_name + 32 < sizeof file_buffer) {
+        char full[512];
+        struct stat info;
+        snprintf(full, sizeof full, "%s/%s", path, entry->d_name);
+        if (entry->d_type == DT_DIR) {
+            used += (size_t)snprintf(file_buffer + used, sizeof file_buffer - used, "%s/\n", entry->d_name);
+        } else {
+            used += (size_t)snprintf(file_buffer + used, sizeof file_buffer - used, "%s %lu\n", entry->d_name,
+                                     stat(full, &info) == 0 ? (unsigned long)info.st_size : 0ul);
+        }
+    }
+    closedir(folder);
+    snprintf(header, sizeof header, "list %lu\n", (unsigned long)used);
+    if (send_text(client, header)) send_all(client, file_buffer, used);
 }
 
 static void put(int client, unsigned long size)
@@ -449,6 +520,28 @@ static int set_next_program(const char *arguments, char *answer, size_t size)
     return 1;
 }
 
+/* A restart is made by the game thread at its next retrace (sys_3ds.c). When that thread is stuck (a hang of the
+ * drawing thread or of the GPU), none comes: after 4 seconds without a retrace this thread ends the program itself
+ * (sys_3ds.c port_3ds_end_forced), so that the loader can start the program asked for. */
+static void restart_if_stuck(void)
+{
+    static uint32_t last = ~0u;
+    static u64 since;
+    uint32_t now;
+
+    if (!restart_wanted) return;
+    port_3ds_timing(&now, NULL);
+    if (now != last) {
+        last = now;
+        since = svcGetSystemTick();
+        return;
+    }
+    if (svcGetSystemTick() - since < 4ULL * SYSCLOCK_ARM11) return;
+    port_log("remote: no retrace for 4 s since the restart was asked (at retrace %lu): the remote thread ends the program",
+             (unsigned long)now);
+    port_3ds_end_forced();
+}
+
 /* Asked of sys_3ds.c once a retrace: the program ends where it is safe to (the main thread). */
 int port_3ds_remote_wants_restart(void)
 {
@@ -466,7 +559,8 @@ static void serve_one(int client)
     rest = save;
     if (!command) return;
     if (strcmp(command, "shot") == 0) {
-        shot(client, strtok_r(NULL, " ", &save));
+        char *which = strtok_r(NULL, " ", &save);
+        shot(client, which, strtok_r(NULL, " ", &save));
     } else if (strcmp(command, "press") == 0) {
         char *names = strtok_r(NULL, " ", &save), *frames = strtok_r(NULL, " ", &save);
         if (!names) snprintf(answer, sizeof answer, "error: press NAMES [FRAMES]\n");
@@ -490,7 +584,12 @@ static void serve_one(int client)
         snprintf(answer, sizeof answer, "retrace %lu\n", (unsigned long)now);
         send_text(client, answer);
     } else if (strcmp(command, "log") == 0) {
-        read_log(client, strtok_r(NULL, " ", &save));
+        read_file(client, LOG_PATH, "log", strtok_r(NULL, " ", &save));
+    } else if (strcmp(command, "get") == 0) {
+        char *path = strtok_r(NULL, " ", &save);
+        read_file(client, path, "file", strtok_r(NULL, " ", &save));
+    } else if (strcmp(command, "list") == 0) {
+        list_folder(client, strtok_r(NULL, " ", &save));
     } else if (strcmp(command, "put") == 0) {
         char *bytes = strtok_r(NULL, " ", &save);
         if (!bytes) send_text(client, "error: put BYTES\n");
@@ -499,8 +598,60 @@ static void serve_one(int client)
         if (set_next_program(rest, answer, sizeof answer)) restart_wanted = 1;
         send_text(client, answer);
     } else {
-        send_text(client, "error: shot, press, status, retrace, log, put, restart\n");
+        send_text(client, "error: shot, press, status, retrace, log, get, list, put, restart\n");
     }
+}
+
+static int listen_on_port(void)
+{
+    struct sockaddr_in address;
+
+    server = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&address, 0, sizeof address);
+    address.sin_family = AF_INET;
+    address.sin_port = htons(REMOTE_PORT);
+    address.sin_addr.s_addr = gethostid();
+    if (server < 0 || bind(server, (struct sockaddr *)&address, sizeof address) != 0 || listen(server, 2) != 0) {
+        if (server >= 0) close(server);
+        server = -1;
+        return 0;
+    }
+    fcntl(server, F_SETFL, fcntl(server, F_GETFL, 0) | O_NONBLOCK);
+    return 1;
+}
+
+/* The console once lost its network for good while the program ran on (2026-12-07: no ping, the game at 60
+ * retraces a second for an hour after). What the program sees of it goes into the log: the Wi-Fi status when it
+ * changes (looked at every 5 seconds) and errors of the listening socket other than "no client yet"; after such an
+ * error the socket is made again, at most every 5 seconds. */
+static void watch_network(int error)
+{
+    static u64 wifi_at, listen_at;
+    static u32 wifi = ~0u;
+    static int last_error;
+    u64 now = svcGetSystemTick();
+    uint32_t retrace = 0;
+    u32 status;
+
+    if (wifi_known && now - wifi_at > 5ULL * SYSCLOCK_ARM11) {
+        wifi_at = now;
+        if (R_SUCCEEDED(ACU_GetWifiStatus(&status)) && status != wifi) {
+            port_3ds_timing(&retrace, NULL);
+            if (wifi != ~0u) port_log("remote: Wi-Fi status %lu (was %lu) at retrace %lu", (unsigned long)status,
+                                      (unsigned long)wifi, (unsigned long)retrace);
+            wifi = status;
+        }
+    }
+    if (!error || error == EAGAIN || error == EWOULDBLOCK) return;
+    if (error != last_error) {
+        port_3ds_timing(&retrace, NULL);
+        port_log("remote: the listening socket failed (errno %d) at retrace %lu", error, (unsigned long)retrace);
+        last_error = error;
+    }
+    if (now - listen_at < 5ULL * SYSCLOCK_ARM11) return;
+    listen_at = now;
+    if (server >= 0) close(server);
+    if (listen_on_port()) port_log("remote: listening again");
 }
 
 /* The listening socket does not block: the thread looks ten times a second, so that it can be told to
@@ -509,14 +660,18 @@ static void run(void *argument)
 {
     (void)argument;
     while (!stopping) {
-        int client = accept(server, NULL, NULL);
+        int client = server >= 0 ? accept(server, NULL, NULL) : -1;
         if (client < 0) {
+            watch_network(server >= 0 ? errno : -1);
             svcSleepThread(100000000LL);
+            restart_if_stuck();
             continue;
         }
+        watch_network(0);
         fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) & ~O_NONBLOCK);
         serve_one(client);
         close(client);
+        restart_if_stuck();
     }
 }
 
@@ -539,24 +694,18 @@ static void remove_old_programs(void)
 /* `self`: this program's file (argv[0]). */
 void port_3ds_remote_start(const char *self)
 {
-    struct sockaddr_in address;
+    struct in_addr address;
     s32 priority = 0x30;
 
     snprintf(self_path, sizeof self_path, "%s", self ? self : "");
     if (!port_setting_number("SOAL_REMOTE", 1) || !port_3ds_sockets()) return;
     remove_old_programs();
-    server = socket(AF_INET, SOCK_STREAM, 0);
-    memset(&address, 0, sizeof address);
-    address.sin_family = AF_INET;
-    address.sin_port = htons(REMOTE_PORT);
-    address.sin_addr.s_addr = gethostid();
-    if (server < 0 || bind(server, (struct sockaddr *)&address, sizeof address) != 0 || listen(server, 2) != 0) {
+    if (!listen_on_port()) {
         port_log("remote: cannot listen on port %d", REMOTE_PORT);
-        if (server >= 0) close(server);
-        server = -1;
         return;
     }
-    fcntl(server, F_SETFL, fcntl(server, F_GETFL, 0) | O_NONBLOCK);
+    wifi_known = R_SUCCEEDED(acInit());
+    address.s_addr = gethostid();
     LightLock_Init(&lock);
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     thread = threadCreate(run, NULL, 0x8000, priority > 0x18 ? priority - 1 : priority, -2, false);
@@ -566,8 +715,8 @@ void port_3ds_remote_start(const char *self)
         server = -1;
         return;
     }
-    printf("\x1b[9;0Hremote: %s:%d\n", inet_ntoa(address.sin_addr), REMOTE_PORT);
-    port_log("remote: listening on %s:%d (remote.py)", inet_ntoa(address.sin_addr), REMOTE_PORT);
+    printf("\x1b[9;0Hremote: %s:%d\n", inet_ntoa(address), REMOTE_PORT);
+    port_log("remote: listening on %s:%d (remote.py)", inet_ntoa(address), REMOTE_PORT);
 }
 
 void port_3ds_remote_close(void)

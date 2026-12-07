@@ -110,9 +110,10 @@ GROUPS = {
     "guest": (["port/guest/*.c"], ["-std=gnu99", "-Wall", "-I", "port/include", *SDK_INCLUDES, *SHIM]),
     # Linux: 64-bit file offsets and inode numbers, since a 32-bit stat fails on the Windows drive under
     # WSL. Windows: the C library's names without its deprecation warnings. Frame pointers are kept, as
-    # the game's code keeps them, so that a backtrace (a fault, SOAL_TRACE=caller) reaches the callers.
+    # the game's code keeps them, so that a backtrace (a fault, SOAL_TRACE=caller) reaches the callers. HOST_OPT
+    # replaces "-O2 -fno-omit-frame-pointer" (a measuring aid: remove the host objects when changing it).
     "host": (["port/host/*.c"],
-             ["-std=gnu99", "-Wall", "-O2", "-fno-omit-frame-pointer", "-I", "port/include",
+             ["-std=gnu99", "-Wall", *os.environ.get("HOST_OPT", "-O2 -fno-omit-frame-pointer").split(), "-I", "port/include",
                                  *(["-D_CRT_SECURE_NO_WARNINGS"] if WINDOWS else ["-g", "-D_FILE_OFFSET_BITS=64"])]),
 }
 # PORT_GX_GUEST=1: the GX library as guest code again (becc, big-endian), as before, for comparison. The

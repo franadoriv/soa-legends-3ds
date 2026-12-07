@@ -11,6 +11,11 @@
 ; The texture coordinates of the three units go through as the CPU made them, or (fromuv) are made here from the
 ; first: a batch of Ninja's kept in the GPU's memory (gfx_pica.c, kept meshes) gives its model's coordinate, and
 ; each unit's s and t are rows over (u, v, 0, 1) with the texture matrix, the unit's scale and the flip folded in.
+;
+; Fog (fogon): the console's fog amount comes before its curve as a function of the PICA's clip z alone (both kinds of
+; vertex, kept meshes too): (p + q z) / (r + s z), already in the coordinates of a ramp texture of the curve that unit 2
+; samples (gfx_pica.c set_fog), clamped to 0..1. The PICA interpolates each vertex's value (perspective-correct), which
+; within a triangle long in depth is not the console's per-pixel value: the fog is a ratio there, not affine.
 
 .fvec projection[4]                       ; the console's clip space to the PICA's
 .fvec final[4]                            ; view space to the PICA's clip space: projection x the console's
@@ -20,12 +25,15 @@
 .fvec matreg, ambreg                      ; the channel's material and ambient registers, 0..255
 .fvec matsel, ambsel                      ; 1 where the material or the ambient is the vertex's colour
 .fvec litmask                             ; 1 for the components whose control has lighting on
-.fvec dsel                                ; the diffuse function: N.L, max(N.L, 0), 1 (one of them is 1)
-.fvec spot                                ; x: 1 attenuation by the angle to the axis and the distance, 0 specular
+.fvec dsel                                ; the diffuse function: N.L, max(N.L, 0), 1 (one of them is 1); w: 1
+                                          ; attenuation by the angle to the axis and the distance, 0 specular
 .fvec texgen[6]                           ; fromuv: each unit's s and t rows
+.fvec eye                                 ; stereo: the eye's shift, -D, -m (gfx_pica.c eye_set; 0 for one picture)
+.fvec fog                                 ; fogon: q, p, s, r (above)
 .ivec lights                              ; the lights: count - 1, 0, 1
 .bool anylight
 .bool fromuv
+.bool fogon
 
 .constf k(0.0, 1.0, 0.003921569, 0.0000153787)  ; 0, 1, 1/255, 1/65025
 .constf k2(1e18, 255.0, 0.5, 0.0)
@@ -47,12 +55,25 @@
 	ifc cmp.x
 		call untransformed
 	.else
-		dp4 outpos.x, projection[0], inpos
-		dp4 outpos.y, projection[1], inpos
-		dp4 outpos.z, projection[2], inpos
-		dp4 outpos.w, projection[3], inpos
+		dp4 r0.x, projection[0], inpos
+		dp4 r0.y, projection[1], inpos
+		dp4 r0.z, projection[2], inpos
+		dp4 r0.w, projection[3], inpos
 		mul outclr, k.zzzz, inclr
 	.end
+	; the position (r0) moved for the eye drawn: eye.xy (the eye's k times the console's clip x in ours) times
+	; max(w - D, -m w): k (1 - D / w) on the screen, at most m k out of it
+	add r1.x, eye.zzzz, r0.wwww
+	mul r1.y, eye.wwww, r0.wwww
+	max r1.x, r1.xxxx, r1.yyyy
+	mul r1.xy, eye.xyyy, r1.xxxx
+	mov r1.zw, k.xxxx
+	add outpos, r0, r1
+	; the fog's coordinate from the clip z (r2, kept to the end)
+	mul r2.xy, fog.xz, r0.zz
+	add r2.xy, fog.yw, r2.xy
+	rcp r2.y, r2.y
+	mul r2.x, r2.x, r2.y
 	ifu fromuv
 		; whole output registers: with only x and y written here, the GPU stopped at the first draw of a kept mesh
 		dp4 r0.x, texgen[0], intc0
@@ -63,12 +84,24 @@
 		dp4 r1.y, texgen[5], intc0
 		mov outtc0, r0
 		mov outtc1, r0.zwzw
-		mov outtc2, r1.xyxy
+		mov r3, r1.xyxy
 	.else
 		mov outtc0, intc0
 		mov outtc1, intc12
-		mov outtc2, intc12.zwzw
+		mov r3, intc12.zwzw
 	.end
+	; each output register written once and whole (see above)
+	ifu fogon
+		; 0 to 1: the ramp's edges, and no infinity from a zero denominator. The value first: the PICA's max and min
+		; give their second operand when the first is not a number, the first when the second is not
+		mov r1, k
+		max r2.x, r2.x, r1.x
+		min r2.x, r2.x, r1.y
+		mov r2.y, k2.z
+		mov r2.zw, k.xy
+		mov r3, r2
+	.end
+	mov outtc2, r3
 	end
 .end
 
@@ -81,10 +114,10 @@
 	dp4 r1.y, m1[a0.x], r0
 	dp4 r1.z, m2[a0.x], r0
 	mov r1.w, k.y
-	dp4 outpos.x, final[0], r1
-	dp4 outpos.y, final[1], r1
-	dp4 outpos.z, final[2], r1
-	dp4 outpos.w, final[3], r1
+	dp4 r0.x, final[0], r1                ; the position, r0 kept to the end (main)
+	dp4 r0.y, final[1], r1
+	dp4 r0.z, final[2], r1
+	dp4 r0.w, final[3], r1
 	dp3 r2.x, n0[a0.x], innrm
 	dp3 r2.y, n1[a0.x], innrm
 	dp3 r2.z, n2[a0.x], innrm
@@ -127,11 +160,11 @@
 			sge r11.w, r11.x, k.xxxx          ; N.L >= 0
 			mul r11.z, r11.z, r11.w           ; the specular cosine
 			add r12.x, r11.y, -r11.z
-			mov r3, spot
-			mul r12.x, r3.x, r12.x
+			mov r3, dsel
+			mul r12.x, r3.w, r12.x
 			add r12.x, r11.z, r12.x           ; the cosine: spot or specular
 			add r12.y, r10.z, -r12.x
-			mul r12.y, r3.x, r12.y
+			mul r12.y, r3.w, r12.y
 			add r12.y, r12.x, r12.y           ; the distance (spot) or the cosine (specular)
 			mul r13.x, r8.z, r12.x
 			add r13.x, r8.y, r13.x

@@ -10,10 +10,17 @@ static volatile __GXFifoObj* OldCPUFifo;
 static GXData __savedGXdata;
 #ifdef PORT_GX_HOST
 extern u32 port_gx_matrix_loads; /* GXTransform.c: what a list held is not known after these */
-#define LIST_MATRICES_FORGET() (port_gx_matrix_loads++)
+extern u32 port_gx_view_loads;   /* and what the next draw's position matrix is (port_gx_view_identity) */
+#define LIST_MATRICES_FORGET() (port_gx_matrix_loads++, port_gx_view_loads++)
 void port_gx_list_called(void); /* gfx_fifo.c: what the registers hold is not known after a list's call */
 #define LIST_CALLED() port_gx_list_called()
+/* Ninja's strip state the host walk kept (GXPriv.h, GX_NATIVE_SYNC): given to the library before a list is begun
+ * (into what was being written), ended (into the list) or called. */
+extern unsigned int port_gx_native_pending;
+void port_gx_native_sync(void);
+#define LIST_NATIVE_SYNC() (port_gx_native_pending ? port_gx_native_sync() : (void)0)
 #else
+#define LIST_NATIVE_SYNC() ((void)0)
 #define LIST_MATRICES_FORGET() ((void)0)
 #define LIST_CALLED() ((void)0)
 #endif
@@ -26,6 +33,7 @@ void GXBeginDisplayList(void* list, u32 size) {
     ASSERTMSGLINE(139, (size & 0x1F) == 0, "GXBeginDisplayList: size is not 32 byte aligned");
     ASSERTMSGLINE(140, ((u32)list & 0x1F) == 0, "GXBeginDisplayList: list is not 32 byte aligned");
 
+    LIST_NATIVE_SYNC();
     if (gx->dirtyState != 0) {
         __GXSetDirtyState();
     }
@@ -56,6 +64,7 @@ u32 GXEndDisplayList(void) {
     u32 cpenable;
 
     CHECK_GXBEGIN(195, "GXEndDisplayList");
+    LIST_NATIVE_SYNC();
     LIST_MATRICES_FORGET();
     ASSERTMSGLINE(196, gx->inDispList == TRUE, "GXEndDisplayList: no display list in progress");
     if (gx->dirtyState != 0) {
@@ -87,8 +96,18 @@ u32 GXEndDisplayList(void) {
     return 0;
 }
 
+#ifdef PORT_GUEST
+/* Display lists called and their bytes, for a census (ninja_native.c, SOAL_NJ_CENSUS=2). */
+unsigned int port_gx_list_calls, port_gx_list_call_bytes;
+#endif
+
 void GXCallDisplayList(void* list, u32 nbytes) {
+#ifdef PORT_GUEST
+    port_gx_list_calls++;
+    port_gx_list_call_bytes += nbytes;
+#endif
     CHECK_GXBEGIN(254, "GXCallDisplayList");
+    LIST_NATIVE_SYNC();
     LIST_MATRICES_FORGET();
     LIST_CALLED();
     ASSERTMSGLINE(255, !gx->inDispList, "GXCallDisplayList: display list already in progress");

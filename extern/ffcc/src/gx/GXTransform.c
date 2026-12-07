@@ -46,6 +46,52 @@ void GXProject(f32 x, f32 y, f32 z, const Mtx mtx, const f32* pm, const f32* vp,
     *sz = vp[5] + (wc * (zc * (vp[5] - vp[4])));
 }
 
+#ifdef PORT_GX_HOST
+/* For the test of one of Ninja's meshes against what the screen shows (port/host/ninja_native.c, SOAL_NM_CULL): the
+ * transform unit's words a vertex's place on the screen comes from, as this library wrote them last: the projection
+ * (0x1020 to 0x1026), the viewport (0x101A to 0x101F), the scissor box offset (raster register 0x59) and the clip
+ * mode (0x1005). While a display list is recorded they are a guess of what the registers will hold when the list is
+ * called: the list's own NM_LIST_VIEW has the framer compare them then (ninja_native.h). */
+#define VIEW_WORDS 15
+static u32 view_shadow[VIEW_WORDS];
+static u32 view_known;
+static u32 view_changes; /* counts the writes that changed one of them */
+static inline u32 view_bits(f32 value) {
+    u32 bits;
+    memcpy(&bits, &value, 4);
+    return bits;
+}
+static inline void view_set(u32 i, u32 word) {
+    if (view_shadow[i] != word || !(view_known & 1u << i)) view_changes++;
+    view_shadow[i] = word;
+    view_known |= 1u << i;
+}
+#define VIEW_SET(i, word) view_set((i), (word))
+#define VIEW_PROJECTION()                                                                                              \
+    do {                                                                                                               \
+        int view_i;                                                                                                    \
+        for (view_i = 0; view_i < 6; view_i++) VIEW_SET(view_i, view_bits(gx->projMtx[view_i]));                       \
+        VIEW_SET(6, gx->projType);                                                                                     \
+    } while (0)
+int port_gx_view_shadow(u32* words) {
+    if (view_known != (1u << VIEW_WORDS) - 1) return 0;
+    memcpy(words, view_shadow, sizeof view_shadow);
+    return 1;
+}
+/* Whether they are all known, and in `*epoch` a number that is another after any of them changed. */
+int port_gx_view_shadow_epoch(u32* epoch) {
+    *epoch = view_changes;
+    return view_known == (1u << VIEW_WORDS) - 1;
+}
+/* The position matrices or the current one written, or a display list begun, ended or called (GXDisplayList.c). */
+u32 port_gx_view_loads;
+#define VIEW_LOAD() (port_gx_view_loads++)
+#else
+#define VIEW_SET(i, word) ((void)0)
+#define VIEW_PROJECTION() ((void)0)
+#define VIEW_LOAD() ((void)0)
+#endif
+
 void GXSetProjection(const Mtx44 mtx, GXProjectionType type) {
     CHECK_GXBEGIN(295, "GXSetProjection");
 
@@ -61,6 +107,7 @@ void GXSetProjection(const Mtx44 mtx, GXProjectionType type) {
         gx->projMtx[1] = GX_GUEST_F32(mtx[0][2]);
         gx->projMtx[3] = GX_GUEST_F32(mtx[1][2]);
     }
+    VIEW_PROJECTION();
 
     GX_WRITE_U8(0x10);
     GX_WRITE_U32(0x00061020);
@@ -84,6 +131,7 @@ void GXSetProjectionv(const f32* ptr) {
     gx->projMtx[3] = ptr[4];
     gx->projMtx[4] = ptr[5];
     gx->projMtx[5] = ptr[6];
+    VIEW_PROJECTION();
 
     GX_WRITE_U8(0x10);
     GX_WRITE_U32(0x00061020);
@@ -221,6 +269,7 @@ void GXLoadPosMtxImm(const Mtx mtx, u32 id) {
     CHECK_GXBEGIN(507, "GXLoadPosMtxImm");
 
     MTX_LOAD();
+    VIEW_LOAD();
     addr = id * 4;
     reg = addr | 0xB0000;
     MTX_KEPT(port_gx_xf_same(addr, mtx, 12));
@@ -277,6 +326,7 @@ void GXLoadNrmMtxImm(const Mtx mtx, u32 id) {
 void GXSetCurrentMtx(u32 id) {
     CHECK_GXBEGIN(708, "GXSetCurrentMtx");
     gx->matIdxA = (gx->matIdxA & 0xFFFFFFC0) | id;
+    VIEW_LOAD();
     __GXSetMatrixIndex(0);
 }
 
@@ -289,8 +339,62 @@ int port_gx_matrix_index_same(u32 value);
 static struct {
     int on;
     u32 loads, id, tex_id;
-    u8 pos[48], tex[48];
+    u32 pos[12], tex[12];
 } list_matrices = {-1, ~0u};
+
+/* The same in the pipe: what the last loads there left (fn_8029C8A0's four calls, or a check that found them all
+ * in the registers' copy), until another matrix load, a write of the matrices' numbers or a display list
+ * (port_gx_matrix_loads), and while the numbers' register is as it was then. Only the library writes matrices and
+ * their numbers into the pipe, so nothing else can have changed them. SOAL_GX_PIPE_MATRICES=0: every time by the
+ * registers' copy (port_gx_xf_same). */
+static struct {
+    int on;
+    u32 loads, id, tex_id, index;
+    u32 pos[12], tex[12];
+} pipe_matrices = {-1, ~0u};
+
+/* Whether the two matrices (guest memory) are the kept ones, word by word. */
+static int matrices_equal(const u32* kept_pos, const f32 pos[3][4], const u32* kept_tex, const f32 tex[3][4]) {
+    u32 p[12], t[12], differ = 0, i;
+    memcpy(p, pos, sizeof p);
+    memcpy(t, tex, sizeof t);
+    for (i = 0; i < 12; i++) differ |= (p[i] ^ kept_pos[i]) | (t[i] ^ kept_tex[i]);
+    return !differ;
+}
+
+static void pipe_matrices_set(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 tex_id) {
+    pipe_matrices.loads = port_gx_matrix_loads;
+    pipe_matrices.id = id, pipe_matrices.tex_id = tex_id;
+    pipe_matrices.index = gx->matIdxA;
+    memcpy(pipe_matrices.pos, pos, 48);
+    memcpy(pipe_matrices.tex, tex, 48);
+}
+
+/* What fn_8029C8A0 left as the position matrix of the draws that follow (port_gx_matrices_kept, _loaded), for
+ * port_gx_view_identity: whether it is the identity, until a position matrix or the current matrix's number is
+ * written or a display list is begun, ended or called (port_gx_view_loads). */
+static struct {
+    u32 loads, id;
+    int identity;
+} view_matrices = {~0u, 0, 0};
+
+static void view_matrices_set(const f32 pos[3][4], u32 id) {
+    static const u8 one_bytes[4] = {0x3F, 0x80, 0, 0}; /* 1.0f as the console stores it */
+    u32 w[12], one;
+    memcpy(w, pos, sizeof w);
+    memcpy(&one, one_bytes, 4);
+    view_matrices.loads = port_gx_view_loads;
+    view_matrices.id = id;
+    view_matrices.identity = w[0] == one && w[5] == one && w[10] == one &&
+                             !(w[1] | w[2] | w[3] | w[4] | w[6] | w[7] | w[8] | w[9] | w[11]);
+}
+
+/* Whether the next draw's position matrix is known to be the identity (the matrix fn_8029C8A0 loads, in the stream
+ * the draw goes into: the pipe, or the display list being recorded). */
+int port_gx_view_identity(void) {
+    return view_matrices.identity && view_matrices.loads == port_gx_view_loads &&
+           (gx->matIdxA & 0x3F) == view_matrices.id;
+}
 
 /* For Ninja's fn_8029C8A0, which loads the same matrices before most models (every matrix operation of Ninja's marks
  * them to be loaded again): GXLoadPosMtxImm(pos, id), GXLoadNrmMtxImm(pos, id), GXLoadTexMtxImm(tex, tex_id,
@@ -303,27 +407,40 @@ int port_gx_matrices_kept(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 
     if (gx->inDispList) {
         if (list_matrices.on < 0) list_matrices.on = port_setting_number("SOAL_GX_LIST_MATRICES", 1) != 0;
         if (!list_matrices.on || list_matrices.loads != port_gx_matrix_loads || list_matrices.id != id ||
-            list_matrices.tex_id != tex_id || (gx->matIdxA & 0x3F) != id || memcmp(list_matrices.pos, pos, 48) ||
-            memcmp(list_matrices.tex, tex, 48)) {
+            list_matrices.tex_id != tex_id || (gx->matIdxA & 0x3F) != id ||
+            !matrices_equal(list_matrices.pos, pos, list_matrices.tex, tex)) {
             return 0;
         }
         gx->bpSentNot = 1; /* __GXSetMatrixIndex's */
         port_wg_quick.dropped += 5;
+        view_matrices_set(pos, id);
         return 1;
     }
-    if ((gx->matIdxA & 0x3F) != id || !port_gx_matrix_index_same(gx->matIdxA) || !port_gx_xf_same(id * 4, pos, 12) ||
-        !port_gx_xf_same(nrm, pos[0], 3) || !port_gx_xf_same(nrm + 3, pos[1], 3) || !port_gx_xf_same(nrm + 6, pos[2], 3) ||
-        !port_gx_xf_same(tex_id * 4, tex, 12)) {
-        return 0;
+    if ((gx->matIdxA & 0x3F) != id) return 0;
+    if (pipe_matrices.on < 0) pipe_matrices.on = port_setting_number("SOAL_GX_PIPE_MATRICES", 1) != 0;
+    if (!pipe_matrices.on || pipe_matrices.loads != port_gx_matrix_loads || pipe_matrices.id != id ||
+        pipe_matrices.tex_id != tex_id || pipe_matrices.index != gx->matIdxA ||
+        !matrices_equal(pipe_matrices.pos, pos, pipe_matrices.tex, tex)) {
+        if (!port_gx_matrix_index_same(gx->matIdxA) || !port_gx_xf_same(id * 4, pos, 12) ||
+            !port_gx_xf_same(nrm, pos[0], 3) || !port_gx_xf_same(nrm + 3, pos[1], 3) ||
+            !port_gx_xf_same(nrm + 6, pos[2], 3) || !port_gx_xf_same(tex_id * 4, tex, 12)) {
+            return 0;
+        }
+        pipe_matrices_set(pos, id, tex, tex_id);
     }
     gx->bpSentNot = 1; /* __GXSetMatrixIndex's */
     port_wg_quick.dropped += 5;
+    view_matrices_set(pos, id);
     return 1;
 }
 
 /* fn_8029C8A0 has made the four calls: while a list is recorded, what they loaded. */
 void port_gx_matrices_loaded(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 tex_id) {
-    if (!gx->inDispList) return;
+    view_matrices_set(pos, id);
+    if (!gx->inDispList) {
+        pipe_matrices_set(pos, id, tex, tex_id);
+        return;
+    }
     list_matrices.loads = port_gx_matrix_loads;
     list_matrices.id = id, list_matrices.tex_id = tex_id;
     memcpy(list_matrices.pos, pos, 48);
@@ -452,6 +569,14 @@ void GXSetViewportJitter(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz,
     GX_WRITE_XF_REG_F(29, ox);
     GX_WRITE_XF_REG_F(30, oy);
     GX_WRITE_XF_REG_F(31, oz);
+#ifdef PORT_GX_HOST
+    VIEW_SET(7, view_bits(sx));
+    VIEW_SET(8, view_bits(sy));
+    VIEW_SET(9, view_bits(sz));
+    VIEW_SET(10, view_bits(ox));
+    VIEW_SET(11, view_bits(oy));
+    VIEW_SET(12, view_bits(oz));
+#endif
     gx->bpSentNot = 1;
 }
 
@@ -523,12 +648,14 @@ void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
     reg = ((u32)x_off | (u32)y_off) & 0x00FFFFFF;
     reg |= 0x59000000;
     GX_WRITE_RAS_REG(reg);
+    VIEW_SET(13, reg & 0xFFFFFF);
     gx->bpSentNot = 0;
 }
 
 void GXSetClipMode(GXClipMode mode) {
     CHECK_GXBEGIN(1151, "GXSetClipMode");
     GX_WRITE_XF_REG(5, mode);
+    VIEW_SET(14, (u32)mode);
     gx->bpSentNot = 1;
 }
 

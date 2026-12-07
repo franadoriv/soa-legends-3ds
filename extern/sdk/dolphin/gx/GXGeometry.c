@@ -205,6 +205,20 @@ int port_gx_apply(const PortGxWrite *w, unsigned count) {
   return 1;
 }
 
+int port_gx_apply_any(const PortGxWrite *w, unsigned count) {
+  PortGxRegister out[2 * 64 + 40];
+
+  if (port_gx_apply(w, count)) {
+    return 1;
+  }
+  if (count > 64 || !port_gx_default_regions()) {
+    return 0;
+  }
+  GX_MATERIAL_WRITE();
+  port_gx_registers_list(out, port_gx_merge(__GXData, w, count, out)); /* through port_wg_write when no list */
+  return 1;
+}
+
 /* For the walk's material memo (port/host/nm_state.c): writes the caller applied last are not applied again, nothing
  * having written their registers since; the shadow is left as port_gx_apply would leave it, the flush primitive's
  * flag `sent` (bpSentNot after that last apply). 0 when state is dirty (the coordinate scales or genMode would be
@@ -223,6 +237,11 @@ int port_gx_bp_sent(void) {
 
 void port_gx_raster_written(void) {
   __GXData->bpSentNot = 0;
+}
+
+/* nm_state.c, port_gx_native_sync: the flag as it was before the walk's kept state was given to the library. */
+void port_gx_bp_sent_set(int sent) {
+  __GXData->bpSentNot = (u16)sent;
 }
 
 /* A blend or cull write (PORT_GX_CMODE0, PORT_GX_GENMODE) that leaves the shadow as it is, no state dirty: the
@@ -297,8 +316,18 @@ unsigned port_gx_simulate(const PortGxWrite *w, unsigned count, const void *befo
 }
 #endif
 
+#ifdef PORT_GUEST
+/* Draws begun and flush primitives sent, for a census (ninja_native.c, SOAL_NJ_CENSUS=2). */
+unsigned int port_gx_begin_count, port_gx_flush_count;
+#define GX_COUNT_BEGIN() (port_gx_begin_count++)
+#else
+#define GX_COUNT_BEGIN()
+#endif
+
 void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
 
+  GX_COUNT_BEGIN();
+  GX_NATIVE_SYNC();
   if (__GXData->dirtyState != 0) {
     __GXSetDirtyState();
   }
@@ -314,6 +343,8 @@ void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
 /* GXBegin without its command: for a draw that host code then writes whole (port/host/ninja_fast.c). */
 void __GXBeginState(void) {
 
+  GX_COUNT_BEGIN();
+  GX_NATIVE_SYNC();
   if (__GXData->dirtyState != 0) {
     __GXSetDirtyState();
   }
@@ -326,6 +357,9 @@ void __GXBeginState(void) {
 
 void __GXSendFlushPrim(void) {
   u32 i;
+#ifdef PORT_GUEST
+  port_gx_flush_count++;
+#endif
   u32 numD = __GXData->vNum * __GXData->vLim;
 
   GX_WRITE_U8(0x98);
@@ -354,6 +388,7 @@ void GXSetPointSize(u8 pointSize, GXTexOffset texOffsets) {
 
 void GXEnableTexOffsets(GXTexCoordID coord, u8 line_enable, u8 point_enable) {
 
+  GX_NATIVE_SYNC();
   SET_REG_FIELD(__GXData->suTs0[coord], 1, 18, line_enable);
   SET_REG_FIELD(__GXData->suTs0[coord], 1, 19, point_enable);
   GX_WRITE_RAS_REG(__GXData->suTs0[coord]);
@@ -363,6 +398,7 @@ void GXEnableTexOffsets(GXTexCoordID coord, u8 line_enable, u8 point_enable) {
 void GXSetCullMode(GXCullMode mode) {
   GXCullMode hwMode;
 
+  GX_NATIVE_SYNC();
   switch (mode) {
   case GX_CULL_FRONT:
     hwMode = GX_CULL_BACK;
@@ -382,6 +418,7 @@ void GXSetCullMode(GXCullMode mode) {
 void GXSetCoPlanar(GXBool enable) {
   u32 reg;
 
+  GX_NATIVE_SYNC();
   SET_REG_FIELD(__GXData->genMode, 1, 19, enable);
   reg = 0xFE080000;
   GX_WRITE_RAS_REG(reg);

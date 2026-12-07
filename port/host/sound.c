@@ -190,6 +190,16 @@ static void mix(uint32_t list, uint32_t size)
     host.user = NULL;
     host.ram = mixer_ram;
     host.aram = port_aram(&host.aram_size);
+    {
+        static int checking = -1;
+        static unsigned checked_at;
+        if (checking < 0) ax_check = checking = port_setting_number("SOAL_AX_CHECK", 0) != 0;
+        if (checking && port_frame / 600 != checked_at) {
+            checked_at = port_frame / 600;
+            port_log("sound processor check, frame %u: %lu voice milliseconds made both ways, %lu differ", port_frame,
+                     ax_checked, ax_differ);
+        }
+    }
     port_time_push(PORT_TIME_SOUND);
     if (ax_run(&mixer, &host, list, size) && reported++ < 8) {
         port_log("sound processor: %s (frame %u)", mixer.message, port_frame);

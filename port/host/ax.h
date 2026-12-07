@@ -55,6 +55,10 @@ void ax_init(AxState *state);
  * for one state; independent states may run on independent threads. */
 int ax_run(AxState *state, const AxHost *host,
            uint32_t list_address, uint32_t first_size);
+/* A measuring aid: when ax_check is set, each millisecond of a voice is also made the earlier way and compared
+ * (ax_checked of them, ax_differ different). */
+extern int ax_check;
+extern unsigned long ax_checked, ax_differ;
 
 #ifdef __cplusplus
 }

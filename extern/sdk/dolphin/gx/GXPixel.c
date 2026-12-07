@@ -139,6 +139,7 @@ void GXSetBlendMode(GXBlendMode type, GXBlendFactor src_factor, GXBlendFactor ds
   u32 reg;
   u32 blend_en;
 
+  GX_NATIVE_SYNC();
   reg = __GXData->cmode0;
 
   __SET_REG_FIELD(reg, 1, 11, (type == GX_BM_SUBTRACT));
@@ -156,6 +157,7 @@ void GXSetBlendMode(GXBlendMode type, GXBlendFactor src_factor, GXBlendFactor ds
 void GXSetColorUpdate(GXBool update_enable) {
   u32 reg;
 
+  GX_NATIVE_SYNC();
   reg = __GXData->cmode0;
 
   __SET_REG_FIELD(reg, 1, 3, update_enable);
@@ -168,6 +170,7 @@ void GXSetColorUpdate(GXBool update_enable) {
 void GXSetAlphaUpdate(GXBool update_enable) {
   u32 reg;
 
+  GX_NATIVE_SYNC();
   reg = __GXData->cmode0;
 
   __SET_REG_FIELD(reg, 1, 4, update_enable);
@@ -204,6 +207,7 @@ void GXSetPixelFmt(GXPixelFmt pix_fmt, GXZFmt16 z_fmt) {
   u8 aa;
   static u32 p2f[8] = {0, 1, 2, 3, 4, 4, 4, 5};
 
+  GX_NATIVE_SYNC();
   oldPeCtrl = __GXData->peCtrl;
 
   SET_REG_FIELD(__GXData->peCtrl, 3, 0, p2f[pix_fmt]);
@@ -231,6 +235,7 @@ void GXSetPixelFmt(GXPixelFmt pix_fmt, GXZFmt16 z_fmt) {
 void GXSetDither(GXBool dither) {
   u32 reg;
 
+  GX_NATIVE_SYNC();
   reg = __GXData->cmode0;
 
   SET_REG_FIELD(reg, 1, 2, dither);

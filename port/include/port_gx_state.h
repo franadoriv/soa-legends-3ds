@@ -43,6 +43,9 @@ typedef struct PortGxWrite {
  * display list is being recorded. 0 when it cannot (the typed way is closed, a mask write is pending, the library is
  * guest code): nothing done, the caller goes the GX library's way. */
 int port_gx_apply(const PortGxWrite *writes, unsigned count);
+/* port_gx_apply, or when it cannot be (the typed way closed and no list recorded) the registers written through the
+ * pipe as the GX library's setters write them; 0 only for more than 64 writes or regions not the library's own. */
+int port_gx_apply_any(const PortGxWrite *writes, unsigned count);
 
 /* For a caller that remembers what it applied (nm_state.c's material memo): port_gx_bp_sent gives the flush
  * primitive's flag after an apply; port_gx_kept(flag) stands for applying the same writes again when nothing wrote
@@ -53,6 +56,11 @@ int port_gx_bp_sent(void);
 int port_gx_kept_write(const PortGxWrite *write);
 /* The flush primitive's flag as a raster register's write leaves it, for writes kept instead of applied. */
 void port_gx_raster_written(void);
+/* The flag set back (nm_state.c, port_gx_native_sync): state given to the library late asks for no flush primitive.
+ * Such a primitive is sized by the library's vertex descriptor, which a display list called before may have left
+ * different from the registers' (the lists restore the library's shadow): the framer then reads it with another
+ * size and loses its place in the stream. */
+void port_gx_bp_sent_set(int sent);
 
 /* A texture object as GXInitTexObj (or GXInitTexObjCI with `ci`) and GXInitTexObjLOD make it, loaded as texture map
  * `map`: port_gx_texture_writes (GXTexture.c) gives what GXLoadTexObj writes for it (at most 8 writes). */

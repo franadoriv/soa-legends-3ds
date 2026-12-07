@@ -181,7 +181,9 @@ extern s32 port_nj_probe(void);
 #define NJ_PROBE(n) (port_nj_probe() == (n))
 /* A census of fn_80287C14's models (ninja_native.c, SOAL_NJ_CENSUS=2). */
 extern void port_nj_census_tree(u32* vlist, s16* plist);
+extern void port_nj_census_tree_end(void);
 #define NJ_CENSUS_TREE(v, p) port_nj_census_tree((v), (p))
+#define NJ_CENSUS_TREE_END() port_nj_census_tree_end()
 /* A census (ninja_native.c, SOAL_NJ_CENSUS): how often a texture chunk or a strip chunk's material repeats the one
  * before it. */
 extern void port_nj_census(s32 what, u32 a, u32 b, u32 c);
@@ -251,6 +253,7 @@ static
 #define NJ_TIME_END()
 #define NJ_PROBE(n) 0
 #define NJ_CENSUS_TREE(v, p)
+#define NJ_CENSUS_TREE_END()
 #define NJ_MATERIAL_SAME(key0, key1) 0
 #define NJ_MATERIAL_SET()
 #define NJ_MATERIAL_FORGET()
@@ -559,10 +562,56 @@ void fn_80287B38(NjObj* obj) {
     }
 }
 
+#ifdef PORT_GUEST
+/* fn_80287C14's models drawn from meshes the port keeps (port/host/ninja_native.c port_nm_tree_model, SOAL_NM_TREE):
+ * their vertex chunks (type 0x2A) are not transformed, but their effects on Ninja's globals are fn_80287D98's; their
+ * poly lists are walked in host code (port/host/nm_state.c port_nm_walk_tree). */
+extern s32 port_nm_tree_model(u32* vlist, s16* plist, f32* matrix, void* base, u32 type);
+extern s32 port_nm_walk_tree(s16* p, s32 n, void* data);
+static inline s32 TreeVtxChunksSkipped(u32* v, u8* base) {
+    u32 w;
+    u32 h;
+    u32 cnt;
+    u32 flags = 0;
+    NjEnvState* env = &lbl_80300794;
+
+    while (((w = *v) & 0xff) != 0xff) {
+        h = v[1];
+        v += 2;
+        cnt = h >> 16;
+        env->n = cnt;
+        env->data = v;
+        lbl_80347EF4 += cnt;
+        lbl_80347EF8 += cnt;
+        flags = w & 0x7fff;
+        switch (w & 0xff) {
+        case 0x29:
+            env->dst = (NjPosNrm*)base + (h & 0xffff);
+            break;
+        case 0x2a:
+            env->dst = (NjPosNrmCol*)base + (h & 0xffff);
+            break;
+        case 0x2c:
+            env->dst = (NjPosNrm*)base + (h & 0xffff);
+            flags = 0x29;
+            break;
+        }
+        v += (w >> 16) - 1;
+    }
+    return flags;
+}
+/* SOAL_NJ_PROBE=23 (a measuring aid): fn_80287C14's poly lists not walked, the pass set as always. */
+#define TREE_WALK(p, n, base)                                                                                              (NJ_PROBE(23) ? (void)0 : port_nm_walk_tree((p), (n), (base)) ? (void)0 : fn_80287F00((p), (n), (base)))
+#else
+#define TREE_WALK(p, n, base) fn_80287F00((p), (n), (base))
+#endif
 s32 fn_80287C14(NjModel* m) {
     u32* v;
     s16* p;
     void* base;
+#ifdef PORT_GUEST
+    s32 native;
+#endif
     if ((_nj_control_3d_flag_ & 0x100) && m->r > 0.0f) {
         if (fn_80288C68(m)) {
             return -1;
@@ -572,42 +621,60 @@ s32 fn_80287C14(NjModel* m) {
     v = m->vlist;
     if (NJ_PROBE(20)) return 0; /* measuring aids: the model left out, or only its poly list */
     NJ_CENSUS_TREE(v, m->plist);
+#ifdef PORT_GUEST
+    native = (v || m->plist) && port_nm_tree_model(v, m->plist, lbl_80347EB4, base, lbl_80347E18);
+#endif
     if (v) {
-        lbl_80347E18 = fn_80287D98(v, base);
+        NJ_TIME(PORT_TIME_TREE_VERTICES);
+#ifdef PORT_GUEST
+        if (native) {
+            lbl_80347E18 = TreeVtxChunksSkipped(v, base);
+        } else
+#endif
+        {
+            lbl_80347E18 = fn_80287D98(v, base);
+        }
+        NJ_TIME_END();
     }
     p = m->plist;
-    if (NJ_PROBE(21)) p = 0;
+    if (NJ_PROBE(21)) p = 0; /* also leaves lbl_80347E20 (the pass) as it was, which other drawers read */
     if (p) {
+        NJ_TIME(PORT_TIME_TREE);
         fn_8029C8A0();
         switch (lbl_80346A50) {
     case 1:
         lbl_80347E20 = 0;
-        fn_80287F00(p, lbl_80347E18, base);
+        TREE_WALK(p, lbl_80347E18, base);
         break;
     case 2:
         lbl_80347E20 = 1;
-        fn_80287F00(p, lbl_80347E18, base);
+        TREE_WALK(p, lbl_80347E18, base);
         break;
     case 3:
         lbl_80347E20 = 2;
-        fn_80287F00(p, lbl_80347E18, base);
+        TREE_WALK(p, lbl_80347E18, base);
         break;
     case 4:
         lbl_80347E20 = 3;
-        fn_80287F00(p, lbl_80347E18, base);
+        TREE_WALK(p, lbl_80347E18, base);
         lbl_80347E20 = 4;
-        fn_80287F00(p, lbl_80347E18, base);
+        TREE_WALK(p, lbl_80347E18, base);
         break;
     case 5:
         lbl_80347E20 = 3;
-        fn_80287F00(p, lbl_80347E18, base);
+        TREE_WALK(p, lbl_80347E18, base);
         break;
     case 6:
         lbl_80347E20 = 4;
-        fn_80287F00(p, lbl_80347E18, base);
+        TREE_WALK(p, lbl_80347E18, base);
         break;
         }
+        NJ_TIME_END();
+        NJ_CENSUS_TREE_END();
     }
+#ifdef PORT_GUEST
+    if (v || m->plist) port_nm_model_end(); /* native or not: what port_nm_tree_model set up ends with the model */
+#endif
 }
 
 #pragma opt_propagation off
@@ -771,6 +838,7 @@ void fn_80287F00(s16* plist, s32 num, void* dat) {
                         break;
                     }
                 } else {
+                    s32 check = type == 0x2a && !fn_8029CFF0() ? NJ_STATE_BEFORE() : 0;
                     GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 0x3c, 0, 0x7d);
                     GXSetNumTexGens(1);
                     switch (type) {
@@ -803,6 +871,7 @@ void fn_80287F00(s16* plist, s32 num, void* dat) {
                         } else {
                             fn_8029DA24(kind, n, mode);
                             fn_8029AE38(alpha);
+                            if (check) NJ_STATE_AFTER(4, mode | (alpha ? 4 : 0), 0);
                             fn_802A52C4(p, data, cnt, 0, kind);
                         }
                         break;
