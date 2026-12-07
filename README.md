@@ -8,9 +8,30 @@ wherever that aim needs it: it was written for the GameCube and is being reworke
 the game's files from your disc image, and the console reads them from its SD card.
 
 ## Status
-Work in progress. The game boots on a New 3DS and draws on its GPU, with sound and buttons. In the attract
-demo's 3D scenes it runs at about 20 retraces a second, about 10 game frames a second. The title and 2D
-screens are faster. It has not been played through.
+Work in progress. The game boots on a New 3DS and runs with its graphics, sound, buttons and memory card.
+A new game has been followed by scripted input through the opening scenes, the first battle and the night
+on the ship after it, and saved to and loaded from the memory card. It has not been played through: towns,
+the field, the world map and most menus have not been checked yet.
+
+Speed on a New 3DS, in retraces a second (the display's 60 is the game's full 30 frames a second), with
+the settings below:
+- the first battle and the title screen: 60, the attract demo's lighter scenes 58 to 60;
+- the new game's story scenes (retraces 4600-11400): 57.6;
+- the attract demo's busiest scene (retraces 4100-4700): 54.3.
+
+These need the faster ways turned on; by default the program still takes the slower ones, closer to the
+GameCube's. Give them to `run.py --live` or `remote.py send` (they stay in the program's RomFS):
+```
+--set SOAL_SOUND_THREAD=1 --set SOAL_PICA_HALF=1 --set SOAL_NM_WALK=1 --set SOAL_NINJA_NATIVE=1 --set SOAL_NM_PICA=1 --set SOAL_NM_TREE=1
+```
+Also there:
+- the picture uses the whole top screen (400 pixels wide, the 3D scene seen wider, the 2D kept 4:3);
+- stereoscopic 3D with the 3D slider (`--set SOAL_STEREO=1`, with `SOAL_PICA_HALF=1`);
+- mipmaps and fog (the fog made per vertex, not per pixel);
+- the copies of the frame the change to a battle draws;
+- a debug menu on the bottom screen (L, R and START together).
+
+Known gaps: effects that copy the frame's depth or intensity into a texture get a constant one.
 
 ## How it works
 - **The game** (`src/`, `include/`) and the **libraries it was built with** (`extern/`: Nintendo's SDK,
@@ -24,6 +45,13 @@ screens are faster. It has not been played through.
 - **The 3DS back end** (`port/3ds/`) draws on the PICA200 with citro3d. GX's TEV stages become PICA
   combiner stages, and the vertex shader (`pica.v.pica`) does the transform and lighting. Sound goes out
   through `ndsp`. It also runs a remote control server for development.
+- **What costs the most is being rebuilt natively**, behind settings, with the pictures checked against
+  the faithful way:
+  - Ninja's models are walked by host code, kept as meshes in the GPU's memory and drawn there, and their
+    batches off the screen are left out;
+  - the sound processor's mixer and MusyX's reverb are host code;
+  - the work is spread over the New 3DS's cores: the game on the first, sound on part of the second,
+    drawing on the third.
 - **The original executable supplies the data.** The game's data and the addresses of its functions come
   from your `main.dol`, loaded at run time. The build needs the decompilation's split of that executable,
   made by decomp-toolkit (`configure.py`, `ninja`), only to know where everything is.
