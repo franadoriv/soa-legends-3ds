@@ -5,6 +5,8 @@
  * GXSetVtxAttrFmt), the channel controls and lights in GXLight.c, the texture coordinate generators in
  * GXAttr.c (GXSetTexCoordGen2), projection and matrices in GXTransform.c. */
 #include <math.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -883,7 +885,10 @@ void gfx_native_draw(const uint8_t *command)
         if (probe) return;
     }
 #ifdef __3DS__
-    if (gfx_pica_spans && gfx.gl) gfx_gl_span(0); /* a model, not a flat draw across the picture */
+    if (gfx_pica_spans && gfx.gl) { /* a model, not a flat draw across the picture */
+        static const GfxSpan none;
+        gfx_gl_span(&none);
+    }
     /* NM_STATE's state straight onto the PICA, the registers left as they are */
     if ((flags & NM_NATIVE_STATE) && !gfx.skip_drawing && gfx.gl && gfx_pica_native_state) {
         if (gfx_native_swapped) gfx_native_restore();
@@ -912,37 +917,204 @@ void gfx_native_draw(const uint8_t *command)
     native_on_cpu(batch, m, flags, flags & NM_UNTEXTURED ? 0 : flags & NM_FORMAT3 ? 3 : 2);
 }
 
-#ifdef __3DS__
 /* Whether a draw is flat (an orthographic projection) and spans the console's whole width, pixel 0 to 640: a background,
- * a fade or a bar, which gfx_pica.c stretches across a picture wider than the console's (gfx_gl_span). Only small draws
- * with every attribute in the stream are looked at (decode then reads nothing else). */
-static int spans_width(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data)
+ * a fade or a bar, which gfx_pica.c stretches across a picture wider than the console's (gfx_gl_span): 1, or 2 when it
+ * reaches the wider picture's edges too (on the 3DS: gfx_pica_span_reach), a layer larger than the screen. Only small
+ * draws with every attribute in the stream are looked at (decode then reads nothing else). */
+/* `out` (when given) also gets, for each texture coordinate that follows the screen's axes (s with the column alone, t
+ * with the row alone, q 1: a picture square to the screen), its s at the middle column, so that gfx_pica.c can show
+ * more of the picture at its own scale. */
+typedef struct GfxSpan Span;
+static int spans_width(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data, Span *out)
 {
     const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
-    float sx, ox, low = 1.0e30f, high = -1.0e30f;
-    unsigned i;
+    float sx, ox, sy, oy, low = 1.0e30f, high = -1.0e30f, xs[8], ys[8], st[8][8][3];
+    unsigned i, k, generators = gfx.xf_register[0x3F] & 15, lo = 0, hi = 0, top = 0, bottom = 0;
+    int kind;
     Raw raw;
 
+    if (out) out->kind = 0;
     if (!(p[6] & 1) || count < 3 || count > 8 || primitive > 4 || layout->pos != DIRECT) return 0;
     if (layout->nrm > DIRECT || layout->col[0] > DIRECT || layout->col[1] > DIRECT) return 0;
     for (i = 0; i < 8; i++) {
         if (layout->tex[i] > DIRECT) return 0;
     }
-    sx = gfx_float(viewport[0]);
+    sx = gfx_float(viewport[0]), sy = gfx_float(viewport[1]);
     ox = gfx_float(viewport[3]) - (float)((gfx.bp[0x59] & 0x3FF) * 2); /* less the scissor box offset */
+    oy = gfx_float(viewport[4]) - (float)((gfx.bp[0x59] >> 10 & 0x3FF) * 2);
     for (i = 0; i < count; i++) {
         const uint32_t *m;
-        float x;
+        float x, y;
         data = decode(data, layout, &raw);
         m = &gfx.xf_memory[raw.matrix[0] * 4];
         x = gfx_float(m[0]) * raw.pos[0] + gfx_float(m[1]) * raw.pos[1] + gfx_float(m[2]) * raw.pos[2] + gfx_float(m[3]);
         x = sx * (gfx_float(p[0]) * x + gfx_float(p[1])) + ox;
-        if (x < low) low = x;
-        if (x > high) high = x;
+        if (x < low) low = x, lo = i;
+        if (x > high) high = x, hi = i;
+        if (out) {
+            GfxVertex v;
+            y = gfx_float(m[4]) * raw.pos[0] + gfx_float(m[5]) * raw.pos[1] + gfx_float(m[6]) * raw.pos[2] +
+                gfx_float(m[7]);
+            y = sy * (gfx_float(p[2]) * y + gfx_float(p[3])) + oy;
+            xs[i] = x, ys[i] = y;
+            if (y < ys[top]) top = i;
+            if (y > ys[bottom]) bottom = i;
+            memset(&v, 0, sizeof v);
+            generate(&raw, &v, generators, ~0u);
+            for (k = 0; k < generators; k++) memcpy(st[i][k], v.tex[k], sizeof st[i][k]);
+        }
     }
-    return low <= 1.0f && high >= 639.0f;
-}
+    if (low > 1.0f || high < 639.0f) return 0;
+    kind = 1;
+#ifdef __3DS__
+    if (low <= 320.0f - gfx_pica_span_reach + 1.0f && high >= 320.0f + gfx_pica_span_reach - 1.0f) kind = 2;
 #endif
+    if (out) {
+        /* the rows of the console's picture the draw covers, their middles */
+        float first = (ys[top] > 0.0f ? ys[top] : 0.0f) + 0.5f, last = (ys[bottom] < 480.0f ? ys[bottom] : 480.0f) - 0.5f;
+        unsigned corners = 0;
+        out->kind = kind, out->square = 0;
+        out->y_top = ys[top], out->y_bottom = ys[bottom];
+        /* a rectangle: four vertices, each at one of its four corners (a quad, or a strip or fan of the four) */
+        for (i = 0; count == 4 && primitive != 2 && i < count; i++) {
+            int right = fabsf(xs[i] - high) <= 0.5f, below = fabsf(ys[i] - ys[bottom]) <= 0.5f;
+            if ((right || fabsf(xs[i] - low) <= 0.5f) && (below || fabsf(ys[i] - ys[top]) <= 0.5f))
+                corners |= 1u << (right + 2 * below);
+        }
+        out->rect = corners == 15 && high - low > 1.0f && ys[bottom] - ys[top] > 1.0f;
+        if (out->rect) { /* its two triangles, as drawn, wound the same way and covering it */
+            static const uint8_t pair[3][2][3] = {{{0, 1, 2}, {0, 2, 3}}, {{0, 1, 2}, {2, 1, 3}}, {{0, 1, 2}, {0, 2, 3}}};
+            const uint8_t(*t)[3] = pair[primitive <= 1 ? 0 : primitive - 2];
+            float area[2];
+            for (i = 0; i < 2; i++) {
+                unsigned a = t[i][0], b = t[i][1], c = t[i][2];
+                area[i] = ((xs[b] - xs[a]) * (ys[c] - ys[a]) - (xs[c] - xs[a]) * (ys[b] - ys[a])) * 0.5f;
+            }
+            out->rect = area[0] * area[1] > 0.0f &&
+                        fabsf(fabsf(area[0]) + fabsf(area[1]) - (high - low) * (ys[bottom] - ys[top])) <=
+                            1.0e-3f * (high - low) * (ys[bottom] - ys[top]);
+        }
+        for (k = 0; k < generators; k++) {
+            float ds = (st[hi][k][0] - st[lo][k][0]) / (xs[hi] - xs[lo]), dt = 0.0f, tol;
+            int square = high > low;
+            if (ys[bottom] > ys[top]) dt = (st[bottom][k][1] - st[top][k][1]) / (ys[bottom] - ys[top]);
+            tol = 1.0e-3f * (fabsf(ds) * 640.0f + fabsf(dt) * 480.0f) + 1.0e-5f;
+            for (i = 0; i < count && square; i++) {
+                if (fabsf(st[lo][k][0] + ds * (xs[i] - xs[lo]) - st[i][k][0]) > tol ||
+                    fabsf(st[top][k][1] + dt * (ys[i] - ys[top]) - st[i][k][1]) > tol || st[i][k][2] != 1.0f)
+                    square = 0;
+            }
+            if (!square) continue;
+            out->square |= 1u << k;
+            out->s_middle[k] = st[lo][k][0] + ds * (320.0f - xs[lo]);
+            out->s_left[k] = st[lo][k][0] + ds * (0.5f - xs[lo]);
+            out->s_right[k] = st[lo][k][0] + ds * (639.5f - xs[lo]);
+            out->t_top[k] = st[top][k][1] + dt * (first - ys[top]);
+            out->t_bottom[k] = st[top][k][1] + dt * (last - ys[top]);
+        }
+    }
+    return kind;
+}
+
+/* A measuring aid (SOAL_SPAN_CENSUS=1): the flat draws across the console's whole width that read a texture larger than
+ * 16 texels a side, which gfx_pica.c keeps 4:3 (so a wider picture shows what is behind them at its sides). Each texture
+ * is logged once, with the retrace, its size and format, the blend, and the draw's extent in console pixels and its
+ * coordinates' range; with SOAL_SPAN_DUMP=FOLDER its colours and its alpha go there as PNG files (x86 only). */
+static void span_census(const Layout *layout, unsigned count, const uint8_t *data)
+{
+    static int on = -1;
+    static uint32_t seen[2048][3], since, kinds[3];
+    static unsigned seen_count, dumped;
+    static const char *kind_name[3] = {"covers the wide picture", "past the console's width", "the console's width"};
+    const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
+    unsigned stages = (gfx.bp[0x00] >> 10 & 15) + 1, i, k;
+    float sx = gfx_float(viewport[0]), sy = gfx_float(viewport[1]);
+    float ox = gfx_float(viewport[3]) - (float)((gfx.bp[0x59] & 0x3FF) * 2);
+    float oy = gfx_float(viewport[4]) - (float)((gfx.bp[0x59] >> 10 & 0x3FF) * 2);
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f;
+    const uint8_t *q = data;
+    Raw raw;
+
+    if (on < 0) on = port_setting_number("SOAL_SPAN_CENSUS", 0) != 0;
+    if (!on) return;
+    for (i = 0; i < count; i++) {
+        const uint32_t *m;
+        float x, y;
+        q = decode(q, layout, &raw);
+        m = &gfx.xf_memory[raw.matrix[0] * 4];
+        x = gfx_float(m[0]) * raw.pos[0] + gfx_float(m[1]) * raw.pos[1] + gfx_float(m[2]) * raw.pos[2] + gfx_float(m[3]);
+        y = gfx_float(m[4]) * raw.pos[0] + gfx_float(m[5]) * raw.pos[1] + gfx_float(m[6]) * raw.pos[2] + gfx_float(m[7]);
+        x = sx * (gfx_float(p[0]) * x + gfx_float(p[1])) + ox;
+        y = sy * (gfx_float(p[2]) * y + gfx_float(p[3])) + oy;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (layout->tex[0]) {
+            if (raw.tex[0][0] < u0) u0 = raw.tex[0][0];
+            if (raw.tex[0][0] > u1) u1 = raw.tex[0][0];
+            if (raw.tex[0][1] < v0) v0 = raw.tex[0][1];
+            if (raw.tex[0][1] > v1) v1 = raw.tex[0][1];
+        }
+    }
+    if (port_frame - since >= 600) {
+        if (kinds[0] + kinds[1] + kinds[2])
+            port_log("span census, retraces %u-%u: draws with a picture that %s %u, %s %u, %s %u", since, port_frame,
+                     kind_name[0], kinds[0], kind_name[1], kinds[1], kind_name[2], kinds[2]);
+        since = port_frame, kinds[0] = kinds[1] = kinds[2] = 0;
+    }
+    for (i = 0; i < stages; i++) {
+        uint32_t order = gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0), image, address, base, width, height, palette;
+        unsigned kind = x0 <= -79.0f && x1 >= 719.0f ? 0 : x0 < -1.0f || x1 > 641.0f ? 1 : 2;
+        /* the texels' region the draw reads, in 64ths, so that parts of one texture are told apart */
+        uint32_t region = (uint32_t)(int)(u0 * 64.0f) << 24 ^ (uint32_t)(int)(u1 * 64.0f) << 16 ^
+                          (uint32_t)(int)(v0 * 64.0f) << 8 ^ (uint32_t)(int)(v1 * 64.0f) ^ (uint32_t)stages << 28;
+        GfxTexture *t;
+        if (!(order >> 6 & 1)) continue;
+        base = (order & 7) < 4 ? (order & 7) : 0x20 + (order & 7) - 4;
+        image = gfx.bp[0x88 + base], address = (gfx.bp[0x94 + base] & 0xFFFFFF) << 5, palette = gfx.bp[0x98 + base];
+        width = (image & 0x3FF) + 1, height = (image >> 10 & 0x3FF) + 1;
+        if (width <= 16 && height <= 16) continue;
+        kinds[kind]++;
+        t = gfx_texture(address, width, height, image >> 20 & 15, palette & 0x3FF, palette >> 10 & 3);
+        for (k = 0; k < seen_count; k++) {
+            if (seen[k][0] == address && seen[k][1] == image && seen[k][2] == ((t ? t->sum : 0) ^ region)) break;
+        }
+        if (k < seen_count || seen_count == 2048) continue;
+        seen[seen_count][0] = address, seen[seen_count][1] = image, seen[seen_count][2] = (t ? t->sum : 0) ^ region;
+        seen_count++;
+        port_log("span census: retrace %u, %s, stage %u of %u, texture %08X %ux%u format %u sum %08X, wrap %u/%u, "
+                 "blend %06X, x %.0f to %.0f, y %.0f to %.0f, s %.3f to %.3f, t %.3f to %.3f, %u vertices",
+                 port_frame, kind_name[kind], i, stages, address, width, height, image >> 20 & 15, t ? t->sum : 0,
+                 gfx.bp[0x80 + base] & 3, gfx.bp[0x80 + base] >> 2 & 3, gfx.bp[0x41] & 0xFFFFFF, x0, x1, y0, y1, u0,
+                 u1, v0, v1, count);
+#ifndef __3DS__
+        {
+            const char *folder = port_setting("SOAL_SPAN_DUMP", "");
+            if (folder && *folder && t && t->pixels && dumped++ < 400) {
+                uint8_t *rgb = malloc((size_t)width * height * 3), *alpha = malloc((size_t)width * height * 3);
+                char path[512];
+                uint32_t n;
+                if (rgb && alpha) {
+                    for (n = 0; n < width * height; n++) {
+                        uint32_t c = t->pixels[n];
+                        rgb[3 * n] = c & 0xFF, rgb[3 * n + 1] = c >> 8 & 0xFF, rgb[3 * n + 2] = c >> 16 & 0xFF;
+                        alpha[3 * n] = alpha[3 * n + 1] = alpha[3 * n + 2] = c >> 24 & 0xFF;
+                    }
+                    snprintf(path, sizeof path, "%s/%06u-%08X-%ux%u-f%u-k%u.png", folder, port_frame, address, width,
+                             height, image >> 20 & 15, kind);
+                    port_write_png(path, rgb, (int)width, (int)height);
+                    snprintf(path, sizeof path, "%s/%06u-%08X-%ux%u-f%u-k%u-alpha.png", folder, port_frame, address,
+                             width, height, image >> 20 & 15, kind);
+                    port_write_png(path, alpha, (int)width, (int)height);
+                }
+                free(rgb);
+                free(alpha);
+            }
+        }
+#endif
+    }
+}
 
 /* GXGeometry.c, GXBegin: the primitive is the opcode's bits 3-5. */
 void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t *data)
@@ -952,6 +1124,127 @@ void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t
 }
 
 /* gfx_draw with the layout given (`format` only names it in traces). */
+#ifdef __3DS__
+/* A flat draw whose pictures are plain at the console's edges (gfx_gl_span: a background of one colour, or of colours
+ * that change only down the screen): within the console's columns as it is, and beyond them, out to the wider picture's
+ * edges, a band on each side that holds the draw's first or last column (its texture coordinates' s there, the rest as
+ * at the console's edge). The vertices are the console's clip space (transformed here), the projection orthographic. */
+#define VERTEX_FLOATS (offsetof(GfxVertex, matrix) / sizeof(float))
+_Static_assert(offsetof(GfxVertex, matrix) % sizeof(float) == 0, "GfxVertex's numbers come first");
+
+static void edge_mix(GfxVertex *out, const GfxVertex *a, const GfxVertex *b, float k)
+{
+    float p[VERTEX_FLOATS], q[VERTEX_FLOATS];
+    unsigned i;
+    memcpy(p, a, sizeof p), memcpy(q, b, sizeof q);
+    for (i = 0; i < VERTEX_FLOATS; i++) p[i] += (q[i] - p[i]) * k;
+    *out = *a;
+    memcpy(out, p, sizeof p);
+}
+
+typedef struct EdgeView {
+    float sx, ox, sy, oy; /* the console's pixels = s * clip / w + o */
+} EdgeView;
+
+static float edge_x(const EdgeView *e, const GfxVertex *v) { return e->sx * v->x / v->w + e->ox; }
+static float edge_y(const EdgeView *e, const GfxVertex *v) { return e->sy * v->y / v->w + e->oy; }
+
+static float edge_area(const EdgeView *e, const GfxVertex *a, const GfxVertex *b, const GfxVertex *c)
+{
+    return (edge_x(e, b) - edge_x(e, a)) * (edge_y(e, c) - edge_y(e, a)) -
+           (edge_x(e, c) - edge_x(e, a)) * (edge_y(e, b) - edge_y(e, a));
+}
+
+/* The polygon's part on one side of column `at` (side 1: right of it, -1: left of it). */
+static unsigned edge_clip(const EdgeView *e, const GfxVertex *in, unsigned n, GfxVertex *out, float at, float side)
+{
+    unsigned i, m = 0;
+    for (i = 0; i < n; i++) {
+        const GfxVertex *a = &in[i], *b = &in[(i + 1) % n];
+        float da = side * (edge_x(e, a) - at), db = side * (edge_x(e, b) - at);
+        if (da >= 0.0f) out[m++] = *a;
+        if ((da >= 0.0f) != (db >= 0.0f)) edge_mix(&out[m++], a, b, da / (da - db));
+    }
+    return m;
+}
+
+/* A triangle wound as `front` (the sign of the draw's own triangles' area). */
+static void edge_triangle(const EdgeView *e, const GfxVertex *a, const GfxVertex *b, const GfxVertex *c, float front)
+{
+    if (edge_area(e, a, b, c) * front < 0.0f) gfx_triangle(a, c, b);
+    else gfx_triangle(a, b, c);
+}
+
+/* Where triangle v crosses column `at`: the two ends of that part of the column (its least and greatest row), 0 when it
+ * does not cross it along a length. A corner within 1/1000 of a pixel of the column is on it. */
+static int edge_cut(const EdgeView *e, const GfxVertex *v[3], float at, GfxVertex ends[2])
+{
+    GfxVertex found[6];
+    unsigned i, n = 0, low = 0, high = 0;
+    for (i = 0; i < 3; i++) {
+        const GfxVertex *a = v[i], *b = v[(i + 1) % 3];
+        float da = edge_x(e, a) - at, db = edge_x(e, b) - at;
+        if (fabsf(da) <= 1.0e-3f) found[n++] = *a;
+        else if (fabsf(db) > 1.0e-3f && (da > 0.0f) != (db > 0.0f)) edge_mix(&found[n++], a, b, da / (da - db));
+    }
+    for (i = 1; i < n; i++) {
+        if (edge_y(e, &found[i]) < edge_y(e, &found[low])) low = i;
+        if (edge_y(e, &found[i]) > edge_y(e, &found[high])) high = i;
+    }
+    if (n < 2 || edge_y(e, &found[high]) - edge_y(e, &found[low]) < 1.0e-3f) return 0;
+    ends[0] = found[low], ends[1] = found[high];
+    return 1;
+}
+
+static void edge_draw(unsigned primitive, const GfxVertex *v, const Span *span)
+{
+    static const uint8_t pair[3][2][3] = {{{0, 1, 2}, {0, 2, 3}}, {{0, 1, 2}, {2, 1, 3}}, {{0, 1, 2}, {0, 2, 3}}};
+    const uint8_t(*t)[3] = pair[primitive <= 1 ? 0 : primitive - 2];
+    const uint32_t *viewport = &gfx.xf_register[0x1A];
+    GfxVertex in[3], once[8], twice[8], band[4];
+    float front, low = 1.0e30f, high = -1.0e30f;
+    unsigned i, k, n, side;
+    EdgeView e;
+
+    e.sx = gfx_float(viewport[0]), e.sy = gfx_float(viewport[1]);
+    e.ox = gfx_float(viewport[3]) - (float)((gfx.bp[0x59] & 0x3FF) * 2); /* less the scissor box offset */
+    e.oy = gfx_float(viewport[4]) - (float)((gfx.bp[0x59] >> 10 & 0x3FF) * 2);
+    front = edge_area(&e, &v[t[0][0]], &v[t[0][1]], &v[t[0][2]]);
+    for (i = 0; i < 4; i++) {
+        float x = edge_x(&e, &v[i]);
+        if (x < low) low = x;
+        if (x > high) high = x;
+    }
+    /* the draw itself, within columns 0 to 640 */
+    for (i = 0; i < 2; i++) {
+        in[0] = v[t[i][0]], in[1] = v[t[i][1]], in[2] = v[t[i][2]];
+        n = edge_clip(&e, in, 3, once, 0.0f, 1.0f);
+        n = edge_clip(&e, once, n, twice, 640.0f, -1.0f);
+        for (k = 1; k + 1 < n; k++) gfx_triangle(&twice[0], &twice[k], &twice[k + 1]);
+    }
+    /* a band on each side, from the column where the draw ends within the console's out to the picture's edge, made
+     * of each triangle's values on that column (so the colours follow the draw's own down the column) */
+    for (side = 0; side < 2; side++) {
+        float at = side ? (high < 640.0f ? high : 640.0f) : (low > 0.0f ? low : 0.0f);
+        float far = side ? 320.0f + gfx_pica_span_reach + 2.0f : 320.0f - gfx_pica_span_reach - 2.0f;
+        for (i = 0; i < 2; i++) {
+            const GfxVertex *corner[3] = {&v[t[i][0]], &v[t[i][1]], &v[t[i][2]]};
+            if (!edge_cut(&e, corner, at, &band[1])) continue;
+            band[0] = band[1], band[3] = band[2];
+            band[0].x = (far - e.ox) / e.sx * band[0].w;
+            band[3].x = (far - e.ox) / e.sx * band[3].w;
+            for (n = 0; n < 4; n++) {
+                for (k = 0; k < 8; k++) {
+                    if (span->square >> k & 1) band[n].tex[k][0] = side ? span->s_right[k] : span->s_left[k];
+                }
+            }
+            edge_triangle(&e, &band[0], &band[1], &band[2], front);
+            edge_triangle(&e, &band[0], &band[2], &band[3], front);
+        }
+    }
+}
+#endif
+
 static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count,
                         const uint8_t *data)
 {
@@ -960,6 +1253,11 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     unsigned i, gpu;
 
     gfx.draws++;
+    { /* A measuring aid (SOAL_SPAN_CENSUS=1, above) */
+        static int census = -1;
+        if (census < 0) census = port_setting_number("SOAL_SPAN_CENSUS", 0) != 0;
+        if (census && spans_width(primitive, layout, count, data, NULL)) span_census(layout, count, data);
+    }
     if (gfx.skip_drawing) return;
     { /* A measuring aid (SOAL_NJ_PROBE=14, ninja_native.c): the drawing thread draws nothing. */
         static int probe = -1;
@@ -967,7 +1265,23 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
         if (probe) return;
     }
 #ifdef __3DS__
-    if (gfx_pica_spans && gfx.gl) gfx_gl_span(spans_width(primitive, layout, count, data));
+    if (gfx_pica_spans && gfx.gl) {
+        Span span;
+        spans_width(primitive, layout, count, data, &span);
+        if (gfx_gl_span(&span)) { /* its pictures plain at the console's edges: bands of them beyond (edge_draw) */
+            GfxVertex all[4];
+            prepare_lighting();
+            reference_mode = given ? GIVEN : FROM_MEMORY;
+            for (i = 0; i < count; i++) {
+                data = decode(data, layout, &raw);
+                vertex(&raw, &all[i], 0);
+            }
+            edge_draw(primitive, all, &span);
+            reference_mode = FROM_MEMORY;
+            given = NULL;
+            return;
+        }
+    }
     gpu = gfx.gl && !port_trace("vertex") ? gfx_gl_gpu_draw(primitive) : 0;
     if (gpu && gfx_pica_draw && !gfx_check_vertex && !port_trace("draw") && !port_trace("caller") &&
         gfx_pica_draw(primitive, count, layout, data, given)) {

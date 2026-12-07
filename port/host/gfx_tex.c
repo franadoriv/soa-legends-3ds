@@ -179,6 +179,78 @@ static uint32_t palette(unsigned index, unsigned offset, unsigned format)
     }
 }
 
+/* One tile of texture t from its bytes p: its n texels, row by row. */
+static void decode_tile(const GfxTexture *t, const uint8_t *p, unsigned n, uint32_t tile[64])
+{
+    unsigned i;
+
+    switch (t->format) {
+    case 0x0: /* I4 */
+        for (i = 0; i < n; i++) {
+            unsigned v = (p[i / 2] >> (i & 1 ? 0 : 4) & 15) * 17;
+            tile[i] = GFX_RGBA(v, v, v, v);
+        }
+        break;
+    case 0x1: /* I8 */
+        for (i = 0; i < n; i++) tile[i] = GFX_RGBA(p[i], p[i], p[i], p[i]);
+        break;
+    case 0x2: /* IA4: alpha in the high half */
+        for (i = 0; i < n; i++) {
+            unsigned v = (p[i] & 15) * 17;
+            tile[i] = GFX_RGBA(v, v, v, (p[i] >> 4) * 17);
+        }
+        break;
+    case 0x3: /* IA8: alpha first */
+        for (i = 0; i < n; i++) tile[i] = GFX_RGBA(p[2 * i + 1], p[2 * i + 1], p[2 * i + 1], p[2 * i]);
+        break;
+    case 0x4:
+        for (i = 0; i < n; i++) tile[i] = rgb565(be16(p + 2 * i));
+        break;
+    case 0x5:
+        for (i = 0; i < n; i++) tile[i] = rgb5a3(be16(p + 2 * i));
+        break;
+    case 0x6: /* RGBA8: 16 alpha-red pairs, then 16 green-blue pairs */
+        for (i = 0; i < n; i++) tile[i] = GFX_RGBA(p[2 * i + 1], p[32 + 2 * i], p[33 + 2 * i], p[2 * i]);
+        break;
+    case 0x8: /* CI4 */
+        for (i = 0; i < n; i++) {
+            tile[i] = palette(p[i / 2] >> (i & 1 ? 0 : 4) & 15, t->tlut_offset, t->tlut_format);
+        }
+        break;
+    case 0x9: /* CI8 */
+        for (i = 0; i < n; i++) tile[i] = palette(p[i], t->tlut_offset, t->tlut_format);
+        break;
+    case 0xA: /* CI14X2 */
+        for (i = 0; i < n; i++) tile[i] = palette(be16(p + 2 * i) & 0x3FFF, t->tlut_offset, t->tlut_format);
+        break;
+    case 0xE: { /* CMPR: four 4x4 blocks of two colours and sixteen 2-bit choices */
+        unsigned block;
+        for (block = 0; block < 4; block++, p += 8) {
+            unsigned c0 = be16(p), c1 = be16(p + 2), bx = (block & 1) * 4, by = (block >> 1) * 4, k;
+            uint32_t colors[4];
+            colors[0] = rgb565(c0);
+            colors[1] = rgb565(c1);
+            for (k = 0; k < 4; k++) {
+                unsigned a = colors[0] >> (8 * k) & 0xFF, b = colors[1] >> (8 * k) & 0xFF;
+                unsigned two = c0 > c1 ? (a * 5 + b * 3) >> 3 : (a + b) >> 1;
+                unsigned three = c0 > c1 ? (b * 5 + a * 3) >> 3 : two;
+                if (k == 0) colors[2] = colors[3] = 0;
+                colors[2] |= two << (8 * k);
+                colors[3] |= three << (8 * k);
+            }
+            if (c0 <= c1) colors[3] &= 0x00FFFFFF; /* the fourth choice is transparent */
+            for (k = 0; k < 16; k++) {
+                tile[(by + k / 4) * 8 + bx + (k & 3)] = colors[p[4 + k / 4] >> (6 - 2 * (k & 3)) & 3];
+            }
+        }
+        break;
+    }
+    default:
+        for (i = 0; i < n; i++) tile[i] = GFX_RGBA(255, 0, 255, 255);
+        break;
+    }
+}
+
 static void decode(GfxTexture *t, const uint8_t *source)
 {
     unsigned tw, th, bytes, tx, ty, x, y, w = t->width, h = t->height;
@@ -187,79 +259,43 @@ static void decode(GfxTexture *t, const uint8_t *source)
     tile_of(t->format, &tw, &th, &bytes);
     for (ty = 0; ty < h; ty += th) {
         for (tx = 0; tx < w; tx += tw, source += bytes) {
-            const uint8_t *p = source;
-            unsigned i, n = tw * th;
-
-            switch (t->format) {
-            case 0x0: /* I4 */
-                for (i = 0; i < n; i++) {
-                    unsigned v = (p[i / 2] >> (i & 1 ? 0 : 4) & 15) * 17;
-                    tile[i] = GFX_RGBA(v, v, v, v);
-                }
-                break;
-            case 0x1: /* I8 */
-                for (i = 0; i < n; i++) tile[i] = GFX_RGBA(p[i], p[i], p[i], p[i]);
-                break;
-            case 0x2: /* IA4: alpha in the high half */
-                for (i = 0; i < n; i++) {
-                    unsigned v = (p[i] & 15) * 17;
-                    tile[i] = GFX_RGBA(v, v, v, (p[i] >> 4) * 17);
-                }
-                break;
-            case 0x3: /* IA8: alpha first */
-                for (i = 0; i < n; i++) tile[i] = GFX_RGBA(p[2 * i + 1], p[2 * i + 1], p[2 * i + 1], p[2 * i]);
-                break;
-            case 0x4:
-                for (i = 0; i < n; i++) tile[i] = rgb565(be16(p + 2 * i));
-                break;
-            case 0x5:
-                for (i = 0; i < n; i++) tile[i] = rgb5a3(be16(p + 2 * i));
-                break;
-            case 0x6: /* RGBA8: 16 alpha-red pairs, then 16 green-blue pairs */
-                for (i = 0; i < n; i++) tile[i] = GFX_RGBA(p[2 * i + 1], p[32 + 2 * i], p[33 + 2 * i], p[2 * i]);
-                break;
-            case 0x8: /* CI4 */
-                for (i = 0; i < n; i++) {
-                    tile[i] = palette(p[i / 2] >> (i & 1 ? 0 : 4) & 15, t->tlut_offset, t->tlut_format);
-                }
-                break;
-            case 0x9: /* CI8 */
-                for (i = 0; i < n; i++) tile[i] = palette(p[i], t->tlut_offset, t->tlut_format);
-                break;
-            case 0xA: /* CI14X2 */
-                for (i = 0; i < n; i++) tile[i] = palette(be16(p + 2 * i) & 0x3FFF, t->tlut_offset, t->tlut_format);
-                break;
-            case 0xE: { /* CMPR: four 4x4 blocks of two colours and sixteen 2-bit choices */
-                unsigned block;
-                for (block = 0; block < 4; block++, p += 8) {
-                    unsigned c0 = be16(p), c1 = be16(p + 2), bx = (block & 1) * 4, by = (block >> 1) * 4, k;
-                    uint32_t colors[4];
-                    colors[0] = rgb565(c0);
-                    colors[1] = rgb565(c1);
-                    for (k = 0; k < 4; k++) {
-                        unsigned a = colors[0] >> (8 * k) & 0xFF, b = colors[1] >> (8 * k) & 0xFF;
-                        unsigned two = c0 > c1 ? (a * 5 + b * 3) >> 3 : (a + b) >> 1;
-                        unsigned three = c0 > c1 ? (b * 5 + a * 3) >> 3 : two;
-                        if (k == 0) colors[2] = colors[3] = 0;
-                        colors[2] |= two << (8 * k);
-                        colors[3] |= three << (8 * k);
-                    }
-                    if (c0 <= c1) colors[3] &= 0x00FFFFFF; /* the fourth choice is transparent */
-                    for (k = 0; k < 16; k++) {
-                        tile[(by + k / 4) * 8 + bx + (k & 3)] = colors[p[4 + k / 4] >> (6 - 2 * (k & 3)) & 3];
-                    }
-                }
-                break;
-            }
-            default:
-                for (i = 0; i < n; i++) tile[i] = GFX_RGBA(255, 0, 255, 255);
-                break;
-            }
+            decode_tile(t, source, tw * th, tile);
             for (y = 0; y < th && ty + y < h; y++) {
                 for (x = 0; x < tw && tx + x < w; x++) t->pixels[(ty + y) * w + tx + x] = tile[y * tw + x];
             }
         }
     }
+}
+
+/* The texels of columns left to left + width - 1 and rows top to top + height - 1 of texture t, row by row into out,
+ * decoded from the game's memory (only the tiles over them); 0 when the region is not all in the texture or its bytes
+ * are not in memory. */
+int gfx_texture_region(const GfxTexture *t, unsigned left, unsigned top, unsigned width, unsigned height, uint32_t *out)
+{
+    unsigned tw, th, bytes, tx, ty, x, y, across;
+    const uint8_t *source;
+    uint32_t tile[64];
+
+    if (!width || !height || left >= t->width || top >= t->height || width > t->width - left ||
+        height > t->height - top)
+        return 0;
+    source = gfx_ram(t->address, source_size(t->width, t->height, t->format));
+    if (!source) return 0;
+    tile_of(t->format, &tw, &th, &bytes);
+    across = (t->width + tw - 1) / tw;
+    for (ty = top / th * th; ty < top + height; ty += th) {
+        for (tx = left / tw * tw; tx < left + width; tx += tw) {
+            decode_tile(t, source + ((ty / th) * across + tx / tw) * bytes, tw * th, tile);
+            for (y = 0; y < th; y++) {
+                if (ty + y < top || ty + y >= top + height) continue;
+                for (x = 0; x < tw; x++) {
+                    if (tx + x < left || tx + x >= left + width) continue;
+                    out[(ty + y - top) * width + tx + x - left] = tile[y * tw + x];
+                }
+            }
+        }
+    }
+    return 1;
 }
 
 /* Where in the cache a texture was last found, by a hash of what identifies it: every state change asks

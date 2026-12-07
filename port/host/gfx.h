@@ -181,14 +181,31 @@ typedef struct GfxLayout {
     float pos_scale, nrm_scale, tex_scale[8]; /* 1 / 2^shift, for number() */
 } GfxLayout;
 
+/* A flat draw across the console's width (gfx_draw.c spans_width; gfx_gl_span on the 3DS). */
+typedef struct GfxSpan {
+    int kind;          /* 0 not such a draw; 1 the console's width; 2 the wider picture's too */
+    unsigned square;   /* bit per texture coordinate: s goes with the column alone, t with the row alone, q is 1 */
+    float s_middle[8]; /* each such coordinate's s at the console's middle column (320) */
+    /* The draw is one rectangle square to the screen, its corners its four vertices (a quad, or a strip or fan of
+     * them), rows y_top to y_bottom; each square coordinate's s at the middle of the console's first and last
+     * columns, and its t at the middle of the first and last rows of the console's picture the draw covers. */
+    int rect;
+    float y_top, y_bottom;
+    float s_left[8], s_right[8], t_top[8], t_bottom[8];
+} GfxSpan;
+
 #ifdef __3DS__
 /* Nonzero when the draw was consumed. Indexed data, if given, is in attribute order for each vertex. */
 extern int (*gfx_pica_draw)(unsigned primitive, unsigned count, const GfxLayout *layout, const uint8_t *data,
                             const uint8_t *indexed);
 /* gfx_pica.c: while the picture is wider than the console's (gfx_pica_spans), gfx_draw.c says before each draw whether it
- * is a flat one that spans the console's whole width (gfx_gl_span), which the picture then stretches across. */
+ * is a flat one that spans the console's whole width (gfx_gl_span: 1), which the picture then stretches across, or
+ * the wider picture's too (2: the console's pixels from the middle column to the picture's edge are
+ * gfx_pica_span_reach). gfx_gl_span returns 1 when the draw's pictures are plain at the console's edges: gfx_draw.c
+ * then draws it within the console's columns and bands of its edge columns beyond them, out to the picture's edges. */
 extern int gfx_pica_spans;
-void gfx_gl_span(int spans);
+extern float gfx_pica_span_reach;
+int gfx_gl_span(const GfxSpan *span);
 #endif
 
 unsigned gfx_vertex_size(unsigned format);
@@ -236,6 +253,7 @@ const uint32_t *gfx_texture_pixels(GfxTexture *t);
 void gfx_texture_tile(unsigned format, unsigned *tw, unsigned *th, unsigned *bytes);
 uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format);
 void gfx_texture_done(GfxTexture *t);
+int gfx_texture_region(const GfxTexture *t, unsigned left, unsigned top, unsigned width, unsigned height, uint32_t *out);
 int gfx_texture_overlaps(uint32_t address, uint32_t bytes);
 GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsigned format,
                         unsigned tlut_offset, unsigned tlut_format);

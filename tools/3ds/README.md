@@ -94,8 +94,17 @@ walk make each texture and strip material again instead of taking it from what t
 screen, 320 (the console's 4:3, black at the sides) to 400 (all of it): the 3D scene is seen wider at the same scale, as
 by a wider camera, not stretched; what the game draws in 2D stays 4:3 in the middle, but flat draws across its whole
 width without a picture on them (backgrounds, fades, bars; no texture or textures of at most 16x16) and clears of its
-whole width are stretched across, so the logos' white and the fades cover the screen; other flat draws are cut at the
-4:3 edges, as on the console (menus park panels and icons just outside it). L, R and START together open
+whole width are stretched across, so the logos' white and the fades cover the screen. Flat draws with a picture that
+reach the wider picture's edges too (layers larger than the screen: clouds) are shown across it at their scale, and so
+are the copies of the frame that scene changes draw across the console's width (the copy holds the wider picture). A
+picture of the console's width whose first and last columns are plain (one colour, or colours that change only down the
+screen, for 16 of the console's pixels inward; the emblem of the new game's opening) gets bands of those columns out to
+the screen's edges. Other flat draws are cut at the 4:3 edges, as on the console (menus park panels and icons just
+outside it). `SOAL_SPAN_EXTEND=0` (default 1) leaves layers, copies and plain pictures at 4:3 too, for comparisons.
+`SOAL_SPAN_CENSUS=1` (a measuring aid) logs each texture larger than 16x16 that a flat draw of the console's width
+reads, once, with its size, format, blend and the draw's extent, and every 600 retraces how many such draws there
+were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha there as PNG files. L, R and START
+together open
 a debug menu on the bottom screen (and close it, as B does): up and down pick an item, left and right (or A) change
 it; the picture's width goes by 10 pixels. While it is open the game gets no buttons, and none after until every
 button is let go; `remote.py press L+R+START` opens it from the PC. Touching the bottom screen's left, middle or right

@@ -23,7 +23,9 @@ comparison with the slower way, closer to the GameCube's, by a setting given to 
 `remote.py send` (`--set NAME=0`; `tools/3ds/README.md` lists them).
 
 Also there:
-- the picture uses the whole top screen (400 pixels wide, the 3D scene seen wider, the 2D kept 4:3);
+- the picture uses the whole top screen (400 pixels wide): the 3D scene is seen wider; the 2D stays 4:3, but
+  backgrounds, fades, layers of clouds, the copies of the frame scene changes draw, and pictures plain at their
+  edges are carried to the screen's edges;
 - stereoscopic 3D with the 3D slider (`--set SOAL_STEREO=1`);
 - mipmaps and fog (the fog made per vertex, not per pixel);
 - the copies of the frame the change to a battle draws;
