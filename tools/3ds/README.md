@@ -87,7 +87,8 @@ range (the log counts them every 600 retraces). `SOAL_PICTURE_WIDTH` (default 40
 screen, 320 (the console's 4:3, black at the sides) to 400 (all of it): the 3D scene is seen wider at the same scale, as
 by a wider camera, not stretched; what the game draws in 2D stays 4:3 in the middle, but flat draws across its whole
 width without a picture on them (backgrounds, fades, bars; no texture or textures of at most 16x16) and clears of its
-whole width are stretched across, so the logos' white and the fades cover the screen. L, R and START together open
+whole width are stretched across, so the logos' white and the fades cover the screen; other flat draws are cut at the
+4:3 edges, as on the console (menus park panels and icons just outside it). L, R and START together open
 a debug menu on the bottom screen (and close it, as B does): up and down pick an item, left and right (or A) change
 it; the picture's width goes by 10 pixels. While it is open the game gets no buttons, and none after until every
 button is let go; `remote.py press L+R+START` opens it from the PC. Touching the bottom screen's left, middle or right

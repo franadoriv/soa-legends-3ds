@@ -213,12 +213,15 @@ static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
  * scale, as a wider camera would. What the console draws in two dimensions stays 4:3 in the middle, but for flat draws
  * that span the console's whole width without a picture on them (no texture, or textures of at most FLAT_TEXELS a side:
  * backgrounds, fades, the bars of the story scenes, the shadows' quads; gfx_gl_span) and the clears of its whole width:
- * those are stretched across. */
+ * those are stretched across. The other flat draws keep the console's scissor, the 4:3 middle: menus park their panels
+ * and icons just outside the console's picture, where the wider one would show them. */
 static volatile int picture_width_wanted = 400;
 static int picture_side;            /* the target's columns left out on each side this frame */
 static float span_stretch = 1.0f;   /* this frame's picture width over the console's */
 static int span_draw;               /* gfx_gl_span: the next draws span the console's whole width */
 int gfx_pica_spans;                 /* gfx.h: span_stretch is not 1, gfx_draw.c asks about each flat draw */
+static int scissor_side;            /* the columns left out for the draws now: picture_side, or FRAME_LEFT (flat ones) */
+static int gpu_side = -1;           /* stereo: the side of the scissor eye_go last wrote */
 static uint32_t frames, dropped, too_big, no_memory;
 uint32_t gfx_pica_frames_shown; /* read by the counter on the bottom screen (sys_3ds.c), from another thread */
 
@@ -443,6 +446,14 @@ int gfx_pica_picture_width_now(void)
     return picture_width_wanted;
 }
 
+/* The scissor's columns left out on each side for the draws that follow (stereo: eye_go writes it with the eye's). */
+static void scissor_for(int side)
+{
+    if (side == scissor_side) return;
+    scissor_side = side;
+    if (eyes == 1) C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, side, TARGET_HEIGHT, TARGET_WIDTH - side);
+}
+
 /* gfx.h: asked by gfx_draw.c before each draw while the picture is wider than the console's (gfx_pica_spans). */
 void gfx_gl_span(int spans)
 {
@@ -467,6 +478,8 @@ static void begin_frame(void)
     C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, 0x00FFFFFF);
     C3D_FrameDrawOn(target);
     picture_begin();
+    scissor_side = picture_side;
+    gpu_side = -1;
     /* Only the picture's columns (in the target's own orientation, rows; the console's 640 are 80 to 720 of the 800);
      * after C3D_FrameDrawOn, whose viewport turns the scissor off. */
     C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, picture_side, TARGET_HEIGHT, TARGET_WIDTH - picture_side);
@@ -611,13 +624,14 @@ static void eye_go(int e)
             }
         }
         x = shift[e][0], y = shift[e][1];
-        if (gpu_eye != e) {
+        if (gpu_eye != e || gpu_side != scissor_side) {
             u32 top = (u32)e * TARGET_WIDTH;
-            u32 scissor[3] = {GPU_SCISSOR_NORMAL, (top + (u32)picture_side) << 16,
-                              (top + TARGET_WIDTH - (u32)picture_side - 1) << 16 | (TARGET_HEIGHT - 1)};
+            u32 scissor[3] = {GPU_SCISSOR_NORMAL, (top + (u32)scissor_side) << 16,
+                              (top + TARGET_WIDTH - (u32)scissor_side - 1) << 16 | (TARGET_HEIGHT - 1)};
             GPUCMD_AddWrite(GPUREG_VIEWPORT_XY, top << 16);
             GPUCMD_AddIncrementalWrites(GPUREG_SCISSORTEST_MODE, scissor, 3);
             gpu_eye = e;
+            gpu_side = scissor_side;
         }
     }
     if (held->x != x || held->y != y || held->z != -stereo_depth || held->w != -stereo_out) {
@@ -2009,17 +2023,21 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
         GPU_LOGICOP_COPY_INVERTED, GPU_LOGICOP_OR_INVERTED, GPU_LOGICOP_NAND, GPU_LOGICOP_SET};
     const uint32_t *viewport = &gfx.xf_register[0x1A];
     unsigned mask = 0;
+    float stretch;
     GPU_TESTFUNC depth;
     GPU_BLENDFACTOR source = GPU_ONE, dest = GPU_ZERO;
     GPU_BLENDEQUATION equation = GPU_BLEND_ADD;
 
     if (planned || !tev_slots[slot].count || unit_retry || env_committed != slot) environment(state, tev, slot);
     /* after the environment, which says whether the draw reads a texture (unit_count) */
+    stretch = span_draw && (!unit_count || units_flat || stencil_mode == NM_STENCIL_CLEAR ||
+                            stencil_mode == NM_STENCIL_SHADOW)
+                  ? span_stretch
+                  : 1.0f;
     set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]), gfx_float(viewport[3]) - (float)state->offset_x,
                    gfx_float(viewport[4]) - (float)state->offset_y, gfx_float(viewport[2]), gfx_float(viewport[5]),
-                   span_draw && (!unit_count || units_flat || stencil_mode == NM_STENCIL_CLEAR ||
-                                 stencil_mode == NM_STENCIL_SHADOW)
-                       ? span_stretch : 1.0f);
+                   stretch);
+    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) ? FRAME_LEFT : picture_side);
     set_transform();
 
     if (state->logic >= 0) {
@@ -3743,6 +3761,7 @@ void gfx_gl_clear(int left, int top, int width, int height)
     if (!mask || command_words() > COMMAND_LIMIT || !room_for(6)) return;
     state_emitted = 0;
     set_projection(1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, left <= 0 && left + width >= 640 ? span_stretch : 1.0f);
+    scissor_for(left <= 0 && left + width >= 640 ? picture_side : FRAME_LEFT);
     plain_environment();
     set_alpha(7, 0);
     set_blend(GPU_BLEND_ADD, GPU_ONE, GPU_ZERO);
