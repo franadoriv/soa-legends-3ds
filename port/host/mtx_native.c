@@ -55,9 +55,17 @@ void port_mtx_identity(void *m)
     save(m, identity);
 }
 
+/* A matrix copied as it is (the console's byte order both sides): its twelve words read before any is written, as
+ * memmove would (a call of memmove cost more than the copy: njPushMatrixEx makes some 2,200 a game frame). */
+typedef uint32_t __attribute__((may_alias)) MatrixWord;
 void port_mtx_copy(const void *src, void *dst)
 {
-    if (src != dst) memmove(dst, src, sizeof(Matrix));
+    const MatrixWord *s = (const MatrixWord *)src;
+    MatrixWord *d = (MatrixWord *)dst;
+    uint32_t a0 = s[0], a1 = s[1], a2 = s[2], a3 = s[3], a4 = s[4], a5 = s[5];
+    uint32_t a6 = s[6], a7 = s[7], a8 = s[8], a9 = s[9], a10 = s[10], a11 = s[11];
+    d[0] = a0, d[1] = a1, d[2] = a2, d[3] = a3, d[4] = a4, d[5] = a5;
+    d[6] = a6, d[7] = a7, d[8] = a8, d[9] = a9, d[10] = a10, d[11] = a11;
 }
 
 static inline void concat(const Matrix a, const Matrix b, Matrix m)
@@ -300,4 +308,44 @@ void port_mtx_scale_by(void *matrix, float x, float y, float z)
         put(matrix, r + 1, get(matrix, r + 1) * y);
         put(matrix, r + 2, get(matrix, r + 2) * z);
     }
+}
+
+/* port_mtx_rotate's step on a matrix in registers. */
+static inline void turn(Matrix m, int which, float radians)
+{
+    float s, c;
+    int r, i = which == 0 ? 1 : 0, j = which == 2 ? 1 : 2;
+
+    sine_cosine(radians, &s, &c);
+    for (r = 0; r < 12; r += 4) {
+        float a = m[r + i], b = m[r + j];
+        if (which == 1) {
+            m[r + i] = a * c + b * -s;
+            m[r + j] = a * s + b * c;
+        } else {
+            m[r + i] = a * c + b * s;
+            m[r + j] = a * -s + b * c;
+        }
+    }
+}
+
+/* A node's steps at once (nj_motion.c): Ninja's njTranslateEx, njRotateEx and njScaleEx on its current matrix, read once
+ * and written once. The angles are Ninja's (0x10000 a turn); `order` 0 turns about Z, Y, then X, 1 about Y, X, then Z,
+ * and an angle of 0 not at all, as njRotateEx. Each element goes through the same operations as with the steps one by
+ * one (port_mtx_translate, port_mtx_rotate, port_mtx_scale_by), so the result is theirs bit for bit. */
+void port_mtx_node(void *matrix, const float *t, const int32_t *angles, int order, const float *s)
+{
+    const float rad = 9.58737801e-05f; /* Ninja's ANG_RAD */
+    float x = (float)angles[0], y = (float)angles[1], z = (float)angles[2];
+    Matrix m;
+    int r;
+
+    load(m, matrix);
+    for (r = 0; r < 12; r += 4) m[r + 3] = m[r] * t[0] + m[r + 1] * t[1] + m[r + 2] * t[2] + m[r + 3];
+    if (order == 0 && z != 0.0f) turn(m, 2, rad * z);
+    if (y != 0.0f) turn(m, 1, rad * y);
+    if (x != 0.0f) turn(m, 0, rad * x);
+    if (order != 0 && z != 0.0f) turn(m, 2, rad * z);
+    for (r = 0; r < 12; r += 4) m[r] = m[r] * s[0], m[r + 1] = m[r + 1] * s[1], m[r + 2] = m[r + 2] * s[2];
+    save(matrix, m);
 }

@@ -82,7 +82,7 @@ typedef struct NmEvent {
     uint16_t first, flags;
     uint16_t count;          /* the chunk's records */
     uint8_t kind;
-    uint8_t matrix[48];      /* Ninja's current matrix as the guest held it */
+    uint8_t matrix[48] __attribute__((aligned(4))); /* Ninja's current matrix as the guest held it (copy_matrix) */
 } NmEvent;
 
 /* A record of such a chunk written to a slot: the slot's link before it (0 after a store). */
@@ -98,6 +98,7 @@ typedef struct NmBone {
 
 typedef struct NmStrips {
     const uint8_t *at;       /* the strip chunk's strips, as fn_802A49F4 gets them */
+    const uint8_t *end;      /* the stream after them (port_nm_strips' result) */
     uint16_t strips, skip;   /* their number, and the shorts more per vertex (nuv) */
     uint8_t kind;            /* 0x41 or 0x42 */
     uint8_t faithful, builds, dependent;
@@ -136,6 +137,7 @@ typedef struct NmEntry {
     uint32_t strip_vertices; /* its strips' vertices, for the counts */
     uint32_t dirty_seen;     /* the ranges stored for the GPU (port_nm_dirty) it was checked against */
     uint32_t check_at;       /* where the next part of its lists is compared with its copy */
+    uint32_t checked_at;     /* the retrace + 1 its lists were last found unchanged in, 0 never */
     NmChunk *chunks;
     unsigned chunk_count;
     NmStrips *strips;
@@ -144,6 +146,7 @@ typedef struct NmEntry {
     unsigned external_count;
     uint32_t changes, used;
     uint32_t bytes;          /* its memory but the batches' and its own */
+    uint32_t walk_note;      /* nm_state.c's answer about its poly list (port_nm_walk_note), 0 none yet */
 } NmEntry;
 
 typedef struct Retired {
@@ -184,7 +187,7 @@ static struct {
     uint32_t models[WHY_COUNT], model_vertices[WHY_COUNT], not_ready[2], not_ready_vertices[2], skinned_models, batches, vertices, blended, bones, strip_fallbacks,
         made_slots, lost, builds, changed, evicted, fails[FAIL_COUNT], built[2], built_vertices, built_blended,
         terms[4], bone_sizes[3], max_bones, mismatches, given_up, links, walk, dirty, dirty_since, list_batches,
-        list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], made_records;
+        list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], made_records, again;
     /* batches the screen shows nothing of, not drawn (cull): into the pipe, into a list, in a called list; their
      * vertices; boxed batches not tested because the view was not known; NM_LIST_VIEW written */
     uint32_t hidden[3], hidden_vertices, unboxed, view_unknown, view_marks;
@@ -469,6 +472,17 @@ static void sweep_implicit(void)
 }
 
 /* A chunk of the current model met and not transformed: an event, and a link in each slot it writes. */
+/* Ninja's matrix (12 words, guest memory) copied as it is: word by word (a copy of more than 16 bytes is a call of
+ * memcpy). */
+typedef uint32_t __attribute__((may_alias)) MatrixWord;
+static inline void copy_matrix(uint8_t *to, const uint8_t *from)
+{
+    MatrixWord *t = (MatrixWord *)(void *)to;
+    const MatrixWord *f = (const MatrixWord *)(const void *)from;
+    t[0] = f[0], t[1] = f[1], t[2] = f[2], t[3] = f[3], t[4] = f[4], t[5] = f[5];
+    t[6] = f[6], t[7] = f[7], t[8] = f[8], t[9] = f[9], t[10] = f[10], t[11] = f[11];
+}
+
 static void meet(const NmChunk *c, const uint8_t *matrix, float scale)
 {
     NmEvent *ev;
@@ -479,7 +493,7 @@ static void meet(const NmChunk *c, const uint8_t *matrix, float scale)
     ev = &events[e & (EVENTS - 1)];
     ev->source = c->source, ev->scale = scale, ev->first = c->first, ev->flags = c->flags, ev->kind = c->kind;
     ev->count = c->count;
-    memcpy(ev->matrix, matrix, 48);
+    copy_matrix(ev->matrix, matrix);
     if (record_marks) { /* records not made under the slots it writes: made or forgotten first (records_written) */
         if (c->kind == 0x29) {
             records_written(c->first * SLOT_BYTES, c->count * SLOT_BYTES);
@@ -491,9 +505,14 @@ static void meet(const NmChunk *c, const uint8_t *matrix, float scale)
     }
     if (c->count < IMPLICIT_RECORDS && (c->kind == 0x29 || (c->flags & 0xFF00u) == 0)) { /* stored: implicit links */
         uint32_t tag = IMPLICIT | (e & 0x7FFFFu) << 12, hash = c->hash;
-        if (c->kind == 0x29) {
-            uint32_t *last = &slot_last[c->first], *hashes = &slot_hash[c->first];
-            for (i = 0; i < c->count; i++) last[i] = tag | i, hashes[i] = hash;
+        if (c->kind == 0x29) { /* ~15,000 slots a game frame: four at a time (tag | i is tag + i, i below 4096) */
+            uint32_t *last = &slot_last[c->first], *hashes = &slot_hash[c->first], count = c->count;
+            for (i = 0; i + 4 <= count; i += 4) {
+                uint32_t v = tag + i;
+                last[i] = v, last[i + 1] = v + 1, last[i + 2] = v + 2, last[i + 3] = v + 3;
+                hashes[i] = hash, hashes[i + 1] = hash, hashes[i + 2] = hash, hashes[i + 3] = hash;
+            }
+            for (; i < count; i++) last[i] = tag + i, hashes[i] = hash;
         } else {
             for (i = 0; i < c->count; i++) slot_last[c->slots[i]] = tag | i, slot_hash[c->slots[i]] = hash;
         }
@@ -543,7 +562,7 @@ static void meet_records(const NmChunk *c, const uint8_t *matrix)
     ev = &events[e & (EVENTS - 1)];
     ev->source = c->source, ev->scale = 0.0f, ev->first = c->first, ev->flags = c->flags, ev->kind = c->kind;
     ev->count = c->count;
-    memcpy(ev->matrix, matrix, 48);
+    copy_matrix(ev->matrix, matrix);
     if (first % SLOT_BYTES && pending(s0)) make_slot(s0);
     if ((first + bytes) % SLOT_BYTES && s1 < SLOTS && pending(s1)) make_slot(s1);
     for (s = s0; s <= s1 && s < SLOTS; s++) slot_last[s] = SLOT_RECORDS, slot_made[s] = slot_hash[s] = 0;
@@ -1332,10 +1351,18 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist, int 
             unsigned size = be16(p), count = be16(p + 2);
             if (kind == 0x40 || kind == 0x41 || kind == 0x42) {
                 NmStrips *s = &e->strips[e->strip_count++];
-                s->at = p + 4;
+                const uint8_t *q = p + 4;
+                unsigned step = 2 * ((kind == 0x40 ? 1 : 3) + (count >> 14)), k;
+                s->at = q;
                 s->strips = (uint16_t)(count & 0x3FFF), s->skip = (uint16_t)(count >> 14);
                 s->kind = (uint8_t)kind;
                 s->records = (uint8_t)(tree != 0);
+                for (k = 0; k < s->strips; k++) { /* as port_nm_strips' callers step over them */
+                    int length = (int16_t)be16(q);
+                    if (length < 0) length = -length;
+                    q += 2 + (unsigned)length * step;
+                }
+                s->end = q;
             }
             p += 2 + 2 * size;
         }
@@ -1462,7 +1489,15 @@ static uint32_t check_bytes;
 static int unchanged(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
 {
     uint32_t total = e->vbytes + e->pbytes, n, at;
-    if ((vlist && !same_ends(e->copy, vlist, e->vbytes)) || !same_ends(e->copy + e->vbytes, plist, e->pbytes)) return 0;
+    /* drawn again in the retrace it was compared in (another instance of the model): the ends and a part in turn
+     * were compared then; what was stored for the GPU since is still looked at */
+    int again = e->checked_at == port_frame + 1;
+    if (again) {
+        stats.again++;
+    } else if ((vlist && !same_ends(e->copy, vlist, e->vbytes)) || !same_ends(e->copy + e->vbytes, plist, e->pbytes)) {
+        return 0;
+    }
+    e->checked_at = port_frame + 1;
     if (e->why != WHY_NATIVE) return 1;
     if (e->dirty_seen != dirty_count) {
         int touched = touched_since(vlist, e->vbytes, e->dirty_seen) || touched_since(plist, e->pbytes, e->dirty_seen);
@@ -1473,7 +1508,7 @@ static int unchanged(NmEntry *e, const uint8_t *vlist, const uint8_t *plist)
                    same_bytes(e->copy + e->vbytes, plist, e->pbytes);
         }
     }
-    if (!check_bytes || !total) return 1;
+    if (again || !check_bytes || !total) return 1;
     at = e->check_at < total ? e->check_at : 0;
     n = total - at < check_bytes ? total - at : check_bytes;
     e->check_at = at + n;
@@ -1563,11 +1598,12 @@ static void log_stats(void)
                  stats.hidden_vertices, stats.unboxed, stats.view_unknown, view_differed);
     port_log("Ninja native: meshes made %u own, %u shared (vertices %u, %u blended: 2 terms %u, 3 %u, 4 %u, more %u; "
              "bones 1: %u, 2-7: %u, 8+: %u, most %u); not made%s; slots made another way %u, given up %u; models "
-             "converted %u, changed %u, evicted %u (longest lookup %u, compared whole after a store %u of %u stores); %u KB",
+             "converted %u, changed %u, evicted %u (longest lookup %u, compared whole after a store %u of %u stores, drawn again in "
+             "a retrace %u); %u KB",
              stats.built[0], stats.built[1], stats.built_vertices, stats.built_blended, stats.terms[0], stats.terms[1],
              stats.terms[2], stats.terms[3], stats.bone_sizes[0], stats.bone_sizes[1], stats.bone_sizes[2],
              stats.max_bones, af ? fails : " none", stats.mismatches, stats.given_up, stats.builds, stats.changed,
-             stats.evicted, stats.walk, stats.dirty, dirty_count - stats.dirty_since, memory_used >> 10);
+             stats.evicted, stats.walk, stats.dirty, dirty_count - stats.dirty_since, stats.again, memory_used >> 10);
     memset(&stats, 0, sizeof stats);
     stats.dirty_since = dirty_count;
     stats.since = port_frame;
@@ -1647,7 +1683,7 @@ static int model_begin(const uint8_t *vlist, const uint8_t *plist, const uint8_t
         stats.models[WHY_TYPE]++;
         stats.model_vertices[WHY_TYPE] += e->strip_vertices;
     } else if (e->why == WHY_NATIVE &&
-               (!allowed || (!port_gx_native_ready() && !(in_lists && port_gx_list_natives())))) {
+               (!allowed || (!port_gx_native_ready_now() && !(in_lists && port_gx_list_natives())))) {
         stats.not_ready[e->skinned]++;
         stats.not_ready_vertices[e->skinned] += e->strip_vertices;
     } else {
@@ -1730,6 +1766,14 @@ void port_nm_kept_end(const NmKeptSave *save)
 int port_nm_active(void)
 {
     return current != NULL;
+}
+
+/* A word nm_state.c keeps about list `list` while the current model's (or kept list's) entry holds it: the lists are
+ * those the entry was converted from (entry_for), so what follows from their bytes alone stays true. NULL when no
+ * entry holds the list. */
+uint32_t *port_nm_walk_note(const uint8_t *list)
+{
+    return current && current->plist == list ? &current->walk_note : NULL;
 }
 
 /* The slots strip chunk `p` reads (`strips` strips, `skip` more shorts a vertex) made, before it is drawn
@@ -1821,10 +1865,10 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
     uint32_t bytes;
     int listed;
 
-    (void)strips, (void)skip;
     if (!e) return NULL;
     for (i = 0; i < e->strip_count; i++) {
-        unsigned n = (e->cursor + i) % e->strip_count;
+        unsigned n = e->cursor + i; /* the cursor is at most strip_count: no division (a call on the ARM11) */
+        if (n >= e->strip_count) n -= e->strip_count;
         if (e->strips[n].at == p) {
             s = &e->strips[n];
             e->cursor = n + 1;
@@ -1866,7 +1910,7 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
             for (k = 0; k < 12; k++) m[12 * i + k] = be_float(ev->matrix + 4 * k);
         }
         bytes = NM_DRAW_BYTES(s->bone_count);
-        listed = !port_gx_native_ready();
+        listed = !port_gx_native_ready_now();
         if (listed && (!in_lists || !port_gx_list_natives() || s->batch->handle == NM_NO_HANDLE)) {
             stats.strip_fallbacks++;
             return NULL;
@@ -1924,7 +1968,8 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
         stats.bones += s->bone_count;
     }
 after:
-    /* the stream after the chunk's strips */
+    /* the stream after the chunk's strips: found when the model was converted, for the format its kind draws with */
+    if ((format == 0) == (s->kind == 0x40) && strips == s->strips && skip == s->skip) return s->end;
     {
         const uint8_t *q = p;
         unsigned step = 2 * ((format == 0 ? 1 : 3) + skip);
@@ -1945,7 +1990,8 @@ after:
  * straight: their state only, no draw. 14 (gfx_draw.c): the drawing thread draws nothing, the game thread does
  * all its work. Per strip chunk's material: 15 20 GX calls more that change nothing; 16 20 calls of a host
  * function that does nothing. Ninja's other drawer (fn_80287C14): 20 the whole model; 21 its poly list. The host walk
- * (nm_state.c): 22 its textures, materials, blends and culling not applied to the GX library. */
+ * (nm_state.c): 22 its textures, materials, blends and culling not applied to the GX library; 24 its textures, colours and
+ * materials not made (those of the chunk before kept). */
 int port_nj_probe(void)
 {
     static int probe = -1;
@@ -1972,7 +2018,7 @@ static void nj_bench(void)
     static int done;
     double t0, t1, t2, t3, t4;
     int i;
-    if (done || port_frame < 4200 || !port_gx_native_ready()) return;
+    if (done || port_frame < 4200 || !port_gx_native_ready_now()) return;
     done = 1;
     t0 = port_sys_seconds();
     for (i = 0; i < 10000; i++) GXSetNumTexGens(1);
@@ -1997,7 +2043,7 @@ static void nj_bench(void)
                  1.0 / (c1 - c0), (unsigned)x);
     }
     port_log("GX bench (ns a call, typed way %s): GXSetNumTexGens %.0f, GXSetNumChans %.0f, GXSetTevColorIn %.0f, "
-             "an empty host call %.0f", port_gx_native_ready() ? "open" : "closed", (t1 - t0) * 1e5, (t2 - t1) * 1e5,
+             "an empty host call %.0f", port_gx_native_ready_now() ? "open" : "closed", (t1 - t0) * 1e5, (t2 - t1) * 1e5,
              (t3 - t2) * 1e5, (t4 - t3) * 1e5);
 }
 
@@ -2201,9 +2247,14 @@ static struct {
     uint32_t total, skipped, since;
 } material_memo = {-1};
 
+/* Counts the changes of Ninja's alpha compare settings, which only fn_8029CE6C and fn_8029CEA4 write, both through
+ * port_nj_material_forget (nm_state.c's materials remembered by their inputs). */
+uint32_t port_nj_alpha_epoch;
+
 void port_nj_material_forget(void)
 {
     material_memo.valid = 0;
+    port_nj_alpha_epoch++;
 }
 
 int port_nj_material_same(uint32_t key0, uint32_t key1, const uint8_t *chan, const uint8_t *amb)
@@ -2223,7 +2274,7 @@ int port_nj_material_same(uint32_t key0, uint32_t key1, const uint8_t *chan, con
     if (material_memo.valid && !(key1 & 0x80000000u) && material_memo.key[0] == key0 && material_memo.key[1] == key1 &&
         material_memo.writes == port_gx_material_writes && material_memo.epoch == port_gx_list_epoch() &&
         !memcmp(material_memo.chan, chan, sizeof material_memo.chan) &&
-        !memcmp(material_memo.amb, amb, sizeof material_memo.amb) && port_gx_native_ready()) {
+        !memcmp(material_memo.amb, amb, sizeof material_memo.amb) && port_gx_native_ready_now()) {
         material_memo.skipped++;
         return 1;
     }
@@ -2238,7 +2289,7 @@ int port_nj_material_same(uint32_t key0, uint32_t key1, const uint8_t *chan, con
 /* After the material was set the faithful way: remember it, if it went the typed way. */
 void port_nj_material_set(void)
 {
-    if (!material_memo.pending || !port_gx_native_ready()) {
+    if (!material_memo.pending || !port_gx_native_ready_now()) {
         material_memo.valid = material_memo.pending = 0;
         return;
     }
@@ -2285,7 +2336,7 @@ int port_nj_vertex_same(uint32_t fmt)
                  vertex_memo.total, vertex_memo.skipped);
         vertex_memo.since = port_frame, vertex_memo.total = vertex_memo.skipped = 0;
     }
-    clean = port_gx_native_ready() && vertex_memo.writes == port_gx_vertex_writes &&
+    clean = port_gx_native_ready_now() && vertex_memo.writes == port_gx_vertex_writes &&
             vertex_memo.epoch == port_gx_list_epoch();
     if (!clean) {
         vertex_memo.set[0] = vertex_memo.set[1] = 0;
@@ -2302,7 +2353,7 @@ int port_nj_vertex_same(uint32_t fmt)
 void port_nj_vertex_set(uint32_t fmt)
 {
     if (vertex_memo.on <= 0) return;
-    if (!vertex_memo.pending || !port_gx_native_ready()) {
+    if (!vertex_memo.pending || !port_gx_native_ready_now()) {
         vertex_memo.set[0] = vertex_memo.set[1] = 0;
         vertex_memo.pending = 0;
         return;

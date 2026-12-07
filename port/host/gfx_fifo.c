@@ -701,10 +701,13 @@ static int list_quick = -1; /* SOAL_GX_LIST_QUICK (open_quick) */
  * processor's or the processor interface's registers; what it held then goes to the pipe. */
 #define TYPED_BYTES 512
 #define TYPED_ROOM 4 /* the room of the empty typed way */
-static uint8_t typed_bytes[TYPED_BYTES];
+/* typed_bytes and typed_open are seen by host code elsewhere (ninja_native.h port_gx_native_ready_now) */
+#define typed_bytes port_gx_typed_bytes
+#define typed_open port_gx_typed_open
+uint8_t typed_bytes[TYPED_BYTES];
 static int direct = -1; /* SOAL_GX_DIRECT */
 static int drop_same = -1; /* SOAL_GX_SAME (below) */
-static int typed_open;  /* the quick way leads into typed_bytes */
+int typed_open;  /* the quick way leads into typed_bytes */
 static int threaded;    /* SOAL_GX_THREAD: another thread executes the commands */
 static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *need);
 static void note_framed(const uint8_t *p);
@@ -1026,6 +1029,19 @@ int port_gx_xf_same(uint32_t address, const void *words, uint32_t count)
     }
     for (i = 0; i < count; i++)
         if (!framer_xf_known[address + i] || framer_xf[address + i] != be32(w + 4 * i)) return 0;
+    return 1;
+}
+
+/* The same for words in the program's byte order (an object of the GX library's own: a light, GXLight.c). */
+int port_gx_xf_same_words(uint32_t address, const uint32_t *words, uint32_t count)
+{
+    uint32_t i;
+
+    if (!typed_open || !port_wg_quick.typed || port_wg_quick.at != typed_bytes || drop_same <= 0) return 0;
+    /* (port_gx_xf_same of no words: whether SOAL_GX_XF_EARLY allows it) */
+    if (address >= 0x800 || address + count > 0x800 || !port_gx_xf_same(address, NULL, 0)) return 0;
+    for (i = 0; i < count; i++)
+        if (!framer_xf_known[address + i] || framer_xf[address + i] != words[i]) return 0;
     return 1;
 }
 

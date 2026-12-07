@@ -7,6 +7,11 @@
 
 #define GX_LARGE_NUMBER 1.0e+18f;
 
+#ifdef PORT_GX_HOST
+#include <string.h>
+int port_gx_xf_same_words(u32 address, const u32 *words, u32 count);
+#endif
+
 void GXInitLightAttn(GXLightObj *lt_obj, f32 a0, f32 a1, f32 a2, f32 k0, f32 k1, f32 k2) {
   GXLightObjInt *obj = (GXLightObjInt *)lt_obj;
   obj->a0 = a0;
@@ -280,6 +285,20 @@ void GXLoadLightObjImm(GXLightObj *lt_obj, GXLightID light) {
 
   addr = XF_LIGHT_BASE + idx * XF_LIGHT_SIZE;
 
+#ifdef PORT_GX_HOST
+  /* A light the transform unit already holds is not loaded again (gfx_fifo.c port_gx_xf_same_words): Ninja's
+   * fn_802A70B0 loads the same two before most of its materials. */
+  {
+    u32 words[16];
+    memcpy(words, obj, sizeof words);
+    words[0] = words[1] = words[2] = 0; /* PushLight writes zeros there */
+    if (port_gx_xf_same_words(addr, words, 16)) {
+      port_wg_quick.dropped++;
+      __GXData->bpSentNot = 1;
+      return;
+    }
+  }
+#endif
   GX_WRITE_U8(16);
   GX_WRITE_U32(addr | (XF_LIGHT_SIZE - 1) << 16);
   PushLight(obj, (void *)GX_FIFO_ADDR);

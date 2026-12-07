@@ -3,6 +3,11 @@
 extern void debugPrintf(const char *, ...);
 extern void fn_802938C0(modelObjectCallback);
 
+/* How many entries hold a callback. Only modelRegisterNodeCallback sets one (a visitNode), so while it is 0 every
+ * field is 0 and the runners have nothing to call: the motion walkers call modelRunNodeCallbacks for every node they
+ * visit, and scanning the 16 empty fields cost about 100 instructions a node. */
+static s32 modelCallbackCount;
+
 /* [V] These are the two existing diagnostics, including the assigned leading
  * and trailing pool padding. No game text or additional strings are present. */
 __declspec(section ".rodata") const u32 pad_04_802C3BE4_rodata[1] = {0};
@@ -24,6 +29,7 @@ void modelRemoveNodeCallback(modelObjectCallback nodeCallback)
         callback = lbl_80308428[index.scan].visitNode;
         index.clear = index.scan;
         if (callback == nodeCallback) {
+            if (nodeCallback != 0) modelCallbackCount--;
             lbl_80308428[index.clear].beforeDraw = 0;
             lbl_80308428[index.scan].visitNode = 0;
             lbl_80308428[index.scan].afterDraw = 0;
@@ -47,6 +53,7 @@ void modelRegisterNodeCallback(modelObjectCallback nodeCallback)
     for (index.scan = 0; index.scan < 8; index.scan++) {
         index.empty = lbl_80308428[index.scan].visitNode == 0;
         if (index.empty != 0) {
+            if (nodeCallback != 0) modelCallbackCount++;
             lbl_80308428[index.scan].beforeDraw = 0;
             lbl_80308428[index.scan].visitNode = nodeCallback;
             lbl_80308428[index.scan].afterDraw = 0;
@@ -60,6 +67,7 @@ void modelRegisterNodeCallback(modelObjectCallback nodeCallback)
 void modelRunAfterDrawCallbacks(void *rootObject)
 {
     s32 callbackIndex;
+    if (modelCallbackCount == 0) return;
     for (callbackIndex = 0; callbackIndex < 8; callbackIndex++) {
         if (lbl_80308428[callbackIndex].afterDraw != 0) {
             lbl_80308428[callbackIndex].afterDraw(rootObject);
@@ -76,6 +84,7 @@ void modelRunAfterDrawCallbacks(void *rootObject)
 void modelRunNodeCallbacks(void *objectNode)
 {
     s32 callbackIndex;
+    if (modelCallbackCount == 0) return;
     for (callbackIndex = 0; callbackIndex < 8; callbackIndex++) {
         if (lbl_80308428[callbackIndex].visitNode != 0) {
             lbl_80308428[callbackIndex].visitNode(objectNode);
@@ -92,6 +101,7 @@ void modelRunNodeCallbacks(void *objectNode)
 void modelRunBeforeDrawCallbacks(void *rootObject)
 {
     s32 callbackIndex;
+    if (modelCallbackCount == 0) return;
     for (callbackIndex = 0; callbackIndex < 8; callbackIndex++) {
         if (lbl_80308428[callbackIndex].beforeDraw != 0) {
             lbl_80308428[callbackIndex].beforeDraw(rootObject);
@@ -112,6 +122,7 @@ void modelInitDrawCallbacks(void)
         lbl_80308428[callbackIndex].visitNodeSecondPass = lbl_80308428[callbackIndex].visitNode = 0;
         lbl_80308428[callbackIndex].afterDrawSecondPass = lbl_80308428[callbackIndex].afterDraw = 0;
     }
+    modelCallbackCount = 0;
     fn_802938C0(modelRunNodeCallbacks);
 }
 

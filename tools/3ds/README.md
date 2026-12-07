@@ -83,7 +83,9 @@ instead, below the drawing thread, where it runs while that thread waits for wor
 mixes each voice's millisecond also the way the mixer did before and logs how many differ. `SOAL_NM_CULL` (default 1;
 with `SOAL_NM_WALK=1 SOAL_NINJA_NATIVE=1`) leaves out the models' batches the screen shows nothing of: each batch has a
 box for each of its bones, and it is not drawn when every box is beyond one same edge of the picture or of the depth
-range (the log counts them every 600 retraces). `SOAL_PICTURE_WIDTH` (default 400) is the picture's width on the top
+range (the log counts them every 600 retraces). `SOAL_NJ_MOTION=0` (default 1) leaves the motion of a model's nodes
+(linear keys) to the game's code instead of host code; `SOAL_NM_CHUNK_MEMO=0` (default 1; with `SOAL_NM_PICA=1`) has the
+walk make each texture and strip material again instead of taking it from what the same inputs gave before. `SOAL_PICTURE_WIDTH` (default 400) is the picture's width on the top
 screen, 320 (the console's 4:3, black at the sides) to 400 (all of it): the 3D scene is seen wider at the same scale, as
 by a wider camera, not stretched; what the game draws in 2D stays 4:3 in the middle, but flat draws across its whole
 width without a picture on them (backgrounds, fades, bars; no texture or textures of at most 16x16) and clears of its

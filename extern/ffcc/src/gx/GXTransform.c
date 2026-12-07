@@ -353,11 +353,12 @@ static struct {
     u32 pos[12], tex[12];
 } pipe_matrices = {-1, ~0u};
 
-/* Whether the two matrices (guest memory) are the kept ones, word by word. */
+/* Whether the two matrices (guest memory) are the kept ones, word by word (read in place: a copy of more than 16
+ * bytes is a call of memcpy). */
+typedef u32 __attribute__((may_alias)) MtxWord;
 static int matrices_equal(const u32* kept_pos, const f32 pos[3][4], const u32* kept_tex, const f32 tex[3][4]) {
-    u32 p[12], t[12], differ = 0, i;
-    memcpy(p, pos, sizeof p);
-    memcpy(t, tex, sizeof t);
+    const MtxWord *p = (const MtxWord*)(const void*)pos, *t = (const MtxWord*)(const void*)tex;
+    u32 differ = 0, i;
     for (i = 0; i < 12; i++) differ |= (p[i] ^ kept_pos[i]) | (t[i] ^ kept_tex[i]);
     return !differ;
 }
@@ -380,8 +381,8 @@ static struct {
 
 static void view_matrices_set(const f32 pos[3][4], u32 id) {
     static const u8 one_bytes[4] = {0x3F, 0x80, 0, 0}; /* 1.0f as the console stores it */
-    u32 w[12], one;
-    memcpy(w, pos, sizeof w);
+    const MtxWord* w = (const MtxWord*)(const void*)pos;
+    u32 one;
     memcpy(&one, one_bytes, 4);
     view_matrices.loads = port_gx_view_loads;
     view_matrices.id = id;

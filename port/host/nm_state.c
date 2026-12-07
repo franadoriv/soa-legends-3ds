@@ -500,6 +500,7 @@ extern void GXSetTexCoordGen2(int dst, int func, int src, uint32_t mtx, uint8_t 
 extern void GXSetNumTexGens(uint8_t count);
 /* ninja_native.c, ninja_fast.c */
 extern int port_nm_active(void);
+extern uint32_t *port_nm_walk_note(const uint8_t *list);
 extern const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p, uint32_t skip, int flip);
 extern uint32_t port_nm_strip_result(void);
 extern int port_ninja_strips(void);
@@ -519,6 +520,7 @@ static struct {
 } walk;
 
 static void nat_log(void);
+static uint32_t chunk_counts[4]; /* (below) */
 
 static void walk_log(void)
 {
@@ -530,6 +532,10 @@ static void walk_log(void)
              walk.textures_kept, walk.materials, walk.materials_kept, walk.materials_ninja, walk.lights, walk.blends, walk.colours_ninja,
              walk.strips, walk.strips_ninja, walk.not_applied, walk.writes_kept, walk.kept, walk.untextured,
              walk.why[3], walk.why[0]);
+    if (chunk_counts[0] || chunk_counts[1] || chunk_counts[2] || chunk_counts[3])
+        port_log("Ninja walk, kept by their inputs: textures %u taken, %u made; materials %u taken, %u made", chunk_counts[0],
+                 chunk_counts[1], chunk_counts[2], chunk_counts[3]);
+    memset(chunk_counts, 0, sizeof chunk_counts);
     if (walk.tree_lists || walk.tree_faithful)
         port_log("Ninja walk, fn_80287C14's lists: %u walked, %u not walkable after the model began; strips %u from meshes,"
                  " %u by Ninja", walk.tree_lists, walk.tree_faithful, walk.tree_strips, walk.tree_strips_ninja);
@@ -593,10 +599,18 @@ static inline int writes_same(const PortGxWrite *a, const PortGxWrite *b, unsign
 
 int port_nj_probe(void); /* ninja_native.c */
 
+/* The measuring aid's number, asked once (the walk asks it several times a chunk). */
+static int probe_number = -1;
+static inline int nj_probe(void)
+{
+    if (probe_number < 0) probe_number = port_nj_probe();
+    return probe_number;
+}
+
 static int walk_apply(const PortGxWrite *w, unsigned count)
 {
     int keep = memo.valid && memo.writes == port_gx_material_writes, applied;
-    if (port_nj_probe() == 22) return 1; /* SOAL_NJ_PROBE=22: the walk's state not applied (a measuring aid) */
+    if (nj_probe() == 22) return 1; /* SOAL_NJ_PROBE=22: the walk's state not applied (a measuring aid) */
     applied = port_gx_apply(w, count);
     if (!applied) walk.not_applied++;
     memo.valid = keep;
@@ -667,26 +681,41 @@ void port_wg_write(const uint8_t *bytes, int count);
 unsigned port_gx_tlut_registers(unsigned id, unsigned name, PortGxRegister *out, unsigned n);
 static int native_on = -1;
 static uint32_t blend_epoch = ~0u, cull_epoch = ~0u;
+
+/* A material's values for the state a draw gets (nat_material_state), from its writes: the fields they set. */
+enum { F_TEVC = 1, F_TEVA = 2, F_COMPARE = 4, F_Z = 8, F_CHAN_COLOR = 16, F_CHAN_ALPHA = 32, F_MATERIAL = 64, F_AMBIENT = 128 };
+typedef struct NmFields {
+    uint32_t present; /* F_ bits */
+    uint32_t tevc, teva, alpha_compare, chan_color, chan_alpha, material, ambient;
+    uint8_t z_before;
+} NmFields;
+
 static struct {
-    PortGxWrite texture[8], material[64], blend, cull;
+    PortGxWrite texture_buf[8], material_buf[64], blend, cull;
+    const PortGxWrite *texture, *material; /* the kept writes: in the buffers above, or a memo's (below) */
     unsigned texture_n, material_n;
+    const NmFields *fields; /* the kept material's values when made once (a memo's), else NULL: from its writes */
+    NmFields fields_buf;
     int material_native; /* the last strip material is kept here (textured), not in the GX library */
     int material_stale;  /* `state` has not got `material`'s values yet (nat_material_state, when a state is sent) */
     int hold;            /* port_nm_strips is writing a draw with the state: GX_NATIVE_SYNC waits */
     NmState state, sent;
     uint32_t context;    /* the stream `sent` went into, ~0u for none */
     uint32_t syncs, states, draws, gx_draws;
-} nat = {.context = ~0u};
+} nat = {.texture = nat.texture_buf, .material = nat.material_buf, .context = ~0u};
 
 /* Whether the walk keeps its state now: the setting, the GX library as host code with its own regions, and a stream a
  * draw from a mesh can go into (the ring, or a display list only this program's framer reads). */
-static int nat_ready(void)
+static __attribute__((noinline)) void nat_setting(void)
 {
-    if (native_on < 0) {
-        native_on = port_setting_number("SOAL_NM_PICA", 0) != 0 && port_gx_setters_counted;
-        if (native_on) port_log("Ninja's strip state kept from the GX library (SOAL_NM_PICA)");
-    }
-    return native_on && port_gx_default_regions() && (port_gx_native_ready() || port_gx_list_natives());
+    native_on = port_setting_number("SOAL_NM_PICA", 0) != 0 && port_gx_setters_counted;
+    if (native_on) port_log("Ninja's strip state kept from the GX library (SOAL_NM_PICA)");
+}
+
+static inline int nat_ready(void)
+{
+    if (native_on < 0) nat_setting();
+    return native_on && port_gx_default_regions() && (port_gx_native_ready_now() || port_gx_list_natives());
 }
 
 static void walk_apply_kept(const PortGxWrite *w, uint32_t *epoch);
@@ -732,30 +761,52 @@ static void nat_log(void)
     nat.states = nat.draws = nat.gx_draws = nat.syncs = 0;
 }
 
+/* A material's values for the state, from its writes (the last write of each field counts). */
+static void fields_of(NmFields *f, const PortGxWrite *w, unsigned n)
+{
+    unsigned i;
+
+    f->present = 0;
+    for (i = 0; i < n; i++) {
+        const PortGxWrite *x = &w[i];
+        switch (x->kind) {
+        case PORT_GX_TEVC: if (x->reg == 0) f->tevc = x->value, f->present |= F_TEVC; break;
+        case PORT_GX_TEVA: if (x->reg == 0) f->teva = x->value & 0xFFFFF0, f->present |= F_TEVA; break;
+        case PORT_GX_BP: if (x->reg == 0xF3) f->alpha_compare = x->value, f->present |= F_COMPARE; break;
+        case PORT_GX_PECTRL: f->z_before = (uint8_t)(x->value >> 6 & 1), f->present |= F_Z; break;
+        case PORT_GX_XF:
+            if (x->reg == 0x0E) f->chan_color = x->value, f->present |= F_CHAN_COLOR;
+            else if (x->reg == 0x10) f->chan_alpha = x->value, f->present |= F_CHAN_ALPHA;
+            break;
+        case PORT_GX_MAT: f->material = x->value, f->present |= F_MATERIAL; break;
+        case PORT_GX_AMB: f->ambient = x->value, f->present |= F_AMBIENT; break;
+        default: break;
+        }
+    }
+}
+
 /* The kept material's values into the state a draw gets: only when one is sent, since most materials are replaced by
  * the next before any draw uses them (strips the pass skips, batches the screen shows nothing of). */
 static void nat_material_state(void)
 {
     NmState *s = &nat.state;
-    unsigned i;
+    const NmFields *f = nat.fields;
+    unsigned present;
 
     nat.material_stale = 0;
-    for (i = 0; i < nat.material_n; i++) {
-        const PortGxWrite *x = &nat.material[i];
-        switch (x->kind) {
-        case PORT_GX_TEVC: if (x->reg == 0) s->tevc = x->value; break;
-        case PORT_GX_TEVA: if (x->reg == 0) s->teva = x->value & 0xFFFFF0; break;
-        case PORT_GX_BP: if (x->reg == 0xF3) s->alpha_compare = x->value; break;
-        case PORT_GX_PECTRL: s->z_before = (uint8_t)(x->value >> 6 & 1); break;
-        case PORT_GX_XF:
-            if (x->reg == 0x0E) s->chan_color = x->value;
-            else if (x->reg == 0x10) s->chan_alpha = x->value;
-            break;
-        case PORT_GX_MAT: s->material = x->value; break;
-        case PORT_GX_AMB: s->ambient = x->value; break;
-        default: break;
-        }
+    if (!f) {
+        fields_of(&nat.fields_buf, nat.material, nat.material_n);
+        f = &nat.fields_buf;
     }
+    present = f->present;
+    if (present & F_TEVC) s->tevc = f->tevc;
+    if (present & F_TEVA) s->teva = f->teva;
+    if (present & F_COMPARE) s->alpha_compare = f->alpha_compare;
+    if (present & F_Z) s->z_before = f->z_before;
+    if (present & F_CHAN_COLOR) s->chan_color = f->chan_color;
+    if (present & F_CHAN_ALPHA) s->chan_alpha = f->chan_alpha;
+    if (present & F_MATERIAL) s->material = f->material;
+    if (present & F_AMBIENT) s->ambient = f->ambient;
 }
 
 _Static_assert(sizeof(NmState) % 4 == 0, "NmState is whole words");
@@ -781,7 +832,7 @@ static void nat_send(void)
         for (i = 0; i < sizeof s / 4; i++) d |= a[i] ^ b[i];
         if (!d) return;
     }
-    if (port_gx_native_ready()) {
+    if (port_gx_native_ready_now()) {
         to = port_gx_native_open(sizeof s);
         if (!to) {
             nat.context = ~0u;
@@ -842,20 +893,17 @@ static void pack_argb(const float *argb, uint8_t *to)
     to[2] = pack_color(argb[3]);
 }
 
-/* fn_8029D698: the chunk's colours (the diffuse one under Ninja's constant material: replaced by it, or added to
- * it), then set_blend. */
-static void walk_colours(int c, const uint8_t *p, uint8_t *dif, uint8_t *amb, uint8_t *spc)
+/* fn_8029D698's colours under Ninja's constant material (control flags 0x10 or 0x30): the diffuse one replaced by it,
+ * or added to it. Apart, so that the usual way does not pack the constant colour at every chunk (the compiler did). */
+static __attribute__((noinline)) void colours_constant(unsigned flags, uint32_t control, const uint8_t *p, uint8_t **to)
 {
-    unsigned flags = ((unsigned)c & 0xFF) - 0x10, i, k;
-    uint32_t control = be32(_nj_control_3d_flag_), bits;
-    uint8_t *to[3] = {dif, amb, spc};
-    float constant[4] = {0.0f, 0.0f, 0.0f, 0.0f}, sum[4];
+    uint8_t *dif = to[0];
+    float constant[4], sum[4];
+    unsigned i, k;
 
-    if (control & 0x30) { /* only these read it */
-        for (k = 0; k < 4; k++) {
-            bits = be32(_nj_constant_material_ + 4 * k);
-            memcpy(&constant[k], &bits, 4);
-        }
+    for (k = 0; k < 4; k++) {
+        uint32_t bits = be32(_nj_constant_material_ + 4 * k);
+        memcpy(&constant[k], &bits, 4);
     }
     for (i = 0; i < 3; i++) {
         if (flags & 1u << i) {
@@ -875,6 +923,31 @@ static void walk_colours(int c, const uint8_t *p, uint8_t *dif, uint8_t *amb, ui
                 sum[2] = (float)dif[1] * (1.0f / 256.0f) + constant[2];
                 sum[3] = (float)dif[2] * (1.0f / 256.0f) + constant[3];
                 pack_argb(sum, dif);
+            }
+        }
+    }
+}
+
+/* fn_8029D698: the chunk's colours (the diffuse one under Ninja's constant material: replaced by it, or added to
+ * it), then set_blend. */
+static void walk_colours(int c, const uint8_t *p, uint8_t *dif, uint8_t *amb, uint8_t *spc)
+{
+    unsigned flags = ((unsigned)c & 0xFF) - 0x10, i;
+    uint32_t control = be32(_nj_control_3d_flag_);
+    uint8_t *to[3] = {dif, amb, spc};
+
+    if (nj_probe() == 24 && nat_ready()) return; /* a measuring aid: colours and blend not computed */
+    if (control & 0x30) {
+        colours_constant(flags, control, p, to);
+    } else {
+        for (i = 0; i < 3; i++) {
+            if (flags & 1u << i) {
+                int a = (int16_t)be16(p), b = (int16_t)be16(p + 2);
+                p += 4;
+                to[i][3] = (uint8_t)b;
+                to[i][0] = (uint8_t)(b >> 8);
+                to[i][1] = (uint8_t)a;
+                to[i][2] = (uint8_t)(a >> 8);
             }
         }
     }
@@ -958,6 +1031,201 @@ static void map_set(unsigned map, const PortGxWrite *w, unsigned n, int applied)
     map_memo[map].loads = port_gx_texture_loads;
 }
 
+/* -- the walk's textures and materials remembered by their inputs (SOAL_NM_CHUNK_MEMO, default 1) -----------------
+ * With the walk's state kept from the GX library (SOAL_NM_PICA), a texture chunk's writes and the state's fields of map
+ * 0, and a strip material's writes and fields, are made once for each set of inputs they are made from, and taken from
+ * here after. A texture's inputs: the words of guest memory nj_texture reads (the texture's entry and memory, Ninja's
+ * LOD settings the game's callback has just stored, the palettes' addresses), the chunk's wrap bits and the index's
+ * filter bits. A material's: its arguments, the light table's channel controls and ambient scale, and Ninja's alpha
+ * compare settings, counted by port_nj_alpha_epoch (fn_8029CE6C and fn_8029CEA4 alone write them). A palette's
+ * register depends on the GX library's palette regions: made again at each use. The kept writes (nat.texture,
+ * nat.material, nat.fields) may point into these tables: a slot given to other inputs is first copied out of them. */
+typedef uint32_t __attribute__((may_alias)) GuestWord;
+extern uint32_t port_nj_alpha_epoch; /* ninja_native.c */
+#define TEXTURE_KEYS 16
+#define CHUNK_TEXTURES 256
+#define MATERIAL_KEYS 10
+#define CHUNK_MATERIALS 64
+enum { T_MODE0 = 1, T_MODE1 = 2, T_IMAGE0 = 4, T_IMAGE3 = 8 };
+static struct {
+    uint32_t key[TEXTURE_KEYS];
+    PortGxWrite w[8];
+    uint8_t n, ci, tlut_at, present; /* tlut_at: the last palette write, 0xFF for none; present: T_ bits */
+    uint32_t mode0, mode1, image0, image3;
+} chunk_textures[CHUNK_TEXTURES];
+static struct {
+    uint32_t key[MATERIAL_KEYS];
+    PortGxWrite w[24];
+    unsigned n;
+    NmFields f;
+} chunk_materials[CHUNK_MATERIALS];
+static int chunk_memo_on = -1;
+static uint32_t chunk_counts[4]; /* textures taken, made; materials taken, made */
+
+static int chunk_memo(void)
+{
+    if (chunk_memo_on < 0) {
+        chunk_memo_on = port_setting_number("SOAL_NM_CHUNK_MEMO", 1) != 0;
+        if (chunk_memo_on) port_log("Ninja walk: textures and materials remembered by their inputs (SOAL_NM_CHUNK_MEMO)");
+    }
+    return chunk_memo_on;
+}
+
+/* The texture writes `w` kept for map 0, with the state's fields of map 0 from them (as each texture chunk did). */
+static void texture_kept(const PortGxWrite *w, unsigned n, unsigned ci)
+{
+    NmState *s = &nat.state;
+    unsigned i;
+
+    nat.texture = w;
+    nat.texture_n = n;
+    s->tlut = 0;
+    s->ci = ci;
+    for (i = 0; i < n; i++) {
+        const PortGxWrite *x = &w[i];
+        if (x->kind == PORT_GX_BP) {
+            switch (x->reg) {
+            case 0x80: s->mode0 = x->value; break;
+            case 0x84: s->mode1 = x->value; break;
+            case 0x88: s->image0 = x->value; break;
+            case 0x94: s->image3 = x->value; break;
+            default: break;
+            }
+        } else if (x->kind == PORT_GX_TLUT) {
+            PortGxRegister r[1];
+            port_gx_tlut_registers(x->reg, x->value, r, 0);
+            s->tlut = r[0].value & 0xFFFFFF;
+        }
+    }
+    port_gx_native_pending |= NAT_TEXTURE;
+}
+
+/* walk_texture's texture object and writes for chunk word `c`, index `v`, the texture's entry `ref` and memory `mem`:
+ * kept for map 0 from the table (made there first if new). 0 when they cannot be (the setting off, more than 8 writes):
+ * the caller makes them. */
+static int chunk_texture(uint32_t c, uint32_t v, const uint8_t *ref, const uint8_t *mem)
+{
+    const GuestWord *body = (const GuestWord *)(const void *)(mem + 4);
+    const GuestWord *state = (const GuestWord *)(const void *)lbl_803457A8;
+    uint32_t key[TEXTURE_KEYS], d = 0, i;
+    NmState *s = &nat.state;
+    unsigned h;
+
+    if (!chunk_memo()) return 0;
+    key[0] = (uint32_t)(uintptr_t)ref;
+    key[1] = (uint32_t)(uintptr_t)mem;
+    key[2] = ((const GuestWord *)(const void *)ref)[2];            /* the palette's key (ref + 8) */
+    key[3] = body[0], key[4] = body[3], key[5] = body[4];         /* format; mipmap size and width; height */
+    key[6] = body[6], key[7] = body[7];                           /* flags, data */
+    key[8] = (c & 0xF000) | (v & 0xC000) >> 14;                   /* wrap, filter */
+    key[9] = state[1], key[10] = state[2], key[11] = state[5];    /* LOD: 0x06, 0x08, 0x0A; 0x14 */
+    key[12] = *(const GuestWord *)(const void *)lbl_80346A20, key[13] = *(const GuestWord *)(const void *)lbl_80346A24;
+    key[14] = *(const GuestWord *)(const void *)lbl_80346A28, key[15] = *(const GuestWord *)(const void *)lbl_80347F3C;
+    h = ((key[0] ^ key[1] >> 4) * 0x9E3779B1u ^ key[8] * 0x85EBCA6Bu) >> 24;
+    for (i = 0; i < TEXTURE_KEYS; i++) d |= chunk_textures[h].key[i] ^ key[i];
+    if (d || !chunk_textures[h].n) {
+        PortGxTexture t;
+        PortGxWrite w[8];
+        unsigned n;
+        const PortGxWrite *writes;
+        uint8_t present = 0, tlut_at = 0xFF;
+
+        nj_texture(&t, c, v);
+        writes = texture_writes(w, &t, &n);
+        if ((t.map & 7) != 0 || !n || n > 8) return 0;
+        if (nat.texture == chunk_textures[h].w) { /* the slot's writes are kept: out of it first */
+            memcpy(nat.texture_buf, chunk_textures[h].w, nat.texture_n * sizeof *nat.texture_buf);
+            nat.texture = nat.texture_buf;
+        }
+        memcpy(chunk_textures[h].key, key, sizeof key);
+        memcpy(chunk_textures[h].w, writes, n * sizeof *writes);
+        chunk_textures[h].n = (uint8_t)n;
+        chunk_textures[h].ci = (uint8_t)t.ci;
+        for (i = 0; i < n; i++) {
+            const PortGxWrite *x = &writes[i];
+            if (x->kind == PORT_GX_BP) {
+                switch (x->reg) {
+                case 0x80: chunk_textures[h].mode0 = x->value, present |= T_MODE0; break;
+                case 0x84: chunk_textures[h].mode1 = x->value, present |= T_MODE1; break;
+                case 0x88: chunk_textures[h].image0 = x->value, present |= T_IMAGE0; break;
+                case 0x94: chunk_textures[h].image3 = x->value, present |= T_IMAGE3; break;
+                default: break;
+                }
+            } else if (x->kind == PORT_GX_TLUT) {
+                tlut_at = (uint8_t)i;
+            }
+        }
+        chunk_textures[h].present = present;
+        chunk_textures[h].tlut_at = tlut_at;
+        chunk_counts[1]++;
+    } else {
+        chunk_counts[0]++;
+    }
+    nat.texture = chunk_textures[h].w;
+    nat.texture_n = chunk_textures[h].n;
+    s->ci = chunk_textures[h].ci;
+    if (chunk_textures[h].present & T_MODE0) s->mode0 = chunk_textures[h].mode0;
+    if (chunk_textures[h].present & T_MODE1) s->mode1 = chunk_textures[h].mode1;
+    if (chunk_textures[h].present & T_IMAGE0) s->image0 = chunk_textures[h].image0;
+    if (chunk_textures[h].present & T_IMAGE3) s->image3 = chunk_textures[h].image3;
+    s->tlut = 0;
+    if (chunk_textures[h].tlut_at != 0xFF) {
+        const PortGxWrite *x = &chunk_textures[h].w[chunk_textures[h].tlut_at];
+        PortGxRegister r[1];
+        port_gx_tlut_registers(x->reg, x->value, r, 0);
+        s->tlut = r[0].value & 0xFFFFFF;
+    }
+    port_gx_native_pending |= NAT_TEXTURE;
+    return 1;
+}
+
+/* walk_material's writes of a textured strip material (port_nj_material_writes' arguments) kept from the table, as
+ * material_take would keep them (made there first if new). 0 when they cannot be: the caller makes them. */
+static int chunk_material(int tex, int alpha, int ambient, uint32_t colors)
+{
+    const GuestWord *chan = (const GuestWord *)(const void *)(lbl_80344DE0 + 0x30C);
+    uint32_t key[MATERIAL_KEYS], d = 0, i;
+    unsigned h;
+
+    if (!chunk_memo()) return 0;
+    key[0] = colors;
+    key[1] = (uint32_t)(tex != 0) | (uint32_t)(alpha != 0) << 1 | (uint32_t)(ambient != 0) << 2 |
+             (uint32_t)(be16(lbl_803457A8 + 0x2A) == 1) << 3;
+    for (i = 0; i < 6; i++) key[2 + i] = chan[i];                           /* 0x30C-0x320 */
+    key[8] = *(const GuestWord *)(const void *)(lbl_80344DE0 + 0x33C);     /* the ambient scale */
+    key[9] = port_nj_alpha_epoch;
+    h = (colors * 0x9E3779B1u ^ key[1] * 0x85EBCA6Bu ^ key[2] ^ key[9] << 7) >> 26;
+    for (i = 0; i < MATERIAL_KEYS; i++) d |= chunk_materials[h].key[i] ^ key[i];
+    if (d || !chunk_materials[h].n) {
+        PortGxWrite w[64];
+        unsigned n = port_nj_material_writes(w, tex, alpha, ambient, colors);
+        if (!n || n > 24) return 0;
+        if (nat.material == chunk_materials[h].w) { /* the slot's writes are kept: out of it first */
+            memcpy(nat.material_buf, chunk_materials[h].w, nat.material_n * sizeof *nat.material_buf);
+            nat.material = nat.material_buf;
+        }
+        if (nat.fields == &chunk_materials[h].f) {
+            nat.fields_buf = chunk_materials[h].f;
+            nat.fields = &nat.fields_buf;
+        }
+        memcpy(chunk_materials[h].key, key, sizeof key);
+        memcpy(chunk_materials[h].w, w, n * sizeof *w);
+        chunk_materials[h].n = n;
+        fields_of(&chunk_materials[h].f, chunk_materials[h].w, n);
+        chunk_counts[3]++;
+    } else {
+        chunk_counts[2]++;
+    }
+    /* material_take's way for a textured one kept from the GX library */
+    nat.material = chunk_materials[h].w;
+    nat.material_n = chunk_materials[h].n;
+    nat.fields = &chunk_materials[h].f;
+    nat.material_stale = 1;
+    port_gx_native_pending |= NAT_MATERIAL;
+    nat.material_native = 1;
+    return 1;
+}
+
 /* fn_8029D0F4 */
 static void walk_texture(int c, int v)
 {
@@ -974,6 +1242,10 @@ static void walk_texture(int c, int v)
     PortGxWrite w[8];
 
     walk.textures++;
+    if (nj_probe() == 24 && nat.texture_n && nat_ready()) { /* a measuring aid: the texture not computed */
+        port_gx_native_pending |= NAT_TEXTURE;
+        return;
+    }
     bench_c = c, bench_v = v;
     if ((flags & 0x40000000) && be32(lbl_80346A2C)) { /* with its palette's load */
         fn_8029D0F4(c, (int16_t)v);
@@ -988,33 +1260,14 @@ static void walk_texture(int c, int v)
     f = filters[flags >> 31 ? (flags & 0x40000000 ? 0 : 1) : 2][filter >> 13];
     put_be16(state + 0x1A, f[0]);
     put_be16(state + 0x1C, f[1]);
+    if (nat_ready() && chunk_texture((uint32_t)c, (uint32_t)(uint16_t)v, ref, mem)) return; /* kept (above) */
     nj_texture(&t, (uint32_t)c, (uint16_t)v);
     {
-        unsigned n, i;
+        unsigned n;
         const PortGxWrite *writes = texture_writes(w, &t, &n);
         if ((t.map & 7) == 0 && n <= 8 && nat_ready()) { /* kept from the GX library (above) */
-            NmState *s = &nat.state;
-            memcpy(nat.texture, writes, n * sizeof *writes);
-            nat.texture_n = n;
-            s->tlut = 0;
-            s->ci = t.ci;
-            for (i = 0; i < n; i++) {
-                const PortGxWrite *x = &writes[i];
-                if (x->kind == PORT_GX_BP) {
-                    switch (x->reg) {
-                    case 0x80: s->mode0 = x->value; break;
-                    case 0x84: s->mode1 = x->value; break;
-                    case 0x88: s->image0 = x->value; break;
-                    case 0x94: s->image3 = x->value; break;
-                    default: break;
-                    }
-                } else if (x->kind == PORT_GX_TLUT) {
-                    PortGxRegister r[1];
-                    port_gx_tlut_registers(x->reg, x->value, r, 0);
-                    s->tlut = r[0].value & 0xFFFFFF;
-                }
-            }
-            port_gx_native_pending |= NAT_TEXTURE;
+            memcpy(nat.texture_buf, writes, n * sizeof *writes);
+            texture_kept(nat.texture_buf, n, t.ci);
             return;
         }
         if (map_kept(t.map & 7, writes, n)) return;
@@ -1080,9 +1333,19 @@ static void walk_material(int kind, unsigned n, int tex, int alpha, uint32_t amb
     int lights = be32(lbl_80344DE0) != 0, native = tex && nat_ready();
 
     walk.materials++;
+    if (nj_probe() == 24 && tex && nat.material_n && !lights && nat_ready()) { /* a measuring aid */
+        nat.material_native = 1;
+        port_gx_native_pending |= NAT_MATERIAL;
+        return;
+    }
+    if (native && !lights &&
+        chunk_material(tex, alpha, ambf != 0,
+                       (uint32_t)amb[0] << 24 | (uint32_t)amb[1] << 16 | (uint32_t)amb[2] << 8 | dif[3])) {
+        return;
+    }
     /* kept from the GX library: made where they are kept, unless Ninja's calls below may give the GX library the
      * material kept until now first */
-    if (native && !lights) w = nat.material;
+    if (native && !lights) w = nat.material_buf;
     count = port_nj_material_writes(w, tex, alpha, ambf != 0,
                                     (uint32_t)amb[0] << 24 | (uint32_t)amb[1] << 16 | (uint32_t)amb[2] << 8 | dif[3]);
     if (lights) { /* the light table changed: Ninja loads the lights (and sets the colours) */
@@ -1110,8 +1373,10 @@ static int material_take(const PortGxWrite *w, unsigned count, int tex, int nati
 {
     nat.material_native = 0;
     if (tex && native) { /* kept from the GX library (above); the state's values from it when one is sent */
-        if (!whole && nat.material_stale && w != nat.material) nat_material_state();
-        if (w != nat.material) memcpy(nat.material, w, count * sizeof *w);
+        if (!whole && nat.material_stale && w != nat.material_buf) nat_material_state();
+        if (w != nat.material_buf) memcpy(nat.material_buf, w, count * sizeof *w);
+        nat.material = nat.material_buf;
+        nat.fields = NULL;
         nat.material_n = count;
         nat.material_stale = 1;
         port_gx_native_pending |= NAT_MATERIAL;
@@ -1122,7 +1387,7 @@ static int material_take(const PortGxWrite *w, unsigned count, int tex, int nati
         walk.materials_kept++;
         return 1;
     }
-    if (port_nj_probe() == 22 || port_gx_apply(w, count)) {
+    if (nj_probe() == 22 || port_gx_apply(w, count)) {
         memo_set(w, count);
         return 2;
     }
@@ -1230,7 +1495,15 @@ int port_nm_walk(int16_t *list, int32_t n, void *data)
         walk.recording++;
     }
     {
-        int why = unwalkable(p, type);
+        /* the list's own answer, kept by the model's entry while its bytes are those it was converted from */
+        uint32_t *note = port_nm_walk_note(p);
+        int why;
+        if (note && (*note >> 31) && (*note >> 8 & 0xFF) == type) {
+            why = (int)(*note & 0xFF);
+        } else {
+            why = unwalkable(p, type);
+            if (note) *note = 0x80000000u | type << 8 | (unsigned)why;
+        }
         if (why) {
             walk.faithful++;
             walk.why[why]++;

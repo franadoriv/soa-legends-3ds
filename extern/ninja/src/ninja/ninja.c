@@ -176,6 +176,8 @@ static inline void VtxChunksR1a(u32* v, u8* base) {
  * transformed, but their effects on Ninja's globals are the same. */
 extern s32 port_nm_model(u32* vlist, s16* plist, f32* matrix, void* base, f32* scale, u32 type);
 extern void port_nm_model_end(void);
+/* fn_802954EC's work in host code (port/host/nj_motion.c, SOAL_NJ_MOTION): 1 when done there. */
+extern s32 port_nj_motion_node(NjObj* obj);
 /* A measuring aid (ninja_native.c, SOAL_NJ_PROBE): parts of the model drawing left out. */
 extern s32 port_nj_probe(void);
 #define NJ_PROBE(n) (port_nj_probe() == (n))
@@ -269,6 +271,7 @@ s32 fn_802873BC(NjModel* m) {
     void* base;
 #ifdef PORT_GUEST
     s32 native;
+    s32 probe;
 #endif
 
     if ((_nj_control_3d_flag_ & 0x100) && m->r > 0.0f) {
@@ -279,9 +282,10 @@ s32 fn_802873BC(NjModel* m) {
     v = m->vlist;
     base = lbl_80347EFC;
 #ifdef PORT_GUEST
-    if (NJ_PROBE(1)) return 0;
-    if (NJ_PROBE(2) && v) VtxChunksSkipped(v, base);
-    if (NJ_PROBE(2)) return 0;
+    probe = port_nj_probe(); /* asked once: a call each time cost more than the rest of these lines */
+    if (probe == 1) return 0;
+    if (probe == 2 && v) VtxChunksSkipped(v, base);
+    if (probe == 2) return 0;
     native = (v || m->plist) && port_nm_model(v, m->plist, lbl_80347EB4, base, &lbl_80347ED8, aramSize);
     if (native) {
         if (v) VtxChunksSkipped(v, base);
@@ -294,7 +298,7 @@ s32 fn_802873BC(NjModel* m) {
     }
     p = m->plist;
 #ifdef PORT_GUEST
-    if (NJ_PROBE(3)) p = 0;
+    if (probe == 3) p = 0;
 #endif
     if (p) {
         fn_8029C8A0();
@@ -3737,6 +3741,12 @@ void fn_802954EC(NjObj* obj) {
     f32 quat[4];
     s32 r;
     NJ_TIME(PORT_TIME_MOTION);
+#ifdef PORT_GUEST
+    if (port_nj_motion_node(obj)) { /* port/host/nj_motion.c: the same in host code */
+        NJ_TIME_END();
+        return;
+    }
+#endif
     r = fn_802951D4(obj, &pos.x, rot, &scale.x, quat);
     njTranslateEx(&pos);
     switch (r) {

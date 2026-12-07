@@ -311,7 +311,7 @@ strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, 
     array[2] = (uint8_t)(base >> 24), array[3] = (uint8_t)(base >> 16), array[4] = (uint8_t)(base >> 8);
     array[5] = (uint8_t)base;
     if (strip_sets_recorded < 0) strip_sets_recorded = port_setting_number("SOAL_NINJA_SETS_RECORDED", 1) != 0;
-    if (!port_gx_native_ready()) {
+    if (!port_gx_native_ready_now()) {
         /* Not straight to the drawing thread (a display list being recorded): the set as one draw whose
          * texture coordinates are found by index when it is executed, the stream's halfwords counted from
          * its first coordinate. */
@@ -384,6 +384,80 @@ const uint8_t *port_ninja_strip_set(uint32_t format, uint32_t strips, const uint
                                     uint32_t skip, int flip)
 {
     return strip_set(format, strips, p, v, skip, flip, 6);
+}
+
+/* fn_802A2F84's untextured strips when they are not drawn from a mesh: a slot is the position and the normal (24 bytes),
+ * and so is the draw's vertex (the vertex descriptor and format fn_802A2F84 sets, nothing by index); a vertex of the
+ * stream is its slot's number and `skip` halfwords. The strips from `p` that are drawn with one culling (all of them,
+ * or with `flip` those of the first one's sign: the caller has set its culling) as one draw, joined as strip_set joins
+ * them but each strip from an even place, so that every triangle has its vertices in the faithful order (a strip
+ * turned round instead, as strip_set does, changed the depths' rounding of an overlay drawn on the same faces, on x86);
+ * straight into the ring, into a display list being recorded or into the pipe (port_gx_draw_open picks the way). It
+ * was two guest GX calls a vertex. Returns the stream after them, port_ninja_strip_count their number and
+ * port_ninja_strip_result their vertices; NULL, with nothing drawn, for a draw too long. */
+static uint32_t strip_run_count;
+
+uint32_t port_ninja_strip_count(void)
+{
+    return strip_run_count;
+}
+
+static inline __attribute__((always_inline)) uint8_t *plain_vertex(uint8_t *out, const uint8_t *record, const uint8_t *v)
+{
+    const unaligned_word *q = (const unaligned_word *)(v + (int16_t)(record[0] << 8 | record[1]) * 24);
+    unaligned_word *to = (unaligned_word *)out;
+    to[0] = q[0], to[1] = q[1], to[2] = q[2], to[3] = q[3], to[4] = q[4], to[5] = q[5];
+    return out + 24;
+}
+
+const uint8_t *port_ninja_strip_run(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, uint32_t skip,
+                                    int flip)
+{
+    const uint32_t step = 2 * (1 + skip);
+    uint32_t count = 0, vertices = 0, k, n, number = 0;
+    const uint8_t *q = p, *last = NULL;
+    uint8_t *out;
+    int first_negative = 0;
+
+    for (k = 0; k < strips; k++) {
+        int length = (int16_t)(q[0] << 8 | q[1]);
+        int negative = length < 0;
+        if (negative) length = -length;
+        if (k == 0) first_negative = negative;
+        else if (flip && negative != first_negative) break;
+        if (!length) return NULL;
+        if (k) count += 2 + (count & 1); /* the join, then the strip from an even place */
+        count += (uint32_t)length;
+        vertices += (uint32_t)length;
+        q += 2 + (uint32_t)length * step;
+    }
+    if (!k || count > 0xFFFF) return NULL;
+    n = k;
+
+    __GXBeginState();
+    out = port_gx_draw_open(0x98 | format, count, count * 24);
+    q = p;
+    for (k = 0; k < n; k++) {
+        int length = (int16_t)(q[0] << 8 | q[1]), i;
+        const uint8_t *record = q + 2;
+        if (length < 0) length = -length;
+        if (k) { /* last, first (, first): the strip from an even place */
+            out = plain_vertex(out, last, v);
+            out = plain_vertex(out, record, v);
+            number += 2;
+            if (number & 1) out = plain_vertex(out, record, v), number++;
+        }
+        for (i = 0; i < length; i++) {
+            out = plain_vertex(out, record, v), number++;
+            last = record;
+            record += step;
+        }
+        q = record;
+    }
+    port_gx_draw_close();
+    strip_run_count = n;
+    strip_set_result = vertices;
+    return q;
 }
 
 /* fn_802A52C4's strips, of the same stream: a slot is the position, the normal and the colour (28 bytes), and so is

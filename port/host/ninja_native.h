@@ -206,6 +206,17 @@ extern int (*gfx_pica_native_state)(const NmBatch *batch, const float *matrices,
 uint8_t *port_gx_native_open(uint32_t bytes);
 void port_gx_native_close(uint32_t bytes);
 int port_gx_native_ready(void);
+/* The same, inline when the typed way is open (as it nearly always is): the walk asks it several times a chunk, and
+ * the call cost more than the test. (port_host.h has port_wg_quick.) */
+#ifdef PORT_HOST_H
+extern int port_gx_typed_open;
+extern uint8_t port_gx_typed_bytes[];
+static inline int port_gx_native_ready_now(void)
+{
+    if (port_gx_typed_open) return port_wg_quick.typed && port_wg_quick.at == port_gx_typed_bytes;
+    return port_gx_native_ready();
+}
+#endif
 
 /* Ninja's slot buffer was written for real from `dst`, `bytes` long (port_ninja_pairs and the others). */
 void port_nm_written(const uint8_t *dst, uint32_t bytes);
