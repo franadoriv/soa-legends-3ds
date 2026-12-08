@@ -6,14 +6,47 @@ wherever that aim needs it: it was written for the GameCube and is being reworke
 
 ![The title screen on a New 3DS](docs/console.jpg)
 
-![The title screen on a New 3DS, the top screen's own picture](docs/title-3ds.png)
+![The opening's title, where the port's "3DS" comes in under the logo](docs/intro-3ds.gif)<br>
+<sub>Actual title menu scene.</sub>
 
-The title screen on a New 3DS: a photo, and the top screen's own picture (400x240). The "3DS" under the logo is a
-picture of the port's own (`port/3ds/textures/`), laid over the game's texture when the program runs. The bottom
-screen shows a parchment of the port's own.
+The title screen on a New 3DS, and the end of the opening, where the port's "3DS" comes in under the logo with a
+flash and rays of light (and a sound of its own). The letters are a picture of the port's own (`port/3ds/textures/`)
+and the effect is the port's code (`port/3ds/intro_3ds.c`). The bottom screen shows a parchment of the port's own.
 
 **No game content is included**, but for the two pictures above. You need your own copy of the game. The build
 reads the executable and the game's files from your disc image, and the console reads them from its SD card.
+
+## Getting started
+You need:
+- a New Nintendo 3DS (the New 3DS XL and New 2DS XL are the same machine; tested on a New 3DS) with custom
+  firmware (Luma3DS) and FBI, and `sdmc:/3ds/dspfirm.cdc` on its SD card for sound (DSP1 writes it);
+- an image of your own disc of the game for the USA (`GEAE8P`), in any of the usual formats: ISO, GCM, RVZ, CISO,
+  WIA...;
+- Docker: Docker Desktop on Windows and macOS (started before the command), Docker or Podman on Linux.
+
+Then:
+1. Get this repository (`git clone https://github.com/franadoriv/soa-legends-3ds`, or Code, Download ZIP on GitHub)
+   and open a terminal in its folder.
+2. Make the installable title from your image, with one command:
+   ```
+   .\make-cia.cmd "D:\Games\Skies of Arcadia Legends (USA).rvz"    (Windows: PowerShell or cmd)
+   sh make-cia.sh ~/games/skies-of-arcadia-legends.rvz            (Linux and macOS)
+   ```
+   It writes `build/cia/soal.cia` (1.4 GB). The first time takes about four minutes on a 16-thread PC (the tools
+   are downloaded and the whole program built), later runs a minute or two.
+3. Copy `soal.cia` to the console's SD card (into `cias/`, for example), start FBI, open the SD card, pick the file
+   and choose "Install CIA".
+4. Start *Skies of Arcadia Legends* from the HOME Menu. Saves go to `sdmc:/3ds/soal/play.raw`; the 3D slider turns
+   stereo on; L, R and START together open the port's own menu (the resolution, the letters, the picture's width,
+   a frame counter).
+
+What the command does: it builds an image of the tools (`tools/docker/Dockerfile`: Ubuntu with clang 18 and
+devkitARM, about 2 GB) and runs `tools/3ds/make_cia.sh` in it, which checks your image (another release or a
+different executable is refused with a message), extracts the disc, splits its executable, builds the program and
+packs the title. The work is kept in a Docker volume of its own, `soal-3ds-work` (1.6 GB), so a later run, after a
+`git pull`, makes again only what changed; `docker volume rm soal-3ds-work` frees it. On a Mac with Apple silicon the
+tools run as x86-64 under emulation, more slowly. Neither the tools' image nor the repository holds any part of the
+game: the title is made from your disc on your computer.
 
 ## Status
 Work in progress. The game boots on a New 3DS and runs with its graphics, sound, buttons and memory card.
@@ -82,27 +115,8 @@ Known gaps: effects that copy the frame's depth or intensity into a texture get 
 | `port/3ds/` | the 3DS back end: system, GPU, sound, the vertex shader, the remote control server, the port's own pictures |
 | `tools/build/` | the build: `build_arm.py` (the 3DS program), `build.py`, `becc.py`, `clang_arm.py` |
 | `tools/3ds/` | putting the disc on the console, running and driving it: `run.py`, `remote.py`; the installable title: `cia.py` |
+| `make-cia.cmd`, `make-cia.sh`, `tools/docker/` | your disc image to the installable title, in one command |
 | `tools/profile/` | instruction counts of the same program under QEMU, to find what costs |
-
-## From your disc to the 3DS, in one command
-All it needs is Docker (Docker Desktop on Windows and macOS, Docker or Podman on Linux) and your own image of the
-game for the USA (`GEAE8P`), in any format decomp-toolkit reads: ISO, GCM, RVZ, CISO, WIA...
-
-```
-.\make-cia.cmd "D:\Games\Skies of Arcadia Legends (USA).rvz"    (Windows)
-./make-cia.sh ~/games/skies-of-arcadia-legends.rvz          (Linux and macOS)
-```
-
-The result is `build/cia/soal.cia` (1.4 GB): copy it to the console's SD card and install it with FBI (below). The
-image is checked first: another release or a different executable is refused with a message.
-
-The first run builds the tools' image (`tools/docker/Dockerfile`: Ubuntu with clang 18 and devkitARM, about 2 GB,
-two minutes or so), extracts the disc, splits its executable, builds the program and packs the title: about two
-minutes more on a 16-thread PC. The work is kept in a Docker volume of its own, `soal-3ds-work` (1.6 GB), so later
-runs, after a `git pull`, make again only what changed; `docker volume rm soal-3ds-work` frees it. On a Mac with Apple
-silicon the tools run as x86-64 under emulation, more slowly. Neither the tools' image nor the repository holds any
-part of the game: the title is made from your disc on your computer. `tools/3ds/make_cia.sh` is what runs in the
-container.
 
 ## Building by hand
 For working on the port. Requirements:
@@ -122,7 +136,7 @@ Steps:
    `build/arm-probe/3ds/`.
 
 ## Playing on a New 3DS
-`make-cia` (above), or after a build by hand `python tools/3ds/cia.py`, packs the program and your disc into one
+`make-cia` (Getting started), or after a build by hand `python tools/3ds/cia.py`, packs the program and your disc into one
 CIA file, `build/cia/soal.cia` (1.4 GB). Copy it to the console's SD card and install it with FBI: the game is then on
 the HOME Menu like any other, with an icon, an animated 3D banner and a banner tune made from your disc when
 the file is built. The console also needs `sdmc:/3ds/dspfirm.cdc` for sound (DSP1 writes it). Saves go to
