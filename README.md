@@ -20,7 +20,11 @@ You need:
   WIA...;
 - Docker: Docker Desktop on Windows and macOS, Docker or Podman on Linux. Docker Desktop is free for personal use:
   when it asks you to sign in, you can go on without an account (and skip its survey). On Windows it may install
-  WSL 2 and ask for a restart. Start it before the command.
+  WSL 2 and ask for a restart. Start it before the command. It needs the processor's hardware virtualization: if it
+  says that virtualization is disabled in firmware, turn on "Intel Virtualization Technology" (VT-x) or "SVM Mode"
+  (AMD-V) in the computer's UEFI or BIOS settings (on Windows: Settings, System, Recovery, Advanced startup, then
+  Troubleshoot, Advanced options, UEFI Firmware Settings) and start again; Task Manager's CPU page then says
+  "Virtualization: Enabled".
 
 Then:
 1. Get this repository (`git clone https://github.com/franadoriv/soa-legends-3ds`, or Code, Download ZIP on GitHub)
