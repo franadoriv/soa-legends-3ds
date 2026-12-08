@@ -37,8 +37,10 @@ Also there:
 - stereoscopic 3D with the 3D slider (`--set SOAL_STEREO=1`);
 - mipmaps and fog (the fog made per vertex, not per pixel);
 - the copies of the frame the change to a battle draws;
-- a debug menu over the top screen (L, R and START together) that holds the game while it is open, with a
-  counter of the frames a second shown in the corner;
+- letters of the port's own, drawn for the top screen's grid, so that the game's text reads sharp at 400x240;
+- the top screen's 800x240 mode, with the game's own letters or the port's;
+- a debug menu over the top screen (L, R and START together) that holds the game while it is open: the
+  resolution, the letters, the picture's width and a counter of the frames a second shown in the corner;
 - a picture of the port's own on the bottom screen, and pictures of the port's own laid over game textures or put
   in their place (`port/3ds/textures/`, `tools/3ds/texture.py`; those made from the game's art stay out of the
   repository).
@@ -79,7 +81,7 @@ Known gaps: effects that copy the frame's depth or intensity into a texture get 
 | `port/include/` | headers shared by the game and the port |
 | `port/3ds/` | the 3DS back end: system, GPU, sound, the vertex shader, the remote control server, the port's own pictures |
 | `tools/build/` | the build: `build_arm.py` (the 3DS program), `build.py`, `becc.py`, `clang_arm.py` |
-| `tools/3ds/` | putting the disc on the console, running and driving it: `run.py`, `remote.py` |
+| `tools/3ds/` | putting the disc on the console, running and driving it: `run.py`, `remote.py`; the installable title: `cia.py` |
 | `tools/profile/` | instruction counts of the same program under QEMU, to find what costs |
 
 ## Building
@@ -99,15 +101,24 @@ Steps:
 4. In WSL, run `python3 tools/build/build_arm.py --3ds`. This builds the 3DS program into
    `build/arm-probe/3ds/`.
 
-## Running on a New 3DS
-The console needs the Homebrew Launcher, ftpd (once, to copy the disc files) and the network.
+## Playing on a New 3DS
+After the build, `python tools/3ds/cia.py` packs the program and your disc into one CIA file,
+`build/cia/soal.cia` (1.4 GB). Copy it to the console's SD card and install it with FBI: the game is then on
+the HOME Menu like any other, with an icon, an animated 3D banner and a banner tune made from your disc when
+the file is built. The console also needs `sdmc:/3ds/dspfirm.cdc` for sound (DSP1 writes it). Saves go to
+`sdmc:/3ds/soal/play.raw`; the 3D slider turns stereo on; L+R+START opens the port's own menu (the resolution,
+the letters, the picture's width, a frame counter).
+
+## Running from the PC
+For development the program runs as a 3dsx, started over the network. The console needs the Homebrew
+Launcher, ftpd (once, to copy the disc files) and the network.
 ```
 python tools/3ds/run.py - --ftp CONSOLE_IP:5000 --all   # once: the disc's files to the SD card
 python tools/3ds/run.py CONSOLE_IP --live               # pack the program and start it with 3dslink
 python tools/3ds/remote.py CONSOLE_IP status            # then, from the PC: status, shot, press, log, send
 ```
-`tools/3ds/README.md` has the details: settings, the remote control commands, and restarting into a new
-build over the network.
+`tools/3ds/README.md` has the details: settings, the remote control commands, restarting into a new
+build over the network, and the CIA's options.
 
 ## Credits
 The decompilation this port is built from, and the libraries' sources, are described in

@@ -52,6 +52,16 @@ static int half;
  * screen's two buffers by display transfers of our own, and the buffers are swapped when the frame is done
  * (queue_finished). With the slider down, one picture, as without stereo. */
 static int stereo, eyes = 1, eye_flat, eye_at = -1, present_eyes;
+/* The top screen's 800-pixel mode (SOAL_WIDE=1 or the debug menu; needs SOAL_PICA_HALF=1 and SOAL_PICA_SPLIT; not on
+ * the Old 2DS): the target 800x240, the console's 640 columns drawn 1:1 across (FRAME_LEFT 80) and halved down, shown
+ * by a display transfer of our own into the top screen's buffer (which libctru makes 800 lines long for the second eye)
+ * with the screen in its wide mode (gfxSetWide, at the frame's end). Its lines are half as wide as in the 400-pixel
+ * mode, so the console's picture keeps its shape. Exclusive with stereo: a wide frame has one eye. Without stereo the
+ * target is made again at the frame that changes the mode (target_remake), so that the 400-pixel mode keeps the VRAM
+ * the larger one takes. `wide` changes only between frames. */
+static int wide, wide_able = 1, big, present_wide;
+static volatile int wide_wanted;
+static int shown_wide[4]; /* of the frames shown (shots) */
 static float stereo_pixels, stereo_depth, stereo_out, stereo_slider, eye_pixels;
 static int gpu_eye = -1; /* the eye whose viewport and scissor the GPU holds, -1 at a frame's start */
 static u32 eye_offset(int e);
@@ -100,10 +110,11 @@ static void eye_again(int first, u32 from)
 
 /* These read the global `half`: no function here may have a parameter or local of that name (gfx_gl_copy's copy
  * "halved" once was, and took the target for one of 800x480). */
-#define TARGET_WIDTH (half ? 400 : 800)
+#define TARGET_WIDTH (half ? (wide ? 800 : 400) : 800)
 #define TARGET_HEIGHT (half ? 240 : 480)
-#define FRAME_LEFT (half ? 40 : 80)
-#define PIXEL_SCALE (half ? 0.5f : 1.0f) /* the target's pixels in one of the console's */
+#define FRAME_LEFT (TARGET_WIDTH / 10)
+#define PIXEL_X (half && !wide ? 0.5f : 1.0f) /* the target's pixels in one of the console's, across */
+#define PIXEL_Y (half ? 0.5f : 1.0f)          /* and down */
 /* The frame's vertices: 116508 of them in 8 MB (65536 did not hold the heaviest frames of the attract demo).
  * The PICA's indices have 16 bits: the attribute buffer is bound at a window of 65536 vertices, moved on
  * when a batch would run past it (room_for). */
@@ -112,7 +123,7 @@ static void eye_again(int first, u32 from)
 #define COMMAND_BYTES (1u << 20)
 #define COMMAND_WORDS (COMMAND_BYTES / 4)
 #define COMMAND_LIMIT (COMMAND_WORDS * 9 / 10)
-#define MAX_FRAME_SPLITS (32 - 8 - stereo) /* clear, final list and display transfers also take queue entries */
+#define MAX_FRAME_SPLITS (32 - 8 - big) /* clear, final list and display transfers also take queue entries */
 /* One for each of gfx_tex.c's cache entries (its CACHE_SIZE), which own them. With fewer, a full table
  * left every texture met after that without one: parts of scenes drawn untextured. */
 #define TEXTURE_LIMIT 1024
@@ -187,8 +198,28 @@ static LightLock queue_finish_lock;
 static LightEvent frame_done;
 static int frame_pending;
 static int eyes_shown = 1; /* of the last frame shown: 2 with the right eye's buffer too */
+/* The opening's title (SOAL_INTRO_3DS, default 1; intro_3ds.c): the last frame that drew with its texture (512x512
+ * RGB5A3 whose bytes sum to C0DF7C8D), and for the frame made, the retraces since the first frame of the run that did
+ * (-1 when it did not); the frame passed to the drain with its eyes' shift. The letters' sound (SOAL_INTRO_3DS_SOUND,
+ * default 1) starts once a run, port_intro_sound_lead retraces before their flash (SOAL_INTRO_3DS_SOUND_LEAD). */
+static int intro_on = -1, intro_sound = -1;
+static uint32_t intro_frame, intro_start, intro_last, intro_sounded = ~0u;
+static int intro_seen, frame_intro = -1, pending_intro = -1;
+static float pending_eye_pixels;
+
+/* The letters are drawn by the CPU into the buffers before they are shown: up to tens of milliseconds a frame in stereo.
+ * The drain's callback runs on the GSP thread, on the game's core above the game's thread, which then fell behind and let
+ * the sound run dry; so a frame with them is finished by a thread of their own on the third core (intro_main), above the
+ * drawing thread, which waits for that frame anyway. 0 when there is none (no third core): the drain draws them. */
+static Thread intro_thread;
+static LightEvent intro_go;
+static gxCmdQueue_s *intro_queue;
+static volatile int intro_quit;
 
 void port_3ds_overlay(int eyes); /* screens_3ds.c: the frames a second, before the buffers are shown */
+void port_3ds_intro(int t, int eyes, float eye_pixels, int width); /* intro_3ds.c: the opening title's "3DS" */
+void port_intro_sound_start(void);
+extern int port_intro_at, port_intro_sound_lead;
 
 static C3D_RenderTarget *target;
 static DVLB_s *shader;
@@ -254,7 +285,7 @@ static u16 shot_columns, shot_rows;
 int gfx_pica_shot_ask(uint32_t retrace)
 {
     if (!shot_copy) {
-        shot_copy = malloc(400 * 240 * 4 * (stereo ? 2 : 1)); /* stereo: the right eye after the left */
+        shot_copy = malloc(400 * 240 * 4 * 2); /* stereo: the right eye after the left; wide: 800 lines */
         if (!shot_copy) return 0;
     }
     __atomic_store_n(&shot_taken, 0, __ATOMIC_RELEASE);
@@ -281,16 +312,17 @@ static void shot_take(void)
     if (!wanted || frames < 2) return;
     at = shown_at[(frames - 1) % 4];
     if ((int32_t)(at - wanted) < 0) return;
-    buffer = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &columns, &rows);
+    buffer = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    columns = 240, rows = shown_wide[(frames - 1) % 4] ? 800 : 400; /* the frame's mode, not the screen's now */
     {
         GSPGPU_FramebufferFormat format = gfxGetScreenFormat(GFX_TOP);
         size = (size_t)columns * rows * (format == GSP_RGBA8_OES ? 4 : format == GSP_BGR8_OES ? 3 : 2);
     }
-    if (!buffer || size > 400 * 240 * 4) return;
+    if (!buffer || size > 400 * 240 * 4 * (shown_eyes[(frames - 1) % 4] == 2 ? 1 : 2)) return;
     GSPGPU_InvalidateDataCache(buffer, size); /* the GPU wrote it, behind the CPU's cache */
     memcpy(shot_copy, buffer, size);
     if (shown_eyes[(frames - 1) % 4] == 2) { /* the right eye after the left */
-        u8 *right = gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, NULL, NULL);
+        u8 *right = buffer + size; /* the buffer's second half (libctru: half its size; wide mode answers the left) */
         GSPGPU_InvalidateDataCache(right, size);
         memcpy(shot_copy + size, right, size);
         size *= 2;
@@ -392,6 +424,18 @@ static void flush_buffers(void)
     }
 }
 
+/* The drained queue handed to citro3d (its swaps), and a frame armed by end_frame shown. Under queue_finish_lock. */
+static void queue_done(gxCmdQueue_s *queue)
+{
+    c3d_queue_finish(queue);
+    if (frame_pending) {
+        frame_pending = 0;
+        if (present_eyes) gfxScreenSwapBuffers(GFX_TOP, present_eyes == 2); /* stereo, wide: our own transfers */
+        present_eyes = 0, present_wide = 0;
+        LightEvent_Signal(&frame_done);
+    }
+}
+
 /* A drain can arrive before FrameEnd has armed the swap, or after another list was added. */
 static void queue_finished(gxCmdQueue_s *queue)
 {
@@ -399,17 +443,33 @@ static void queue_finished(gxCmdQueue_s *queue)
     if (queue->lastEntry == queue->numEntries) {
         if (frame_pending) { /* the frame's transfers are done, its buffers not yet shown */
             eyes_shown = present_eyes ? present_eyes : 1;
+            if (pending_intro >= 0 && intro_thread) { /* nothing is queued until frame_done: the queue waits */
+                intro_queue = queue;
+                LightEvent_Signal(&intro_go);
+                LightLock_Unlock(&queue_finish_lock);
+                return;
+            }
+            if (pending_intro >= 0) port_3ds_intro(pending_intro, eyes_shown, pending_eye_pixels, picture_width_wanted);
             port_3ds_overlay(eyes_shown);
         }
-        c3d_queue_finish(queue);
-        if (frame_pending) {
-            frame_pending = 0;
-            if (present_eyes) gfxScreenSwapBuffers(GFX_TOP, present_eyes == 2); /* stereo: our own transfers */
-            present_eyes = 0;
-            LightEvent_Signal(&frame_done);
-        }
+        queue_done(queue);
     }
     LightLock_Unlock(&queue_finish_lock);
+}
+
+/* The frames with the opening's "3DS" (intro_thread): drawn, then shown as the drain would. */
+static void intro_main(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        LightEvent_Wait(&intro_go);
+        if (intro_quit) break;
+        port_3ds_intro(pending_intro, eyes_shown, pending_eye_pixels, picture_width_wanted);
+        LightLock_Lock(&queue_finish_lock);
+        port_3ds_overlay(eyes_shown);
+        queue_done(intro_queue);
+        LightLock_Unlock(&queue_finish_lock);
+    }
 }
 
 /* The attributes of the frame's vertices (PicaVertex) and of a kept mesh's (KeptVertex, native_batch): the second
@@ -433,6 +493,9 @@ static void bind_window(void)
 }
 
 static void copy_check(void);
+static void mode_begin(void);
+static void screen_mode(void);
+static void make_tilt(void);
 
 /* The picture's width for the frame that begins (picture_width_wanted). */
 static void picture_begin(void)
@@ -441,7 +504,7 @@ static void picture_begin(void)
 
     if (width < 320) width = 320;
     if (width > 400) width = 400;
-    extra = (width - 320) / 2 * (half ? 1 : 2); /* target columns each side */
+    extra = (width - 320) / 2 * (TARGET_WIDTH / 400); /* target columns each side */
     if (picture_side != FRAME_LEFT - extra) gfx.state_changed = 1;
     picture_side = FRAME_LEFT - extra;
     span_stretch = (float)(TARGET_WIDTH - 2 * picture_side) / (float)(TARGET_WIDTH - 2 * FRAME_LEFT);
@@ -463,6 +526,19 @@ void gfx_pica_picture_width(int width)
 int gfx_pica_picture_width_now(void)
 {
     return picture_width_wanted;
+}
+
+/* The debug menu's (live_3ds.c) and SOAL_WIDE's: the top screen's 800-pixel mode, from the drawing thread's next frame.
+ * Returns the mode now asked for: 0 where there is none (the Old 2DS, SOAL_PICA_HALF=0, SOAL_PICA_SPLIT=0). */
+int gfx_pica_wide(int on)
+{
+    wide_wanted = on && wide_able;
+    return wide_wanted;
+}
+
+int gfx_pica_wide_now(void)
+{
+    return wide_wanted;
 }
 
 /* The scissor's columns left out on each side for the draws that follow (stereo: eye_go writes it with the eye's). */
@@ -602,6 +678,7 @@ static void begin_frame(void)
      * screen's next refresh (C3D_FRAME_SYNCDRAW): the retraces keep the time (live_3ds.c). */
     port_time_push(PORT_TIME_GPU_WAIT);
     if (split_bytes && frames) LightEvent_Wait(&frame_done);
+    mode_begin();
     C3D_FrameBegin(0);
     port_time_pop();
     if (frames) port_count(PORT_COUNT_GPU_US, C3D_GetDrawingTime() * 1000.0f); /* the last frame's, now done */
@@ -616,7 +693,12 @@ static void begin_frame(void)
     /* Only the picture's columns (in the target's own orientation, rows; the console's 640 are 80 to 720 of the 800);
      * after C3D_FrameDrawOn, whose viewport turns the scissor off. */
     C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, picture_side, TARGET_HEIGHT, TARGET_WIDTH - picture_side);
-    if (stereo) {
+    if (stereo && wide) { /* one picture, the target's whole */
+        eyes = 1;
+        eye_pixels = 0.0f;
+        gpu_eye = -1;
+        eye_go(-1);
+    } else if (stereo) {
         float slider = stereo_slider >= 0.0f ? stereo_slider : osGet3DSliderState();
         eyes = slider > 0.0f ? 2 : 1;
         eye_pixels = slider * stereo_pixels;
@@ -660,18 +742,22 @@ static float end_frame(void)
         LightLock_Lock(&queue_finish_lock);
         LightEvent_Clear(&frame_done);
         frame_pending = 1;
+        pending_intro = frame_intro;
+        pending_eye_pixels = stereo && eyes == 2 ? eye_pixels : 0.0f;
     }
-    if (stereo) { /* the frame's last list, then each eye into its buffer; armed above, so the drain swaps them */
+    screen_mode(); /* the last frame is shown (begin_frame waited for it): the mode this one is shown in */
+    if (big) { /* the frame's last list, then each eye into its buffer; armed above, so the drain swaps them */
         u32 dim = GX_BUFFER_DIM(TARGET_HEIGHT, TARGET_WIDTH);
         u32 *color = (u32 *)target->frameBuf.colorBuf;
         C3D_FrameSplit(GX_CMDLIST_FLUSH);
-        GX_DisplayTransfer(color + eye_offset(0), dim, (u32 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), dim,
-                           TRANSFER_FLAGS);
+        GX_DisplayTransfer(color + (wide ? 0 : eye_offset(0)), dim,
+                           (u32 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), dim, TRANSFER_FLAGS);
         if (eyes == 2) {
             u32 *right = (u32 *)gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, NULL, NULL);
             GX_DisplayTransfer(color + eye_offset(1), dim, right, dim, TRANSFER_FLAGS);
         }
         present_eyes = eyes;
+        present_wide = wide;
     }
     C3D_FrameEnd(heap_flush ? 0 : GX_CMDLIST_FLUSH);
     if (split_bytes) LightLock_Unlock(&queue_finish_lock);
@@ -682,14 +768,14 @@ static float end_frame(void)
 /* The console's clip space to the target's: the viewport (pixels = scale * clip + offset * w, depth in
  * 2^24ths), then the tilted orthographic projection over the target (halved with SOAL_PICA_HALF). */
 static uint32_t projection_stamp;
-static float projection_input[7];
+static float projection_input[8];
 static int projection_flip = -1;
 
 /* `stretch`: the console's columns spread across that many times the width of its 4:3 picture, about the middle. */
 static void set_projection(float sx, float sy, float ox, float oy, float sz, float oz, float stretch)
 {
-    const float input[7] = {sx, sy, ox, oy, sz, oz, stretch};
-    const float kx = PIXEL_SCALE * stretch, cx = (float)TARGET_WIDTH * 0.5f - 320.0f * kx; /* target x = kx x + cx */
+    const float input[8] = {sx, sy, ox, oy, sz, oz, stretch, (float)wide};
+    const float kx = PIXEL_X * stretch, cx = (float)TARGET_WIDTH * 0.5f - 320.0f * kx; /* target x = kx x + cx */
     C3D_Mtx m;
     int i;
 
@@ -701,8 +787,8 @@ static void set_projection(float sx, float sy, float ox, float oy, float sz, flo
     for (i = 0; i < 2; i++) {
         const C3D_FVec *row = &tilt.r[i];
         m.r[i].x = row->x * sx * kx;
-        m.r[i].y = row->y * sy * PIXEL_SCALE;
-        m.r[i].w = row->x * (ox * kx + cx) + row->y * oy * PIXEL_SCALE + row->w;
+        m.r[i].y = row->y * sy * PIXEL_Y;
+        m.r[i].w = row->x * (ox * kx + cx) + row->y * oy * PIXEL_Y + row->w;
     }
     /* The PICA keeps 0 >= z >= -w and takes depth = -z / w (C3D_DepthMap below). */
     m.r[2].z = -sz / DEPTH_UNITS;
@@ -748,9 +834,9 @@ static void eye_go(int e)
             float k = 0.0f;
             int i, r;
             stamp = projection_stamp, type = now_type, flat = eye_flat, pixels = eye_pixels;
-            /* a pixel of the target is 1 / (sx * PIXEL_SCALE) of the console's clip x at w = 1 */
+            /* a pixel of the target is 1 / (sx * PIXEL_X) of the console's clip x at w = 1 */
             if (!type && !flat && projection_input[0] != 0.0f) {
-                k = eye_pixels / (fabsf(projection_input[0]) * PIXEL_SCALE);
+                k = eye_pixels / (fabsf(projection_input[0]) * PIXEL_X);
             }
             for (i = 0; i < 2; i++) {
                 for (r = 0; r < 2; r++) shift[i][r] = (i ? k : -k) * projection.r[r].x; /* rows 2 and 3 have no x */
@@ -897,7 +983,7 @@ static int free_oldest_texture(void)
 static int vram_copy_room(void)
 {
     return in_frame && vram_copies < VRAM_COPIES &&
-           c3d_queue->numEntries + 1u + (MAX_FRAME_SPLITS - splits) + 3u + (unsigned)stereo <= c3d_queue->maxEntries;
+           c3d_queue->numEntries + 1u + (MAX_FRAME_SPLITS - splits) + 3u + (unsigned)big <= c3d_queue->maxEntries;
 }
 
 /* Gives up the VRAM texture drawn longest ago, not in the last VRAM_IDLE_FRAMES; 0 when there is none. */
@@ -946,6 +1032,81 @@ static void vram_move(PicaTexture *p)
     retired_textures = old;
     p->tex = moved;
     p->upload = ++texture_upload; /* the units bind it again */
+}
+
+/* The screen's mode for the frame being ended: wide, 3D (stereo: an eye or two), or plain. Read at the frame's swap
+ * (queue_finished, citro3d's), which for the last frame is done. */
+static void screen_mode(void)
+{
+    static int set = -1;
+    int mode = wide ? 2 : stereo;
+    if (mode == set) return;
+    set = mode;
+    if (wide) gfxSetWide(true);
+    else gfxSet3D(stereo != 0);
+}
+
+/* Gives up the VRAM texture drawn longest ago, however recently (between frames: the GPU idle); 0 when there is none. */
+static int vram_give_up_any(void)
+{
+    int i, oldest = -1;
+
+    for (i = 0; i < texture_count; i++) {
+        const PicaTexture *p = &textures[i];
+        if (!p->ready || !in_vram(p->tex.data)) continue;
+        if (oldest < 0 || p->frame < textures[oldest].frame) oldest = i;
+    }
+    if (oldest < 0) return 0;
+    vram_stats.given_up++;
+    C3D_TexDelete(&textures[oldest].tex);
+    textures[oldest].ready = 0;
+    return 1;
+}
+
+static C3D_RenderTarget *target_make(int lines)
+{
+    C3D_RenderTarget *made;
+    C3D_DEPTHTYPE depth;
+    depth.__i = GPU_RB_DEPTH24_STENCIL8; /* as gfx_gl_start */
+    while (!(made = C3D_RenderTargetCreate(TARGET_HEIGHT, lines, GPU_RB_RGBA8, depth)) && vram_give_up_any()) {}
+    return made;
+}
+
+/* Without stereo, the target made again between frames (the GPU idle): 800 lines for the wide mode, else 400, the
+ * textures in VRAM given up while it does not fit. 1 when made at that size; else the other again, 0. */
+static int target_remake(int to_wide)
+{
+    int made = 1;
+
+    C3D_RenderTargetDelete(target); /* citro3d waits for its queue and stops it: begin_frame runs it again */
+    target = target_make(to_wide ? 800 : 400);
+    if (!target) {
+        made = 0;
+        target = target_make(to_wide ? 400 : 800);
+        if (!target) svcBreak(USERBREAK_PANIC); /* the size it had before no longer fits: cannot happen */
+        to_wide = !to_wide;
+    }
+    if (!to_wide) C3D_RenderTargetSetOutput(target, GFX_TOP, GFX_LEFT, TRANSFER_FLAGS); /* citro3d shows it */
+    return made;
+}
+
+/* Between frames: the mode the debug menu or the setting asks for (gfx_pica_wide). */
+static void mode_begin(void)
+{
+    int now = wide_able && wide_wanted;
+
+    if (now == wide) return;
+    if (!stereo && !target_remake(now)) {
+        port_log("PICA: frame %lu: no room in VRAM for the %d-pixel target: kept at %d", (unsigned long)frames,
+                 now ? 800 : 400, now ? 400 : 800);
+        wide_wanted = now = wide;
+        if (now == wide) return;
+    }
+    wide = now;
+    big = stereo || wide;
+    make_tilt();
+    gfx.state_changed = 1;
+    port_log("PICA: frame %lu: the top screen %d pixels wide", (unsigned long)frames, wide ? 800 : 400);
 }
 
 /* A texture's storage: in VRAM when it fits and a copy can still go in this frame's queue, else in linear memory
@@ -1764,6 +1925,7 @@ static unsigned wanted_levels(const GfxBinding *b)
 typedef struct ScreenCopy {
     uint32_t address, serial, frame;
     int left, top, step; /* the console's pixels copied: from left, top, every step-th */
+    int wide;            /* made in the 800-pixel mode: drawn only in that mode */
 } ScreenCopy;
 static ScreenCopy screen_copy;
 
@@ -1788,7 +1950,9 @@ static const ScreenCopy *screen_copy_of(const GfxTexture *t)
     uint8_t stamp[32];
     const uint8_t *at;
 
-    if (!screen_copy.serial || t->address != screen_copy.address || frames - screen_copy.frame > 600) return NULL;
+    if (!screen_copy.serial || t->address != screen_copy.address || frames - screen_copy.frame > 600 ||
+        screen_copy.wide != wide)
+        return NULL;
     at = gfx_ram(t->address, 32);
     copy_stamp(screen_copy.serial, stamp);
     if (!at || memcmp(at, stamp, 32) != 0) return NULL;
@@ -1797,19 +1961,20 @@ static const ScreenCopy *screen_copy_of(const GfxTexture *t)
 }
 
 /* The game's texel (s scale[0], t scale[1]) is the console's pixel (left + step x, top + step y); that is the target's
- * column FRAME_LEFT + PIXEL_SCALE x' across the screen and row PIXEL_SCALE y' down it, which the turned target keeps as
+ * column FRAME_LEFT + PIXEL_X x' across the screen and row PIXEL_Y y' down it, which the turned target keeps as
  * the copy's row X (from its memory's start: t' = 1 - X / height) and its column TARGET_HEIGHT - Y (s' = column / width;
  * a line of the screen's buffer goes from the bottom up). */
 static void screen_map(Unit *n, const ScreenCopy *c, const float scale[2])
 {
-    float w = (float)screen_texture.width, h = (float)screen_texture.height, k = PIXEL_SCALE * (float)c->step;
+    float w = (float)screen_texture.width, h = (float)screen_texture.height;
+    float kx = PIXEL_X * (float)c->step, ky = PIXEL_Y * (float)c->step;
 
     n->st[0][0] = 0.0f;
-    n->st[0][1] = -k * scale[1] / w;
-    n->st[0][2] = ((float)TARGET_HEIGHT - PIXEL_SCALE * (float)c->top) / w;
-    n->st[1][0] = -k * scale[0] / h;
+    n->st[0][1] = -ky * scale[1] / w;
+    n->st[0][2] = ((float)TARGET_HEIGHT - PIXEL_Y * (float)c->top) / w;
+    n->st[1][0] = -kx * scale[0] / h;
     n->st[1][1] = 0.0f;
-    n->st[1][2] = 1.0f - ((float)FRAME_LEFT + PIXEL_SCALE * (float)c->left) / h;
+    n->st[1][2] = 1.0f - ((float)FRAME_LEFT + PIXEL_X * (float)c->left) / h;
 }
 
 /* A unit's coordinates scaled by k about s (span_extend): a stretched draw shows them at the console's scale. */
@@ -1847,6 +2012,9 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
         if (u < unit_count || unit_count == UNITS) continue;
         copy = screen_copy_of(binding->texture);
         p = copy ? &screen_texture : texture_for(binding->texture, wanted_levels(binding));
+        if (!copy && intro_on > 0 && binding->texture->format == 5 && binding->texture->width == 512 &&
+            binding->texture->height == 512 && binding->texture->sum == 0xC0DF7C8Du)
+            intro_frame = frames;
         if (!p) {
             unit_retry = 1;
             continue;
@@ -4108,6 +4276,14 @@ int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsi
     if (!copies_on || from_depth || intensity || format < 4 || format > 6) return 0; /* 565, 5A3, RGBA8 */
     if (copy_check_on < 0) copy_check_on = (int)port_setting_number("SOAL_PICA_COPY_CHECK", 0);
     if (!in_frame) begin_frame();
+    if (screen_texture.ready && screen_texture.height != h) { /* the mode changed: freed when the frame is done */
+        RetiredTexture *old = malloc(sizeof *old);
+        if (!old) return 0;
+        old->tex = screen_texture.tex;
+        old->next = retired_textures;
+        retired_textures = old;
+        screen_texture.ready = 0;
+    }
     if (!screen_texture.ready) {
         if (!texture_make(&screen_texture.tex, w, h, GPU_RGBA8, 1, false)) {
             copy_stats.refused++;
@@ -4119,7 +4295,7 @@ int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsi
     }
     /* the split and the copy, with room kept as vram_copy_room keeps it */
     if (splits + 1 >= MAX_FRAME_SPLITS ||
-        c3d_queue->numEntries + 2u + (MAX_FRAME_SPLITS - splits) + 3u + (unsigned)stereo +
+        c3d_queue->numEntries + 2u + (MAX_FRAME_SPLITS - splits) + 3u + (unsigned)big +
                 (copy_check_on > 1 && copy_check_on < 100 ? (unsigned)copy_check_on - 1u : 0u) > c3d_queue->maxEntries) {
         copy_stats.refused++;
         if (copy_check_on) port_log("PICA: copy refused: splits %u, queue %u of %u", splits, c3d_queue->numEntries,
@@ -4131,7 +4307,7 @@ int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsi
     GPUCMD_AddWrite(GPUREG_FRAMEBUFFER_FLUSH, 1); /* the GPU's pixel cache into the target's memory first */
     C3D_FrameSplit(GX_CMDLIST_FLUSH);
     if (++splits == MAX_FRAME_SPLITS) split_at = UINT32_MAX;
-    color = (u32 *)target->frameBuf.colorBuf + (stereo ? eye_offset(0) : 0);
+    color = (u32 *)target->frameBuf.colorBuf + (stereo && !wide ? eye_offset(0) : 0);
     if (copy_check_on) { /* a measuring aid: the texture filled with a pattern, looked at when the frame is done */
         memset(screen_texture.tex.data, 0xA5, texture_bytes(&screen_texture.tex));
         GSPGPU_FlushDataCache(screen_texture.tex.data, texture_bytes(&screen_texture.tex));
@@ -4153,6 +4329,7 @@ int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsi
     screen_copy.serial++;
     screen_copy.frame = frames;
     screen_copy.left = left, screen_copy.top = top, screen_copy.step = halved ? 2 : 1;
+    screen_copy.wide = wide;
     at = gfx_ram(address, 32);
     if (at) copy_stamp(screen_copy.serial, at);
     copy_stats.made++;
@@ -4176,7 +4353,22 @@ void gfx_gl_present(int left, int top, int width, int height)
     port_time_push(PORT_TIME_PRESENT);
     gfx_gl_flush();
     shown_at[frames % 4] = gfx_frame_made_at();
+    frame_intro = -1;
+    if (intro_on > 0 && intro_frame == frames) { /* a gap of half a second begins another run of the title */
+        uint32_t made = shown_at[frames % 4];
+        if (!intro_seen || made - intro_last > 30) intro_start = made;
+        intro_seen = 1, intro_last = made;
+        frame_intro = (int)(made - intro_start);
+        if (intro_sound > 0 && intro_sounded != intro_start && frame_intro >= port_intro_at - port_intro_sound_lead &&
+            frame_intro < port_intro_at + 30) {
+            intro_sounded = intro_start;
+            port_intro_sound_start();
+            port_log("intro: the \"3DS\" sound from the frame of retrace %lu (the title's glow at %lu)",
+                     (unsigned long)made, (unsigned long)intro_start);
+        }
+    }
     shown_eyes[frames % 4] = eyes;
+    shown_wide[frames % 4] = wide;
     usage = end_frame();
     port_count(PORT_COUNT_CMDBUF, usage * 1000.0f);
     port_count(PORT_COUNT_SPLITS, splits);
@@ -4264,6 +4456,13 @@ void gfx_pica_close(void)
         end_frame();
     }
     if (split_bytes && frames) LightEvent_Wait(&frame_done);
+    if (intro_thread) {
+        intro_quit = 1;
+        LightEvent_Signal(&intro_go);
+        threadJoin(intro_thread, U64_MAX);
+        threadFree(intro_thread);
+        intro_thread = NULL;
+    }
     C3D_Fini();
     meshes_free_all();
     if (vertices) linearFree(vertices);
@@ -4307,10 +4506,22 @@ int gfx_gl_start(void)
     half = port_setting_number("SOAL_PICA_HALF", 1) != 0;
     stereo = port_setting_number("SOAL_STEREO", 0) != 0;
     mips_on = port_setting_number("SOAL_PICA_MIPS", 1) != 0;
+    intro_on = port_setting_number("SOAL_INTRO_3DS", 1) != 0;
+    port_intro_at = (int)port_setting_number("SOAL_INTRO_3DS_AT", port_intro_at);
+    intro_sound = port_setting_number("SOAL_INTRO_3DS_SOUND", 1) != 0;
+    port_intro_sound_lead = (int)port_setting_number("SOAL_INTRO_3DS_SOUND_LEAD", port_intro_sound_lead);
     if (stereo && (!half || !split_bytes)) {
         port_log("PICA: stereo needs SOAL_PICA_HALF=1 and SOAL_PICA_SPLIT: off");
         stereo = 0;
     }
+    wide_able = half && split_bytes;
+    if (wide_able && R_SUCCEEDED(cfguInit())) { /* the Old 2DS has no 800-pixel mode */
+        u8 model = 0;
+        if (R_SUCCEEDED(CFGU_GetSystemModel(&model)) && model == CFG_MODEL_2DS) wide_able = 0;
+        cfguExit();
+    }
+    wide_wanted = wide_able && port_setting_number("SOAL_WIDE", 0) != 0;
+    big = stereo;
     stereo_pixels = (float)port_setting_number("SOAL_STEREO_PIXELS", 6);
     stereo_depth = (float)port_setting_number("SOAL_STEREO_DEPTH", 40);
     stereo_out = (float)port_setting_number("SOAL_STEREO_OUT", 100) / 100.0f;
@@ -4331,6 +4542,14 @@ int gfx_gl_start(void)
         LightEvent_Init(&frame_done, RESET_STICKY);
         c3d_queue_finish = c3d_queue->callback;
         c3d_queue->callback = queue_finished;
+        if (!intro_thread) {
+            s32 priority = 0x30;
+            svcGetThreadPriority(&priority, CUR_THREAD_HANDLE); /* the drawing thread's */
+            LightEvent_Init(&intro_go, RESET_ONESHOT);
+            intro_quit = 0;
+            intro_thread = threadCreate(intro_main, NULL, 0x8000, priority > 0x18 ? priority - 1 : priority, 2, false);
+            if (!intro_thread) port_log("PICA: no thread on the third core for the opening's letters: the drain draws them");
+        }
     }
     /* The target is given in the screen buffer's orientation: 480 across, 800 down. C3D_DEPTHTYPE is a
      * transparent union of an int and an enum, which clang does not take as one with short enums; a

@@ -114,11 +114,35 @@ were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha
 
 L, R and START together open the debug menu, a panel over the top screen's last picture darkened: the game waits
 while it is open (its retraces stop, the sound is paused) and goes on where it was when B, or L, R and START again,
-closes it. Up and down pick an item, left and right (or A) change it: the picture's width (by 10 pixels) and the
-counter of frames a second. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
+closes it. Up and down pick an item, left and right (or A) change it: the top screen's resolution, the letters, the
+picture's width (by 10 pixels) and the counter of frames a second. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
 screen showed in the last second, in its top left corner; the game's full speed is 30. While the menu is open the game
 gets no buttons, and none after until every button is let go; `remote.py press L+R+START` opens it from the PC (presses
 from the PC count the retraces the menu waits too). The menu's foot shows the remote server's address.
+
+The resolution is 400x240 (the default) or the top screen's 800x240 mode (`SOAL_WIDE=1` starts in it; not on the Old
+2DS, and not with stereo: a frame in that mode has one eye). The console's picture is drawn 1:1 across and halved down,
+and the screen's pixels are then half as wide, so the picture keeps its shape: the 2D, the game's letters above all,
+come out sharper, for about the GPU work of stereo. Without stereo the target is made again when the mode changes, so
+that the 400-pixel mode keeps the VRAM the larger target takes for textures. The letters are the port's own (the
+default on the 3DS, `SOAL_FONT=1`; `port/host/font_port.c`) or the game's (`SOAL_FONT=0`). The game draws its ASCII
+letters on a grid of 12x24 of the console's pixels, which the 400-pixel mode halves to 6x12: the game's letters, whose
+upright strokes are one of the console's pixels wide, come out blurred there. The port's are drawn for that grid,
+one pixel to a texel, without filtering, and look the same in the 800-pixel mode (two columns to a texel); the game's
+other signs (Japanese brackets, symbols) stay its own.
+
+In the opening, a quarter of a second after the title has come in and settled from its white glow, the port's "3DS"
+(`port/3ds/textures/title-3ds.png`, the letters the title screen shows) comes in under the ribbon's tail the same way:
+the screen flashes, the letters appear as a white glow grown large with cyan rays behind them, shrink into place and
+settle into their colours; in stereo they come out of the screen and settle as far out as the title stands. They fade
+with the title over the flag that comes up behind it. A sound of their own comes with them, mixed into the game's on its
+way to the speakers (`live_3ds.c`): a swell, a low hit with a crash at the flash, then a chime and twinkles.
+`SOAL_INTRO_3DS_SOUND=0` (default 1) leaves it out; `SOAL_INTRO_3DS_SOUND_LEAD` (default 15) starts it that many
+retraces before the flash, so that its hit, after the swell and the sound's way to the speakers, comes with it. The
+program knows the title by its texture and keeps the game's time from the first frame drawn with it; the CPU draws the
+letters into the top screen's buffers before each frame is shown (`port/3ds/intro_3ds.c`), on a thread of their own on
+the third core, so that the game's thread and the sound go on meanwhile. `SOAL_INTRO_3DS=0` (default 1) leaves them out; `SOAL_INTRO_3DS_AT` (default 110) is when
+they come, in retraces after the title's glow begins.
 
 The bottom screen shows one picture and nothing else: `build/art/bottom.png` when that file exists, else
 `port/3ds/bottom.png` (320x240; build_arm.py makes it the program's data). Pictures made from the game's own art go in
@@ -143,6 +167,34 @@ own bytes again where the cache's quick check does not look). Two kinds:
 (the log names each picture's first uses). The PC build reads a folder given by `SOAL_TEXTURES=FOLDER` (none by
 default).
 
+## Install it as a title (CIA)
+```
+python tools/3ds/cia.py                                  # build/cia/soal.cia: the program and the whole disc, 1.4 GB
+python tools/3ds/cia.py --sd-disc sdmc:/3ds/soal/disc    # build/cia/soal-sd.cia, 5 MB: the disc read from the SD card
+python tools/3ds/remote.py CONSOLE_IP upload build/cia/soal-sd.cia sdmc:/cias/soal-sd.cia
+```
+FBI installs the file from the SD card (`cias/`), and the HOME Menu then starts the port like any game: "Skies of
+Arcadia Legends", unique id 0xF5A1C. `soal.cia` is the title to play: the disc in it, the animated banner, no remote
+control server (`--set SOAL_REMOTE=1` puts it back; its log is still `sdmc:/3ds/soal/log.txt`, and `remote.py log
+--before` reads it from the next run of the 3dsx). `soal-sd.cia`, for development, is the same title with the disc left
+on the SD card (as run.py's), the server and a still banner. The title's settings are its RomFS's `settings.txt` (the
+disc, the card `sdmc:/3ds/soal/play.raw`, stereo by the slider; `--set NAME=VALUE` adds one); `cia.rsf` describes the
+title (among
+its rights, 80% of the second core for the sound thread). makerom, bannertool and pycgfx (with gltflib and Pillow)
+are fetched into `build/tools-ext/` at the first run, each checked against its digest, and run in WSL.
+
+The icon, the banner and the banner's tune are made from the disc when the CIA is built, so none of them is in the
+repository: the icon is the skull and bones of the logo's ribbon, the tune the title theme's first three seconds, the
+banner a 3D scene (`banner.py` writes it as glTF, `cgfx_banner.py` makes the CGFX file the HOME Menu draws, under
+512 KB): the title's logo, and the Little Jack with the game's own model, textures and motion going round it, out of
+the screen in front of it in stereo. `--still-banner` makes the banner one picture instead (the logo over a sky).
+**[V]** What the HOME Menu did with 3D banners on the console (2026-12-08, test titles): it turns the whole model
+about the vertical axis through its origin, so the logo is a billboard (a bone that turns to face the camera) on that
+axis and the ship goes round a level circle about it; it draws the banner only inside an oval in the middle of the
+top screen, so nothing reaches the sides or high above the logo; and a banner that hid the ship by a scale of 0, its
+textures at 48 bytes past a multiple of 128, froze it (the textures are now placed on 128 bytes, nothing is scaled to
+0, and which of the two did it was not found).
+
 ## From the PC: remote.py
 The program runs a server on TCP port 5001 (`remote_3ds.c`, a thread of its own; `SOAL_REMOTE=0` leaves
 it out). The debug menu shows its address.
@@ -154,6 +206,8 @@ python tools/3ds/remote.py CONSOLE_IP log --follow
 python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE]   # pack, save, restart into it
 python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE...]
 python tools/3ds/remote.py CONSOLE_IP measure 2510 3068 [--shots 3080,3200] [--tag NAME]
+python tools/3ds/remote.py CONSOLE_IP upload FILE sdmc:/cias/NAME.cia   # a file onto the SD card
+python tools/3ds/remote.py CONSOLE_IP list sdmc:/FOLDER                 # get sdmc:/PATH reads one back
 ```
 `send` packs the build as `--live` does, saves it as `sdmc:/3ds/soal/soal-NNNNNNNN.3dsx`, a name not used
 before, and restarts the program from that file through Luma3DS's loader (`hb:ldr`, as the Homebrew

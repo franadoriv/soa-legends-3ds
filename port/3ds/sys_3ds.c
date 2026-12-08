@@ -287,7 +287,14 @@ int port_sys_sound_thread(void (*run)(void))
         port_log("no sound thread on the third core: on the second");
     }
     if (share <= 0) return 0;
-    result = APT_SetAppCpuTimeLimit((u32)(share > 80 ? 80 : share));
+    if (share > 80) share = 80;
+    result = APT_SetAppCpuTimeLimit((u32)share);
+    if (R_FAILED(result) && share > 30) {
+        /* more than the title's extended header allows (its low 7 bits: 30 in the usual 0x9E; tools/3ds/cia.rsf
+         * gives 80) */
+        port_log("APT_SetAppCpuTimeLimit(%ld): %08lX; 30 instead", share, (unsigned long)result);
+        result = APT_SetAppCpuTimeLimit(30);
+    }
     if (R_FAILED(result)) {
         port_log("no time on the second core (APT_SetAppCpuTimeLimit: %08lX)", (unsigned long)result);
         return 0;

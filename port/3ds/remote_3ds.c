@@ -26,6 +26,8 @@
  *                           "list BYTES\n" and the text
  *   put BYTES               a new program, BYTES of a 3dsx, saved as sdmc:/3ds/soal/soal-NNNNNNNN.3dsx, a
  *                           name of its own (below)
+ *   put BYTES sdmc:/PATH    any file of the SD card (an installable title for FBI...), its folders made; written
+ *                           as PATH.part first
  *   restart [NAME=VALUE...] the program ends and the Homebrew Launcher's loader starts the program put last
  *                           (or this one again) with those settings, after the RomFS's
  *
@@ -47,6 +49,7 @@
 #include <fcntl.h>
 #include <malloc.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -163,11 +166,29 @@ static int press(char *names, uint32_t frames, char *answer, size_t size)
 
 /* -- the connection ------------------------------------------------------------------------------------ */
 
+/* The client's socket blocks, and one client is served at a time: a connection that died on the way (the PC gave up,
+ * the network lost its end) left the thread waiting in recv or send for minutes, and every later command timed out
+ * (2026-12-08: an upload stopped at 727 MB; a log read after a send). So each wait is CLIENT_WAIT ms at most. */
+#define CLIENT_WAIT 30000
+
+static int client_ready(int client, int events)
+{
+    struct pollfd watch = {client, events, 0};
+    int n = poll(&watch, 1, CLIENT_WAIT);
+    if (n == 0) {
+        uint32_t retrace = 0;
+        port_3ds_timing(&retrace, NULL);
+        port_log("remote: the client was silent for %d s at retrace %lu: dropped", CLIENT_WAIT / 1000,
+                 (unsigned long)retrace);
+    }
+    return n > 0;
+}
+
 static int send_all(int client, const void *data, size_t size)
 {
     const char *at = data;
     while (size) {
-        ssize_t n = send(client, at, size > 0x10000 ? 0x10000 : size, 0);
+        ssize_t n = client_ready(client, POLLOUT) ? send(client, at, size > 0x10000 ? 0x10000 : size, 0) : -1;
         if (n <= 0) return 0;
         at += n, size -= (size_t)n;
     }
@@ -184,7 +205,7 @@ static int read_line(int client, char *line, size_t size)
     size_t used = 0;
     while (used + 1 < size) {
         char c;
-        ssize_t n = recv(client, &c, 1, 0);
+        ssize_t n = client_ready(client, POLLIN) ? recv(client, &c, 1, 0) : -1;
         if (n <= 0) return 0;
         if (c == '\n') break;
         if (c != '\r') line[used++] = c;
@@ -467,24 +488,60 @@ static void list_folder(int client, const char *path)
     if (send_text(client, header)) send_all(client, file_buffer, used);
 }
 
-static void put(int client, unsigned long size)
+/* The folders of an SD card path, made where missing. */
+static void make_folders(const char *path)
+{
+    char folder[256];
+    const char *slash;
+
+    for (slash = strchr(path + 6, '/'); slash; slash = strchr(slash + 1, '/')) {
+        snprintf(folder, sizeof folder, "%.*s", (int)(slash - path), path);
+        mkdir(folder, 0777);
+    }
+}
+
+static void put(int client, unsigned long size, const char *target)
 {
     static char buffer[0x10000];
-    const char *temporary = FOLDER "/put.part";
-    FILE *out = fopen(temporary, "wb");
+    char temporary[256];
+    FILE *out;
     unsigned long got = 0;
     char answer[320], path[256];
+    u64 start = svcGetSystemTick();
 
+    if (target && (strncmp(target, "sdmc:/", 6) != 0 || strlen(target) > sizeof temporary - 6)) {
+        send_text(client, "error: put BYTES [sdmc:/PATH]\n");
+        return;
+    }
+    if (target) make_folders(target);
+    snprintf(temporary, sizeof temporary, "%s.part", target ? target : FOLDER "/put");
+    out = fopen(temporary, "wb");
+    if (out) setvbuf(out, NULL, _IONBF, 0);
+    {
+        int window = 0x10000;
+        setsockopt(client, SOL_SOCKET, SO_RCVBUF, &window, sizeof window);
+    }
+    /* The SD card is slow with small writes: the buffer is filled before it is written (a recv gives a few KB). */
     while (got < size) {
-        ssize_t n = recv(client, buffer, size - got < sizeof buffer ? size - got : sizeof buffer, 0);
-        if (n <= 0) break;
-        if (out) fwrite(buffer, 1, (size_t)n, out);
-        got += (unsigned long)n;
+        size_t filled = 0, want = size - got < sizeof buffer ? size - got : sizeof buffer;
+        while (filled < want) {
+            ssize_t n = client_ready(client, POLLIN) ? recv(client, buffer + filled, want - filled, 0) : -1;
+            if (n <= 0) break;
+            filled += (size_t)n;
+        }
+        if (out && filled) fwrite(buffer, 1, filled, out);
+        got += (unsigned long)filled;
+        if (filled < want) break;
     }
     if (out) fclose(out);
     if (!out || got != size) {
         remove(temporary);
         snprintf(answer, sizeof answer, "error: %lu of %lu bytes, %s\n", got, size, out ? "connection lost" : "cannot write");
+    } else if (target) {
+        remove(target);
+        rename(temporary, target);
+        snprintf(answer, sizeof answer, "ok: %lu bytes in %s, %.1f s\n", size, target,
+                 (double)(svcGetSystemTick() - start) / SYSCLOCK_ARM11);
     } else {
         snprintf(path, sizeof path, FOLDER "/" PUT_PREFIX "%08lX.3dsx", (unsigned long)(svcGetSystemTick() >> 24));
         if (next_path[0] && strcmp(next_path, self_path) != 0) remove(next_path); /* put twice: the first is not wanted */
@@ -629,8 +686,8 @@ static void serve_one(int client)
         list_folder(client, strtok_r(NULL, " ", &save));
     } else if (strcmp(command, "put") == 0) {
         char *bytes = strtok_r(NULL, " ", &save);
-        if (!bytes) send_text(client, "error: put BYTES\n");
-        else put(client, strtoul(bytes, NULL, 10));
+        if (!bytes) send_text(client, "error: put BYTES [sdmc:/PATH]\n");
+        else put(client, strtoul(bytes, NULL, 10), strtok_r(NULL, " ", &save));
     } else if (strcmp(command, "restart") == 0) {
         if (set_next_program(rest, answer, sizeof answer)) restart_wanted = 1;
         send_text(client, answer);

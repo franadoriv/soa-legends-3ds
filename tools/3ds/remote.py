@@ -8,6 +8,7 @@ port 5001 (port/3ds/remote_3ds.c): screenshots, buttons, the log, the run's pace
     python tools/3ds/remote.py CONSOLE_IP log [--from BYTE] [--follow] [--before]
     python tools/3ds/remote.py CONSOLE_IP get SD_PATH [--out FILE]   # sdmc:/luma/dumps/arm11/NAME.dmp ...
     python tools/3ds/remote.py CONSOLE_IP list SD_FOLDER
+    python tools/3ds/remote.py CONSOLE_IP upload FILE SD_PATH       # sdmc:/cias/soal.cia ...
     python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE ...] [--no-pack] [--no-restart]
     python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE ...]
     python tools/3ds/remote.py CONSOLE_IP wait [--timeout SECONDS]
@@ -248,6 +249,31 @@ def measure(address, start, end, shots, tag):
     return True
 
 
+def upload(address, local, target):
+    """A file of the PC onto the console's SD card (its folders made), streamed, with the progress."""
+    size = local.stat().st_size
+    connection = connect(address, 60)
+    connection.sendall(("put %d %s\n" % (size, target)).encode("ascii"))
+    start, sent = time.time(), 0
+    with open(local, "rb") as source:
+        while True:
+            chunk = source.read(1 << 20)
+            if not chunk:
+                break
+            connection.sendall(chunk)
+            sent += len(chunk)
+            seconds = max(time.time() - start, 0.001)
+            sys.stdout.write("\r%.1f of %.1f MB, %.2f MB/s, %d s left   " % (
+                sent / 1048576, size / 1048576, sent / 1048576 / seconds, (size - sent) / max(sent / seconds, 1)))
+            sys.stdout.flush()
+    print()
+    connection.settimeout(300)
+    answer = read_line(connection)
+    connection.close()
+    print(answer)
+    return not answer.startswith("error") and answer != ""
+
+
 def send(address, settings, do_pack, do_restart, trace):
     if do_pack:
         run.pack(0, "sd", trace, True, settings)
@@ -282,6 +308,9 @@ def main():
     one.add_argument("--out", help="where to write it (default build/arm-probe/3ds/files/NAME)")
     one = commands.add_parser("list", help="a folder of the console's SD card")
     one.add_argument("path", help="sdmc:/...")
+    one = commands.add_parser("upload", help="a file of the PC onto the console's SD card")
+    one.add_argument("file", help="the file on the PC")
+    one.add_argument("path", help="sdmc:/... (its folders are made)")
     one = commands.add_parser("send", help="pack the build, save it on the console and restart into it")
     one.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting in the RomFS")
     one.add_argument("--trace", default="time", help="SOAL_TRACE (default time)")
@@ -320,6 +349,8 @@ def main():
         elif args.command == "list":
             list_folder(args.address, args.path)
             ok = True
+        elif args.command == "upload":
+            ok = upload(args.address, Path(args.file), args.path)
         elif args.command == "send":
             send(args.address, args.set, not args.no_pack, not args.no_restart, args.trace)
             ok = True

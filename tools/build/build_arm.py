@@ -141,6 +141,15 @@ if N3DS:
             "const uint8_t port_bottom_picture[320 * 240 * 3] __attribute__((aligned(4))) = {\n%s\n};\n"
             % (source.relative_to(ROOT).as_posix(), rows))
     put("bottom_picture.c", text)
+    # The opening title's "3DS" (intro_3ds.c): the letters of port/3ds/textures/title-3ds.png as RGBA8, rows from the top.
+    source = ROOT / "port" / "3ds" / "textures" / "title-3ds.png"
+    width, height, pixels = png.read(source)
+    rows = ",\n".join(",".join("%d" % byte for byte in pixels[i:i + 48]) for i in range(0, len(pixels), 48))
+    text = ("/* %s for the opening's title, made by build_arm.py */\n#include <stdint.h>\n\n"
+            "const int port_intro_letters_width = %d, port_intro_letters_height = %d;\n"
+            "const uint8_t port_intro_letters[%d * %d * 4] __attribute__((aligned(4))) = {\n%s\n};\n"
+            % (source.relative_to(ROOT).as_posix(), width, height, width, height, rows))
+    put("intro_letters.c", text)
 
 sys.path.insert(0, str(ROOT / "tools" / "build"))
 spec = importlib.util.spec_from_file_location("port_build", ROOT / "tools" / "build" / "build.py")
@@ -154,8 +163,10 @@ if not X86:
 if N3DS:
     build.GROUPS["host"][0].extend(["port/3ds/sys_3ds.c", "port/3ds/live_3ds.c",
                                     "port/3ds/gfx_pica.c", "port/3ds/remote_3ds.c", "port/3ds/screens_3ds.c",
+                                    "port/3ds/intro_3ds.c",
                                     (patched / "pica_shader.c").relative_to(ROOT).as_posix(),
-                                    (patched / "bottom_picture.c").relative_to(ROOT).as_posix()])
+                                    (patched / "bottom_picture.c").relative_to(ROOT).as_posix(),
+                                    (patched / "intro_letters.c").relative_to(ROOT).as_posix()])
 if FZ:
     build.GROUPS["host"][0].append("tools/build/fz.c")
 sys.exit(build.main())

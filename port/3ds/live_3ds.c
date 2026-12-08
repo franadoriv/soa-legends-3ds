@@ -29,6 +29,10 @@ void gfx_pica_close(void);
 void gfx_fifo_stop(void); /* port/host/gfx_fifo.c */
 void gfx_pica_picture_width(int width);
 int gfx_pica_picture_width_now(void);
+int gfx_pica_wide(int on);
+int gfx_pica_wide_now(void);
+int port_font_on(void);       /* port/host/font_port.c: the port's letters (1) or the game's */
+void port_font_set(int on);
 void port_3ds_remote_pad(PortPad *pad);
 extern int port_3ds_fps; /* screens_3ds.c: the frames a second shown */
 
@@ -335,6 +339,9 @@ void port_live_frame(const uint8_t *rgb)
     }
 }
 
+extern volatile int port_intro_sound_on;                  /* intro_3ds.c: the opening title's "3DS" sounds */
+void port_intro_sound_add(int16_t *left, int16_t *right);
+
 /* 32 kHz stereo frames, left then right, into buffers of SOAL_SOUND_FRAMES (10 ms) queued on the DSP as they fill;
  * when all are queued (200 ms), what does not fit is dropped. */
 void port_live_sound(const int16_t *frames, unsigned count)
@@ -356,6 +363,10 @@ void port_live_sound(const int16_t *frames, unsigned count)
         }
         sound[(filling * sound_frames + filled) * 2] = frames[2 * i];
         sound[(filling * sound_frames + filled) * 2 + 1] = frames[2 * i + 1];
+        if (port_intro_sound_on) {
+            port_intro_sound_add(&sound[(filling * sound_frames + filled) * 2],
+                                 &sound[(filling * sound_frames + filled) * 2 + 1]);
+        }
         if (++filled == sound_frames) {
             DSP_FlushDataCache(waves[filling].data_pcm16, sound_frames * 4);
             sound_given();
@@ -383,7 +394,7 @@ static int8_t axis(int value)
  * (remote.py press) work it too: their clock goes on while the game waits. */
 #define MENU_KEYS (KEY_L | KEY_R | KEY_START)
 #define BUTTON_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)
-enum { MENU_WIDTH, MENU_FPS, MENU_ITEMS };
+enum { MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_ITEMS };
 static int menu_item, menu_quiet;
 
 int port_3ds_modal_begin(int eyes); /* screens_3ds.c */
@@ -400,12 +411,14 @@ static u32 keys_of(unsigned buttons);
 
 static void menu_draw(void)
 {
-    static const char *const labels[MENU_ITEMS] = {"Picture width", "FPS counter"};
+    static const char *const labels[MENU_ITEMS] = {"Resolution", "Font", "Picture width", "FPS counter"};
     char width[24], note[48];
     const char *values[MENU_ITEMS];
     int w = gfx_pica_picture_width_now();
 
     snprintf(width, sizeof width, "%d%s", w, w == 320 ? " (4:3)" : w == 400 ? " (all)" : "");
+    values[MENU_RESOLUTION] = gfx_pica_wide_now() ? "800x240" : "400x240";
+    values[MENU_FONT] = port_font_on() ? "3DS" : "original";
     values[MENU_WIDTH] = width;
     values[MENU_FPS] = port_3ds_fps > 0 ? "on" : "off";
     if (port_3ds_remote_where()) snprintf(note, sizeof note, "remote %s", port_3ds_remote_where());
@@ -415,7 +428,13 @@ static void menu_draw(void)
 
 static void menu_change(int step)
 {
-    if (menu_item == MENU_WIDTH) {
+    if (menu_item == MENU_RESOLUTION) {
+        int on = gfx_pica_wide(!gfx_pica_wide_now());
+        port_log("debug menu: the top screen %s", on ? "800 pixels wide" : "400 pixels wide");
+    } else if (menu_item == MENU_FONT) {
+        port_font_set(!port_font_on());
+        port_log("debug menu: the %s letters", port_font_on() ? "port's own" : "game's own");
+    } else if (menu_item == MENU_WIDTH) {
         int width = gfx_pica_picture_width_now() + 10 * step;
         if (width > 400) width = 320; /* A goes round */
         gfx_pica_picture_width(width);

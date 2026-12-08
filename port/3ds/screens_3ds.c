@@ -8,7 +8,9 @@
  * The top screen's buffers hold BGR8 pixels column by column from the left, each column of 240 from the bottom up (the
  * format gfx_pica.c's display transfers write). What is drawn here the CPU writes into those buffers: the frames a
  * second after a frame's transfer and before its buffer is shown (gfx_pica.c queue_finished, on the GSP's thread), the
- * menu while the drawing thread and the GPU have nothing to do. The letters are libctru's 8x8 console font. */
+ * menu while the drawing thread and the GPU have nothing to do. The letters are libctru's 8x8 console font. In the top
+ * screen's 800-pixel mode (gfx_pica.c) its buffer has 800 columns, each half as wide: everything is drawn in the
+ * 400-pixel mode's places, each pixel two columns across (`across`). */
 #include <3ds.h>
 
 #include <stdio.h>
@@ -19,7 +21,9 @@
 
 #define TICKS_PER_SECOND 268111856ull
 #define COLUMN 240                 /* pixels in a column of a screen's buffer */
-#define TOP_BYTES (400 * COLUMN * 3)
+#define TOP_BYTES (400 * COLUMN * 3) /* in the 400-pixel mode; twice that in the 800-pixel one */
+
+static int across = 1; /* the buffer's columns to a pixel drawn: 2 in the 800-pixel mode */
 
 extern const uint8_t port_bottom_picture[320 * 240 * 3]; /* build_arm.py */
 
@@ -62,10 +66,12 @@ void port_3ds_text_screen(void)
 
 static void put(u8 *buffer, int x, int y, Colour c)
 {
-    u8 *p;
+    int k;
     if ((unsigned)x >= 400 || (unsigned)y >= COLUMN) return;
-    p = buffer + ((size_t)x * COLUMN + (COLUMN - 1 - (unsigned)y)) * 3;
-    p[0] = c.b, p[1] = c.g, p[2] = c.r;
+    for (k = 0; k < across; k++) {
+        u8 *p = buffer + ((size_t)(x * across + k) * COLUMN + (COLUMN - 1 - (unsigned)y)) * 3;
+        p[0] = c.b, p[1] = c.g, p[2] = c.r;
+    }
 }
 
 static void fill(u8 *buffer, int left, int top, int width, int height, Colour c)
@@ -80,7 +86,7 @@ static void fill(u8 *buffer, int left, int top, int width, int height, Colour c)
 static void shade(u8 *buffer, int left, int top, int width, int height, Colour c, unsigned part)
 {
     int x, y;
-    for (x = left < 0 ? 0 : left; x < left + width && x < 400; x++) {
+    for (x = (left < 0 ? 0 : left) * across; x < (left + width < 400 ? left + width : 400) * across; x++) {
         for (y = top < 0 ? 0 : top; y < top + height && y < COLUMN; y++) {
             u8 *p = buffer + ((size_t)x * COLUMN + (COLUMN - 1 - (unsigned)y)) * 3;
             p[0] = (u8)((p[0] * (256 - part) + c.b * part) >> 8);
@@ -145,12 +151,13 @@ void port_3ds_overlay(int eyes)
     }
     if (!port_3ds_fps || rate < 0) return;
     snprintf(digits, sizeof digits, "%d", rate);
+    across = gfxIsWide() ? 2 : 1; /* the frame's mode (gfx_pica.c sets it before its buffer is shown) */
     for (e = 0; e < eyes; e++) {
         u8 *buffer = gfxGetFramebuffer(GFX_TOP, e ? GFX_RIGHT : GFX_LEFT, NULL, NULL);
         int width;
         if (!buffer || gfxGetScreenFormat(GFX_TOP) != GSP_BGR8_OES) return;
         width = text(buffer, 6, 5, 2, digits, yellow, &black);
-        GSPGPU_FlushDataCache(buffer + 5 * COLUMN * 3, (u32)(width + 3) * COLUMN * 3);
+        GSPGPU_FlushDataCache(buffer + 5 * across * COLUMN * 3, (u32)(width + 3) * across * COLUMN * 3);
     }
 }
 
@@ -173,13 +180,14 @@ int port_3ds_modal_begin(int eyes)
 
     if (gfxGetScreenFormat(GFX_TOP) != GSP_BGR8_OES) return 0;
     backdrop_eyes = eyes;
+    across = gfxIsWide() ? 2 : 1; /* the mode the last frame is shown in, kept while the menu is open */
     for (e = 0; e < eyes; e++) {
         u8 *buffer = gfxGetFramebuffer(GFX_TOP, e ? GFX_RIGHT : GFX_LEFT, NULL, NULL);
         size_t i;
-        if (!backdrop[e]) backdrop[e] = malloc(TOP_BYTES);
+        if (!backdrop[e]) backdrop[e] = malloc(TOP_BYTES * 2);
         if (!backdrop[e] || !buffer) return 0;
-        GSPGPU_InvalidateDataCache(buffer, TOP_BYTES);
-        for (i = 0; i < TOP_BYTES; i++) backdrop[e][i] = (u8)(buffer[i] * 3 / 8);
+        GSPGPU_InvalidateDataCache(buffer, TOP_BYTES * across);
+        for (i = 0; i < TOP_BYTES * (size_t)across; i++) backdrop[e][i] = (u8)(buffer[i] * 3 / 8);
     }
     return 1;
 }
@@ -198,7 +206,7 @@ void port_3ds_modal_draw(const char *title, const char *const *labels, const cha
     for (pass = 0; pass < 2; pass++) {
         for (e = 0; e < backdrop_eyes; e++) {
             u8 *buffer = gfxGetFramebuffer(GFX_TOP, e ? GFX_RIGHT : GFX_LEFT, NULL, NULL);
-            memcpy(buffer, backdrop[e], TOP_BYTES);
+            memcpy(buffer, backdrop[e], TOP_BYTES * across);
             shade(buffer, left, top, width, height, panel, 232);
             fill(buffer, left, top, width, 2, edge);
             fill(buffer, left, top + height - 2, width, 2, edge);
@@ -215,7 +223,7 @@ void port_3ds_modal_draw(const char *title, const char *const *labels, const cha
             }
             text(buffer, left + (width - 8 * (int)strlen(help)) / 2, top + height - 30, 1, help, dim, NULL);
             if (note) text(buffer, left + (width - 8 * (int)strlen(note)) / 2, top + height - 16, 1, note, dim, NULL);
-            GSPGPU_FlushDataCache(buffer, TOP_BYTES);
+            GSPGPU_FlushDataCache(buffer, TOP_BYTES * across);
         }
         gfxScreenSwapBuffers(GFX_TOP, backdrop_eyes == 2);
         gspWaitForVBlank();

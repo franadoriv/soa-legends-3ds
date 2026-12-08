@@ -48,6 +48,37 @@ extern BOOL DVDOpen(const char *, void *);
 extern BOOL DVDClose(void *);
 extern BOOL DVDReadAsyncPrio(void *, void *, s32, s32, void (*)(s32, void *), s32);
 
+#ifdef PORT_GUEST
+/* The port's own letters (port/host/font_port.c, SOAL_FONT): ASCII from an atlas of 6x12-texel cells in the ring's
+ * last textures, which the game's own letters then leave alone, sampled without filtering. */
+extern u8 *port_font_atlas(u8 *ring);
+extern u32 port_font_ring(void);
+extern void port_font_reset(void);
+extern void GXInitTexObjLOD(void *, u32, u32, f32, f32, f32, u8, u8, u32);
+
+/* A coordinate on an even console pixel: a whole pixel of the 3DS's picture, which is half the console's. */
+static f32 fontEvenPixel(f32 v)
+{
+    return 2.0f * (f32)(s32)(v * 0.5f + (v < 0.0f ? -0.5f : 0.5f));
+}
+
+/* The letter's quad on whole pixels, its coordinates the atlas's cell: 16 cells a row from code 0x20. */
+static void fontAtlasQuad(u16 code, fontGlyphVertex *vertices)
+{
+    s32 index = code - 0x20;
+    f32 left = (f32)(index % 16) / 16.0f, top = (f32)(index / 16) / 6.0f;
+    f32 x = fontEvenPixel(vertices[0].x), y = fontEvenPixel(vertices[0].y);
+    vertices[0].x = vertices[3].x = x;
+    vertices[1].x = vertices[2].x = x + 12.0f;
+    vertices[0].y = vertices[1].y = y;
+    vertices[2].y = vertices[3].y = y + 24.0f;
+    vertices[0].u = vertices[3].u = left;
+    vertices[1].u = vertices[2].u = left + 1.0f / 16.0f;
+    vertices[0].v = vertices[1].v = top;
+    vertices[2].v = vertices[3].v = top + 1.0f / 6.0f;
+}
+#endif
+
 typedef struct fontSjisGlyphRange {
     u16 firstCode, lastCode, groupIndex, firstGlyphIndex;
 } fontSjisGlyphRange;
@@ -148,20 +179,33 @@ void textDrawQueuedEntries(void)
 void fontDrawGlyph(u16 code, textLayoutState *layout, f32 *nextX, f32 *nextY)
 {
     f32 depth = priorityToDepth(layout->priority);
-    u8 *dest = fontGlyphTextureBuffer + fontGlyphCacheIndex * 0x120;
+    u8 *dest;
     BOOL compressed;
     char text[3];
     s32 width;
     u32 color1, color2;
     fontGlyphVertex *vertex;
     f32 i;
+#ifdef PORT_GUEST
+    u8 *atlas = 0;
+    if (fontGlyphCacheIndex >= port_font_ring()) fontGlyphCacheIndex = 0;
+#endif
+    dest = fontGlyphTextureBuffer + fontGlyphCacheIndex * 0x120;
     if (fontAfntLoadStage >= 3) {
         u8 *src;
         fontBuildGlyphQuad(0, code, 24.0f, 24.0f, layout, fontGlyphVertices, nextX, nextY);
+#ifdef PORT_GUEST
+        if (code > 0x20 && code < 0x7F) atlas = port_font_atlas(fontGlyphTextureBuffer);
+        if (atlas != 0) fontAtlasQuad(code, fontGlyphVertices);
+        else {
+#endif
         src = fontGetGlyphBitmap(code, &compressed, (fontGlyphRecord *)layout);
         if (src == 0) return;
         if (compressed != 0) fontRleDecodeGlyph(dest, src);
         else memcpy(dest, src, 0x120);
+#ifdef PORT_GUEST
+        }
+#endif
     } else {
         if (code < 0x80) { text[0] = code; text[1] = 0; }
         else *(u16 *)text = code;
@@ -170,9 +214,19 @@ void fontDrawGlyph(u16 code, textLayoutState *layout, f32 *nextX, f32 *nextY)
         OSGetFontTexel(text, dest, 0, 6, &width);
         fontBuildGlyphQuad(1, code, width, 24.0f, layout, fontGlyphVertices, nextX, nextY);
     }
+#ifdef PORT_GUEST
+    if (atlas != 0) {
+        GXInitTexObj(fontGlyphTextureObject, atlas, 96, 72, 0, 0, 0, 0);
+        GXInitTexObjLOD(fontGlyphTextureObject, 0, 0, 0.0f, 0.0f, 0.0f, 0, 0, 0); /* GX_NEAR both ways */
+        GXLoadTexObj(fontGlyphTextureObject, 7);
+    } else {
+#endif
     GXInitTexObj(fontGlyphTextureObject, dest, 24, 24, 0, 0, 0, 0);
     GXLoadTexObj(fontGlyphTextureObject, 7);
     DCStoreRange(dest, 0x120);
+#ifdef PORT_GUEST
+    }
+#endif
     GXSetNumChans(0);
     GXSetNumTexGens(1);
     GXSetNumTevStages(1);
@@ -202,6 +256,9 @@ void fontDrawGlyph(u16 code, textLayoutState *layout, f32 *nextX, f32 *nextY)
         *(volatile f32 *)0xCC008000 = x;
         *(volatile f32 *)0xCC008000 = y;
     }
+#ifdef PORT_GUEST
+    if (atlas != 0) return; /* no texture of the ring used */
+#endif
     fontGlyphCacheIndex++;
     fontGlyphCacheIndex &= 0x1FF;
 }
@@ -612,6 +669,9 @@ void fontFreeBuffers(void)
     }
     fontGlyphCacheIndex = 0;
     fontAfntLoadStage = 0;
+#ifdef PORT_GUEST
+    port_font_reset();
+#endif
 }
 
 BOOL fontUpdateAfntLoad(void)
@@ -650,6 +710,9 @@ void fontInitRomFont(void)
     fontAfntLoadStage = 0;
     fontAfntData.header = OSAllocFromHeapClear(mainFontAndTextureHeap, 0x13020);
     fontGlyphTextureBuffer = OSAllocFromHeapClear(mainFontAndTextureHeap, 0x24000);
+#ifdef PORT_GUEST
+    port_font_reset();
+#endif
     fontRomEncoding = OSGetFontEncode();
     if (fontRomEncoding == 1) { size = 0x90EE4; temporary = (void *)0x4D000; }
     else { size = 0x10120; temporary = (void *)0x3000; }

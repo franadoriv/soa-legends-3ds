@@ -1,6 +1,8 @@
-"""A PNG reader with no libraries: 8-bit greyscale, grey and alpha, RGB, RGBA or palette images, not interlaced.
+"""A PNG reader and writer with no libraries: 8-bit greyscale, grey and alpha, RGB, RGBA or palette images, not
+interlaced.
 
 read(path) gives (width, height, pixels), the pixels as bytes of R, G, B, A, row by row from the top.
+write(path, width, height, pixels) writes such pixels as an RGBA PNG.
 """
 import struct
 import zlib
@@ -75,3 +77,16 @@ def read(path):
                 a = alpha[v] if alpha and v < len(alpha) else 255
                 out += palette[3 * v:3 * v + 3] + bytes((a,))
     return width, height, bytes(out)
+
+
+def write(path, width, height, pixels):
+    """An RGBA PNG of width x height pixels (bytes of R, G, B, A, row by row from the top), no filter."""
+    stride = width * 4
+    raw = b"".join(b"\0" + bytes(pixels[y * stride:(y + 1) * stride]) for y in range(height))
+
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body) & 0xFFFFFFFF)
+
+    with open(path, "wb") as out:
+        out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) +
+                  chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
