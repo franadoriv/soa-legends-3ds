@@ -84,8 +84,28 @@ Known gaps: effects that copy the frame's depth or intensity into a texture get 
 | `tools/3ds/` | putting the disc on the console, running and driving it: `run.py`, `remote.py`; the installable title: `cia.py` |
 | `tools/profile/` | instruction counts of the same program under QEMU, to find what costs |
 
-## Building
-Requirements:
+## From your disc to the 3DS, in one command
+All it needs is Docker (Docker Desktop on Windows and macOS, Docker or Podman on Linux) and your own image of the
+game for the USA (`GEAE8P`), in any format decomp-toolkit reads: ISO, GCM, RVZ, CISO, WIA...
+
+```
+.\make-cia.cmd "D:\Games\Skies of Arcadia Legends (USA).rvz"    (Windows)
+./make-cia.sh ~/games/skies-of-arcadia-legends.rvz          (Linux and macOS)
+```
+
+The result is `build/cia/soal.cia` (1.4 GB): copy it to the console's SD card and install it with FBI (below). The
+image is checked first: another release or a different executable is refused with a message.
+
+The first run builds the tools' image (`tools/docker/Dockerfile`: Ubuntu with clang 18 and devkitARM, about 2 GB,
+two minutes or so), extracts the disc, splits its executable, builds the program and packs the title: about two
+minutes more on a 16-thread PC. The work is kept in a Docker volume of its own, `soal-3ds-work` (1.6 GB), so later
+runs, after a `git pull`, make again only what changed; `docker volume rm soal-3ds-work` frees it. On a Mac with Apple
+silicon the tools run as x86-64 under emulation, more slowly. Neither the tools' image nor the repository holds any
+part of the game: the title is made from your disc on your computer. `tools/3ds/make_cia.sh` is what runs in the
+container.
+
+## Building by hand
+For working on the port. Requirements:
 - Windows with WSL (Ubuntu 24.04) or Linux, and Python 3.
 - clang 18, lld 18 and llvm 18 in WSL or Linux.
 - devkitARM with libctru and citro3d; `tools/3ds/README.md` says how to unpack it from devkitPro's
@@ -102,8 +122,8 @@ Steps:
    `build/arm-probe/3ds/`.
 
 ## Playing on a New 3DS
-After the build, `python tools/3ds/cia.py` packs the program and your disc into one CIA file,
-`build/cia/soal.cia` (1.4 GB). Copy it to the console's SD card and install it with FBI: the game is then on
+`make-cia` (above), or after a build by hand `python tools/3ds/cia.py`, packs the program and your disc into one
+CIA file, `build/cia/soal.cia` (1.4 GB). Copy it to the console's SD card and install it with FBI: the game is then on
 the HOME Menu like any other, with an icon, an animated 3D banner and a banner tune made from your disc when
 the file is built. The console also needs `sdmc:/3ds/dspfirm.cdc` for sound (DSP1 writes it). Saves go to
 `sdmc:/3ds/soal/play.raw`; the 3D slider turns stereo on; L+R+START opens the port's own menu (the resolution,

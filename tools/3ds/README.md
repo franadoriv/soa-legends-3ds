@@ -168,6 +168,8 @@ own bytes again where the cache's quick check does not look). Two kinds:
 default).
 
 ## Install it as a title (CIA)
+`make-cia.cmd` / `make-cia.sh` (README.md) do all of it from a disc image in a container
+(`tools/docker/Dockerfile`, `make_cia.sh`); by hand, after the build:
 ```
 python tools/3ds/cia.py                                  # build/cia/soal.cia: the program and the whole disc, 1.4 GB
 python tools/3ds/cia.py --sd-disc sdmc:/3ds/soal/disc    # build/cia/soal-sd.cia, 5 MB: the disc read from the SD card
@@ -181,7 +183,8 @@ on the SD card (as run.py's), the server and a still banner. The title's setting
 disc, the card `sdmc:/3ds/soal/play.raw`, stereo by the slider; `--set NAME=VALUE` adds one); `cia.rsf` describes the
 title (among
 its rights, 80% of the second core for the sound thread). makerom, bannertool and pycgfx (with gltflib and Pillow)
-are fetched into `build/tools-ext/` at the first run, each checked against its digest, and run in WSL.
+are fetched into `build/tools-ext/` at the first run, each checked against its digest, and run in WSL (or in
+make-cia's container). The disc's file names are looked up whatever their case (`disc_art.disc_path`).
 
 The icon, the banner and the banner's tune are made from the disc when the CIA is built, so none of them is in the
 repository: the icon is the skull and bones of the logo's ribbon, the tune the title theme's first three seconds, the

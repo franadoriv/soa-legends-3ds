@@ -63,16 +63,23 @@ def aklz(data):
     return bytes(out[:size])
 
 
+def disc_path(name, disc=DISC):
+    """Where a file of the disc (a path under files/) is, whatever the case of its folders and name: the disc's names
+    are in upper or lower case, and Linux's file systems tell them apart."""
+    path = Path(disc) / "files"
+    for part in Path(name).parts:
+        if not (path / part).exists():
+            matches = [p for p in path.iterdir() if p.name.lower() == part.lower()] if path.is_dir() else []
+            if not matches:
+                raise FileNotFoundError("%s: not on the extracted disc (%s)" % (name, disc))
+            part = matches[0].name
+        path = path / part
+    return path
+
+
 def load(name, disc=DISC):
     """A file of the disc (a path under files/, any case), decompressed if it is AKLZ."""
-    path = Path(disc) / "files" / name
-    if not path.is_file():  # the disc's names are in upper or lower case
-        folder = path.parent
-        matches = [p for p in folder.iterdir() if p.name.lower() == path.name.lower()] if folder.is_dir() else []
-        if not matches:
-            raise FileNotFoundError("%s: not on the extracted disc (%s)" % (name, disc))
-        path = matches[0]
-    data = path.read_bytes()
+    data = disc_path(name, disc).read_bytes()
     return aklz(data) if is_aklz(data) else data
 
 
@@ -224,7 +231,7 @@ def decode(data, texture, level=0):
 def dsp(name, disc=DISC, start=0, count=None):
     """A mono stream of the disc's sound folder (a .dsp file: the DSP's ADPCM with a 96-byte header) as 16-bit samples
     from sample START: frames of 8 bytes, a byte of predictor and scale, then 14 samples of 4 bits."""
-    data = (Path(disc) / "files" / name).read_bytes()
+    data = disc_path(name, disc).read_bytes()
     samples, rate = struct.unpack_from(">II", data, 0)[0], struct.unpack_from(">I", data, 8)[0]
     coef = struct.unpack_from(">16h", data, 0x1C)
     end = samples if count is None else min(samples, start + count)
