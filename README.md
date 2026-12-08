@@ -9,10 +9,6 @@ wherever that aim needs it: it was written for the GameCube and is being reworke
 ![The opening's title, where the port's "3DS" comes in under the logo](docs/intro-3ds.gif)<br>
 <sub>Actual title menu scene.</sub>
 
-The title screen on a New 3DS, and the end of the opening, where the port's "3DS" comes in under the logo with a
-flash and rays of light (and a sound of its own). The letters are a picture of the port's own (`port/3ds/textures/`)
-and the effect is the port's code (`port/3ds/intro_3ds.c`). The bottom screen shows a parchment of the port's own.
-
 **No game content is included**, but for the two pictures above. You need your own copy of the game. The build
 reads the executable and the game's files from your disc image, and the console reads them from its SD card.
 
@@ -22,20 +18,27 @@ You need:
   firmware (Luma3DS) and FBI, and `sdmc:/3ds/dspfirm.cdc` on its SD card for sound (DSP1 writes it);
 - an image of your own disc of the game for the USA (`GEAE8P`), in any of the usual formats: ISO, GCM, RVZ, CISO,
   WIA...;
-- Docker: Docker Desktop on Windows and macOS (started before the command), Docker or Podman on Linux.
+- Docker: Docker Desktop on Windows and macOS, Docker or Podman on Linux. Docker Desktop is free for personal use:
+  when it asks you to sign in, you can go on without an account (and skip its survey). On Windows it may install
+  WSL 2 and ask for a restart. Start it before the command.
 
 Then:
 1. Get this repository (`git clone https://github.com/franadoriv/soa-legends-3ds`, or Code, Download ZIP on GitHub)
-   and open a terminal in its folder.
+   and open a terminal in its folder: the one that holds `make-cia.cmd` and `README.md`. A ZIP often unpacks into a
+   folder inside a folder (`soa-legends-3ds-main\soa-legends-3ds-main`): take the inner one. On Windows, right-click
+   an empty spot in that folder and choose "Open in Terminal".
 2. Make the installable title from your image, with one command:
    ```
    .\make-cia.cmd "D:\Games\Skies of Arcadia Legends (USA).rvz"    (Windows: PowerShell or cmd)
    sh make-cia.sh ~/games/skies-of-arcadia-legends.rvz            (Linux and macOS)
    ```
    It writes `build/cia/soal.cia` (1.4 GB). The first time takes about four minutes on a 16-thread PC (the tools
-   are downloaded and the whole program built), later runs a minute or two.
+   are downloaded and the whole program built), later runs a minute or two. If PowerShell says that the term
+   `.\make-cia.cmd` is not recognized, the terminal is in another folder, or your copy is older than the command:
+   get the latest (`git pull`, or the ZIP again).
 3. Copy `soal.cia` to the console's SD card (into `cias/`, for example), start FBI, open the SD card, pick the file
-   and choose "Install CIA".
+   and choose "Install CIA". While it installs, the SD card holds the file and the installed title, about 2.8 GB:
+   delete the file afterwards.
 4. Start *Skies of Arcadia Legends* from the HOME Menu. Saves go to `sdmc:/3ds/soal/play.raw`; the 3D slider turns
    stereo on; L, R and START together open the port's own menu (the resolution, the letters, the picture's width,
    a frame counter).
