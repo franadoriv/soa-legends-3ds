@@ -6,10 +6,19 @@
 # the first run, and the program is built in a volume of its own (soal-3ds-work), kept for later runs, which make
 # again only what changed. tools/3ds/make_cia.sh does the work; README.md says more.
 set -e
-if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+usage() {
+    [ -z "$1" ] || echo "make-cia.sh: $1" >&2
     echo "usage: $0 DISC_IMAGE" >&2
+    echo "for example: sh make-cia.sh ~/games/skies-of-arcadia-legends.rvz" >&2
     exit 1
-fi
+}
+[ $# -ge 1 ] || usage
+[ $# -eq 1 ] || usage "put the disc image's path in quotes: without them a path with spaces is cut at each one"
+[ ! -d "$1" ] || usage "$1 is a folder: give the disc image in it"
+[ -f "$1" ] || usage "there is no file $1"
+case "$1" in
+*.[zZ][iI][pP]|*.7[zZ]|*.[rR][aA][rR]) usage "$1 is an archive: unpack it first and give the disc image in it (.rvz, .iso...)" ;;
+esac
 repo=$(cd "$(dirname "$0")" && pwd)
 disc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 engine=$(command -v docker || command -v podman || true)
