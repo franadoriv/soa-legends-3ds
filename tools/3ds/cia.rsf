@@ -158,6 +158,7 @@ AccessControlInfo:
    - gsp::Gpu
    - gsp::Lcd
    - hid:USER
+   - http:C
    - ir:rst
    - ir:USER
    - mcu::HWC
@@ -183,6 +184,7 @@ SystemControlInfo:
     gpio: 0x0004013000001b02
     gsp: 0x0004013000001c02
     hid: 0x0004013000001d02
+    http: 0x0004013000002902
     i2c: 0x0004013000001e02
     ir: 0x0004013000003302
     mcu: 0x0004013000001f02

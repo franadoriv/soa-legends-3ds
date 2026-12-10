@@ -45,6 +45,7 @@ uint32_t port_card_id(int32_t channel); /* card.c */
 void port_3ds_live_close(void); /* live_3ds.c */
 void port_3ds_remote_start(const char *self); /* remote_3ds.c */
 void port_3ds_remote_close(void);
+void port_3ds_crash_report(void); /* crash_3ds.c */
 int port_3ds_remote_wants_restart(void);
 
 /* -- memory ------------------------------------------------------------------------------------------------ */
@@ -125,6 +126,15 @@ void port_console_retrace(uint32_t count)
         if (stuck_at > 0 && retraces == (u32)stuck_at) {
             port_log("stuck on purpose at retrace %lu (SOAL_STUCK_AT)", (unsigned long)retraces);
             for (;;) svcSleepThread(100000000LL);
+        }
+    }
+    { /* SOAL_FAULT_AT=N (a testing aid for crash_3ds.c's reports): the game thread writes to address 0x10 at retrace N,
+       * a data abort that on_fault reports as a fault of the game's. */
+        static long fault_at = -1;
+        if (fault_at < 0) fault_at = (long)port_setting_number("SOAL_FAULT_AT", 0);
+        if (fault_at > 0 && retraces == (u32)fault_at) {
+            port_log("a fault on purpose at retrace %lu (SOAL_FAULT_AT)", (unsigned long)retraces);
+            *(volatile u32 *)0x10 = 1;
         }
     }
     if (retraces % 60 == 0) {
@@ -982,6 +992,7 @@ int main(int argc, char **argv)
     retrace_ticks = malloc(MAX_RETRACES * sizeof *retrace_ticks);
     if (!retrace_ticks) port_fatal("no memory for the retrace times");
     atexit(finish);
+    port_3ds_crash_report(); /* crash_3ds.c: the run before's fatal error, if SOAL_CRASH_DSN */
     port_3ds_remote_start(argc > 0 ? argv[0] : NULL);
     if (port_setting_number("SOAL_DISC_SPLIT", 0)) {
         const char *root = port_setting("SOAL_DISC", "");

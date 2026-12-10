@@ -163,7 +163,7 @@ if not X86:
 if N3DS:
     build.GROUPS["host"][0].extend(["port/3ds/sys_3ds.c", "port/3ds/live_3ds.c",
                                     "port/3ds/gfx_pica.c", "port/3ds/remote_3ds.c", "port/3ds/screens_3ds.c",
-                                    "port/3ds/intro_3ds.c",
+                                    "port/3ds/intro_3ds.c", "port/3ds/crash_3ds.c",
                                     (patched / "pica_shader.c").relative_to(ROOT).as_posix(),
                                     (patched / "bottom_picture.c").relative_to(ROOT).as_posix(),
                                     (patched / "intro_letters.c").relative_to(ROOT).as_posix()])

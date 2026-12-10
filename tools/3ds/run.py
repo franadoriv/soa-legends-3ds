@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import symbols  # noqa: E402
 import texture  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,7 +143,7 @@ def pack(frames, disc, trace="dvd", live=False, extra=()):
     for path in sorted(romfs.rglob("*"), reverse=True):  # what an earlier list had and this one does not
         relative = path.relative_to(romfs)
         if (path.is_file() and relative not in wanted and relative not in own
-                and relative not in (Path("settings.txt"), Path("card.raw"))):
+                and relative not in (Path("settings.txt"), Path("card.raw"), Path("symbols.txt"))):
             path.unlink()
         elif path.is_dir() and not any(path.iterdir()):
             path.rmdir()
@@ -165,8 +166,10 @@ def pack(frames, disc, trace="dvd", live=False, extra=()):
         subprocess.run([sys.executable, str(ROOT / "tools/build/card.py"), "create", str(empty)], check=True,
                        stdout=subprocess.DEVNULL)
     copy_if_changed(empty, romfs / "card.raw")
+    # the program's functions, to name the addresses of a crash report (crash_3ds.c)
+    symbols.write(OUT / "soal", romfs / "symbols.txt")
     size = sum(path.stat().st_size for path in romfs.rglob("*") if path.is_file())
-    print("RomFS: %d files, %.1f MB" % (len(wanted) + len(own) + 2, size / 1048576))
+    print("RomFS: %d files, %.1f MB" % (len(wanted) + len(own) + 3, size / 1048576))
     # A 3dsx with a RomFS needs the extended header, and that a title and an icon (libctru's own).
     done = in_linux("%s/smdhtool --create 'soal_3ds' 'The PC port of the game, on a New 3DS' 'soal' "
                     "$HOME/devkitpro-20260610/libctru/default_icon.png build/arm-probe/3ds/soal.smdh && "

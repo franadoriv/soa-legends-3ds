@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "build"))
 import banner  # noqa: E402
 import disc_art  # noqa: E402
 import png  # noqa: E402
+import symbols  # noqa: E402
 import texture  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -266,9 +267,9 @@ def link_tree(disc, romfs, copy):
     return len(wanted), total
 
 
-def make_romfs(disc, romfs, copy, extra, sd_disc=None):
+def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None):
     """The RomFS folder: the disc (or, with SD_DISC, the settings that name its folder on the SD card), the settings,
-    the empty card and the port's pictures."""
+    the empty card, the port's pictures and the program's functions (symbols.py, for crash reports)."""
     romfs.mkdir(parents=True, exist_ok=True)
     if sd_disc:
         count = total = 0
@@ -291,6 +292,8 @@ def make_romfs(disc, romfs, copy, extra, sd_disc=None):
                        stdout=subprocess.DEVNULL)
     shutil.copyfile(empty, romfs / "card.raw")
     own = texture.pack(romfs / "textures")
+    if elf:
+        symbols.write(elf, romfs / "symbols.txt")
     print("RomFS: %d disc files (%.1f MB), settings, the card, %d pictures" % (count, total / 1048576, len(own)))
 
 
@@ -333,7 +336,7 @@ def main():
         shlex.quote(linux_path(art / "banner.bnr"))))
 
     romfs = WORK / ("romfs-sd" if args.sd_disc else "romfs")
-    make_romfs(disc, romfs, args.copy, args.set, args.sd_disc)
+    make_romfs(disc, romfs, args.copy, args.set, args.sd_disc, args.elf)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     defines = {"APP_TITLE": TITLE, "APP_PRODUCT_CODE": PRODUCT_CODE, "APP_UNIQUE_ID": UNIQUE_ID,
