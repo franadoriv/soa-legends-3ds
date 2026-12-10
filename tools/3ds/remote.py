@@ -10,6 +10,7 @@ port 5001 (port/3ds/remote_3ds.c): screenshots, buttons, the log, the run's pace
     python tools/3ds/remote.py CONSOLE_IP list SD_FOLDER
     python tools/3ds/remote.py CONSOLE_IP upload FILE SD_PATH       # sdmc:/cias/soal.cia ...
     python tools/3ds/remote.py CONSOLE_IP send [--set NAME=VALUE ...] [--no-pack] [--no-restart]
+    python tools/3ds/remote.py CONSOLE_IP burst FROM TO [STEP] [--tag TAG]
     python tools/3ds/remote.py CONSOLE_IP restart [NAME=VALUE ...]
     python tools/3ds/remote.py CONSOLE_IP wait [--timeout SECONDS]
     python tools/3ds/remote.py CONSOLE_IP measure FROM TO [--shots R,R] [--tag NAME]
@@ -116,10 +117,15 @@ def shot(address, bottom, out, at=None):
     words = answer.split()
     if len(words) not in (6, 7) or words[0] != "shot":
         sys.exit(answer)
+    data = read_exactly(connection, int(words[5]))
+    connection.close()
+    write_shot(words, data, out)
+
+
+def write_shot(words, data, out):
+    """A shot's header line (split into words) and bytes as a PNG (two, NAME and NAME-right, for both eyes)."""
     _, screen, columns, rows, pixel_format, size = words[:6]
     columns, rows, size = int(columns), int(rows), int(size)
-    data = read_exactly(connection, size)
-    connection.close()
     if out is None:
         out = SHOTS / ("%s-%s.png" % (screen, datetime.now().strftime("%Y%m%d-%H%M%S")))
     out = Path(out)
@@ -175,6 +181,30 @@ def get(address, path, out):
         connection.close()
         if size < 65536:
             return data if out is None else Path(out).write_bytes(data)
+
+
+def burst(address, start, end, step, tag, left=False):
+    """Exact shots of the frames made at START, START + STEP... to END, which the program writes to its SD card
+    (remote_3ds.c) and this then reads: SHOTS/TAG-RETRACE.png, by the retrace each frame was made at."""
+    folder = "sdmc:/3ds/soal/burst"
+    wait_for(address, start - 120)
+    answer, connection = ask(address, "burst %d %d %d%s" % (start, end, step, " left" if left else ""), timeout=600)
+    connection.close()
+    print(answer.strip())
+    answer, connection = ask(address, "list %s" % folder)
+    words = answer.split()
+    if len(words) != 2 or words[0] != "list":
+        connection.close()
+        sys.exit(answer)
+    names = read_exactly(connection, int(words[1])).decode("utf-8", "replace").split()
+    connection.close()
+    for name in sorted(n for n in names if n.endswith(".bin")):  # the program left only this burst's there
+        made = int(name[:-4])
+        if made < start or made > end + 120:
+            continue
+        data = get(address, "%s/%s" % (folder, name), None)
+        line, _, pixels = data.partition(b"\n")
+        write_shot(line.decode().split(), pixels, SHOTS / ("%s-%05d.png" % (tag, made)))
 
 
 def list_folder(address, path):
@@ -296,6 +326,12 @@ def main():
     one = commands.add_parser("shot", help="a screenshot, as a PNG")
     one.add_argument("--bottom", action="store_true", help="the bottom screen (its picture)")
     one.add_argument("--out", help="the PNG to write (default build/arm-probe/3ds/shots/SCREEN-TIME.png)")
+    one = commands.add_parser("burst", help="exact shots of many frames, written on the SD card, then read")
+    one.add_argument("start", type=int)
+    one.add_argument("end", type=int)
+    one.add_argument("step", type=int, nargs="?", default=2, help="retraces between shots (default 2: each frame)")
+    one.add_argument("--tag", default="burst", help="the PNGs' names: SHOTS/TAG-RETRACE.png")
+    one.add_argument("--left", action="store_true", help="in stereo, only the left eye (twice as many fit)")
     one = commands.add_parser("press", help="hold buttons for some retraces")
     one.add_argument("names", help="A, B, X, Y, START, L, R, Z, UP, DOWN, LEFT, RIGHT, STICK_*, C_*; joined by +")
     one.add_argument("frames", type=int, nargs="?", default=6, help="retraces to hold them (default 6)")
@@ -331,6 +367,9 @@ def main():
             ok = simple(args.address, "status")
         elif args.command == "shot":
             shot(args.address, args.bottom, args.out)
+            ok = True
+        elif args.command == "burst":
+            burst(args.address, args.start, args.end, args.step, args.tag, args.left)
             ok = True
         elif args.command == "press":
             ok = simple(args.address, "press %s %d" % (args.names, args.frames))

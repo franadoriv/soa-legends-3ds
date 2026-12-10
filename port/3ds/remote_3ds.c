@@ -219,6 +219,89 @@ const uint8_t *gfx_pica_shot_get(uint32_t *bytes, uint16_t *columns, uint16_t *r
 
 /* With `at` (the top screen only), the first frame shown that the game made at that retrace or later, copied by the
  * drawing thread (gfx_pica.c), waiting a minute at most; the header then ends with the retrace it was made at. */
+/* "burst FROM TO STEP [left]": exact shots of the top screen (as "shot top RETRACE" takes them) of the frames made at FROM,
+ * FROM + STEP... up to TO, kept in linear memory while they come (at most 40, as many as it gives) and written after
+ * the last to sdmc:/3ds/soal/burst/RETRACE.bin (the shot's header line, then its bytes): the network takes about a
+ * second and a half a shot, and the user's SD card several seconds. A frame missed while one is copied is taken at the
+ * next frame made (its file says when). remote.py burst asks for one and fetches the files. */
+#define BURST_MOST 40
+
+static void burst(int client, const char *from_text, const char *to_text, const char *step_text, const char *eyes)
+{
+    static const char *const names[] = {"RGBA8", "BGR8", "RGB565", "RGB5A1", "RGBA4"};
+    uint32_t from = from_text ? (uint32_t)strtoul(from_text, NULL, 10) : 0;
+    uint32_t to = to_text ? (uint32_t)strtoul(to_text, NULL, 10) : 0;
+    uint32_t step = step_text ? (uint32_t)strtoul(step_text, NULL, 10) : 1, wanted, count = 0, written = 0, room, i;
+    uint32_t sizes[BURST_MOST], made[BURST_MOST];
+    uint16_t columns[BURST_MOST], rows[BURST_MOST];
+    GSPGPU_FramebufferFormat format = gfxGetScreenFormat(GFX_TOP);
+    /* a BGR8 frame of the 400 mode, both eyes, or with "left" its first (the left eye's): the 800 mode ends it */
+    const int left = eyes && strcmp(eyes, "left") == 0;
+    const uint32_t one = 400 * 240 * 3 * (left ? 1 : 2);
+    uint8_t *memory = NULL;
+    char answer[96];
+
+    if (!from || to < from || !step) {
+        send_text(client, "error: burst FROM TO STEP\n");
+        return;
+    }
+    room = (to - from) / step + 1;
+    if (room > BURST_MOST) room = BURST_MOST;
+    while (room && !(memory = linearAlloc((size_t)room * one))) room--;
+    if (!memory) {
+        send_text(client, "error: no memory for a burst\n");
+        return;
+    }
+    for (wanted = from; wanted <= to && count < room && !stopping;) {
+        uint32_t bytes = 0, made_at = 0;
+        uint16_t c = 0, r = 0;
+        const uint8_t *taken = NULL;
+        int waited;
+        if (!gfx_pica_shot_ask(wanted)) break;
+        for (waited = 0; waited < 60000 && !stopping; waited++) {
+            if ((taken = gfx_pica_shot_get(&bytes, &c, &r, &made_at))) break;
+            svcSleepThread(1000000);
+        }
+        if (!taken) break;
+        if (left && bytes == 2 * one) bytes = one;
+        if (bytes > one) break;
+        memcpy(memory + (size_t)count * one, taken, bytes);
+        sizes[count] = bytes, made[count] = made_at, columns[count] = c, rows[count] = r;
+        count++;
+        wanted = (made_at > wanted ? made_at : wanted) + step; /* a frame taken late moves the rest on */
+    }
+    mkdir("sdmc:/3ds/soal/burst", 0777);
+    { /* an earlier burst's shots taken away, so that the folder holds only this one's */
+        DIR *old = opendir("sdmc:/3ds/soal/burst");
+        struct dirent *entry;
+        char path[300];
+        while (old && (entry = readdir(old))) {
+            size_t length = strlen(entry->d_name);
+            if (length < 4 || strcmp(entry->d_name + length - 4, ".bin")) continue;
+            snprintf(path, sizeof path, "sdmc:/3ds/soal/burst/%s", entry->d_name);
+            unlink(path);
+        }
+        if (old) closedir(old);
+    }
+    for (i = 0; i < count; i++) {
+        char path[64], header[96];
+        int file;
+        snprintf(path, sizeof path, "sdmc:/3ds/soal/burst/%05lu.bin", (unsigned long)made[i]);
+        snprintf(header, sizeof header, "shot top %u %u %s %lu %lu\n", columns[i], rows[i],
+                 names[format < 5 ? format : 1], (unsigned long)sizes[i], (unsigned long)made[i]);
+        /* two writes, each one call of the file service (newlib's stream wrote 1 KB a call) */
+        if ((file = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666)) >= 0) {
+            if (write(file, header, strlen(header)) > 0 &&
+                write(file, memory + (size_t)i * one, sizes[i]) == (ssize_t)sizes[i])
+                written++;
+            close(file);
+        }
+    }
+    linearFree(memory);
+    snprintf(answer, sizeof answer, "burst %lu taken, %lu written\n", (unsigned long)count, (unsigned long)written);
+    send_text(client, answer);
+}
+
 static void shot(int client, const char *which, const char *at)
 {
     gfxScreen_t screen = which && strcmp(which, "bottom") == 0 ? GFX_BOTTOM : GFX_TOP;
@@ -655,6 +738,10 @@ static void serve_one(int client)
     if (strcmp(command, "shot") == 0) {
         char *which = strtok_r(NULL, " ", &save);
         shot(client, which, strtok_r(NULL, " ", &save));
+    } else if (strcmp(command, "burst") == 0) {
+        char *from = strtok_r(NULL, " ", &save), *to = strtok_r(NULL, " ", &save);
+        char *step = strtok_r(NULL, " ", &save);
+        burst(client, from, to, step, strtok_r(NULL, " ", &save));
     } else if (strcmp(command, "press") == 0) {
         char *names = strtok_r(NULL, " ", &save), *frames = strtok_r(NULL, " ", &save);
         if (!names) snprintf(answer, sizeof answer, "error: press NAMES [FRAMES]\n");
