@@ -149,6 +149,13 @@ void gfx_decode_compare(GfxState *to, uint32_t compare);
 /* gfx_gl.c: the same drawing on the graphics card, when the port runs live. */
 int gfx_gl_start(void);
 void gfx_gl_triangle(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c);
+#ifdef __3DS__
+/* gfx_pica.c: pictures of the port's own for the sides of the wider picture beside a screen whose background is a sheet
+ * of tiles of one texture (SIDE_SUM: the parchment of the battle results and the menus). gfx_gl_sides(sum): nonzero when
+ * there is one for that texture; gfx_gl_sides_on(1) binds it for the band triangles that follow, 0 the draw's own. */
+int gfx_gl_sides(uint32_t sum);
+void gfx_gl_sides_on(int on);
+#endif
 void gfx_gl_line(const GfxVertex *a, const GfxVertex *b);
 void gfx_gl_point(const GfxVertex *a);
 void gfx_gl_flush(void);

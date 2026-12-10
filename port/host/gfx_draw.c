@@ -1251,6 +1251,89 @@ static void edge_draw(unsigned primitive, const GfxVertex *v, const Span *span)
 }
 #endif
 
+#ifdef __3DS__
+/* The sides beside a sheet of tiles (gfx_pica.c gfx_gl_sides: the parchment of the battle results and the menus, 64x64
+ * tiles of one atlas). A flat tile of that texture whose left or right edge is the console's gets a band from that edge
+ * out to the wider picture's, over the same rows, with the tile's own state and alpha, the picture of the sides in place
+ * of the texture: its left half for the left side, its right half for the right, rows by the console's rows. */
+static void sides_draw(unsigned primitive, const Layout *layout, const uint8_t *data)
+{
+    static const uint8_t pair[3][2][3] = {{{0, 1, 2}, {0, 2, 3}}, {{0, 1, 2}, {2, 1, 3}}, {{0, 1, 2}, {0, 2, 3}}};
+    const uint8_t(*t)[3] = pair[primitive <= 1 ? 0 : primitive - 2];
+    const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
+    uint32_t order = gfx.bp[0x28], image = gfx.bp[0x88], palette = gfx.bp[0x98];
+    const uint8_t *q = data;
+    GfxVertex v[4], band[4];
+    GfxTexture *texture;
+    EdgeView e;
+    float low = 1.0e30f, high = -1.0e30f, front;
+    unsigned i, k, n, side;
+    int left, right;
+    Raw raw;
+
+    if (!(p[6] & 1) || primitive > 4 || layout->pos != DIRECT || layout->nrm > DIRECT || layout->col[0] > DIRECT ||
+        layout->col[1] > DIRECT || !(order >> 6 & 1) || (order & 7) != 0)
+        return;
+    for (i = 0; i < 8; i++) {
+        if (layout->tex[i] > DIRECT) return;
+    }
+    e.sx = gfx_float(viewport[0]), e.sy = gfx_float(viewport[1]);
+    e.ox = gfx_float(viewport[3]) - (float)((gfx.bp[0x59] & 0x3FF) * 2);
+    e.oy = gfx_float(viewport[4]) - (float)((gfx.bp[0x59] >> 10 & 0x3FF) * 2);
+    for (i = 0; i < 4; i++) {
+        const uint32_t *m;
+        float x;
+        q = decode(q, layout, &raw);
+        m = &gfx.xf_memory[raw.matrix[0] * 4];
+        x = gfx_float(m[0]) * raw.pos[0] + gfx_float(m[1]) * raw.pos[1] + gfx_float(m[2]) * raw.pos[2] + gfx_float(m[3]);
+        x = e.sx * (gfx_float(p[0]) * x + gfx_float(p[1])) + e.ox;
+        if (x < low) low = x;
+        if (x > high) high = x;
+    }
+    left = low >= -1.0f && low <= 1.0f && high < 639.0f;
+    right = high >= 639.0f && high <= 641.0f && low > 1.0f;
+    if (!left && !right) return;
+    texture = gfx_texture((gfx.bp[0x94] & 0xFFFFFF) << 5, (image & 0x3FF) + 1, (image >> 10 & 0x3FF) + 1,
+                          image >> 20 & 15, palette & 0x3FF, palette >> 10 & 3);
+    if (!texture || !gfx_gl_sides(texture->sum)) return;
+    prepare_lighting();
+    reference_mode = FROM_MEMORY;
+    for (i = 0; i < 4; i++) {
+        data = decode(data, layout, &raw);
+        vertex(&raw, &v[i], 0);
+    }
+    front = edge_area(&e, &v[t[0][0]], &v[t[0][1]], &v[t[0][2]]);
+    gfx_gl_sides_on(1);
+    for (side = 0; side < 2; side++) {
+        float at = side ? high : low, far = side ? 320.0f + gfx_pica_span_reach + 2.0f : 320.0f - gfx_pica_span_reach - 2.0f;
+        if (side ? !right : !left) continue;
+        for (i = 0; i < 2; i++) {
+            const GfxVertex *corner[3] = {&v[t[i][0]], &v[t[i][1]], &v[t[i][2]]};
+            if (!edge_cut(&e, corner, at, &band[1])) continue;
+            band[0] = band[1], band[3] = band[2];
+            band[0].x = (far - e.ox) / e.sx * band[0].w;
+            band[3].x = (far - e.ox) / e.sx * band[3].w;
+            for (n = 0; n < 4; n++) {
+                float x = edge_x(&e, &band[n]), y = edge_y(&e, &band[n]), u, w;
+                u = side ? 0.5f + (x - 640.0f) / 160.0f : (x + 80.0f) / 160.0f;
+                /* half a texel in from each half's ends (the picture is 80x240: each side 40 columns) */
+                if (side) u = u < 0.5f + 0.5f / 80.0f ? 0.5f + 0.5f / 80.0f : u > 1.0f - 0.5f / 80.0f ? 1.0f - 0.5f / 80.0f : u;
+                else u = u < 0.5f / 80.0f ? 0.5f / 80.0f : u > 0.5f - 0.5f / 80.0f ? 0.5f - 0.5f / 80.0f : u;
+                w = y / 480.0f;
+                w = w < 0.5f / 240.0f ? 0.5f / 240.0f : w > 1.0f - 0.5f / 240.0f ? 1.0f - 0.5f / 240.0f : w;
+                for (k = 0; k < 8; k++) band[n].tex[k][0] = u, band[n].tex[k][1] = w, band[n].tex[k][2] = 1.0f;
+                /* white: the sheet's edge tiles are its dark surround, a tile darkened by its colour (16, 8, 0);
+                 * the picture has the surround's colour itself. The alpha stays the tile's. */
+                for (k = 0; k < 2; k++) band[n].color[k][0] = band[n].color[k][1] = band[n].color[k][2] = 255.0f;
+            }
+            edge_triangle(&e, &band[0], &band[1], &band[2], front);
+            edge_triangle(&e, &band[0], &band[2], &band[3], front);
+        }
+    }
+    gfx_gl_sides_on(0);
+}
+#endif
+
 static float anchor_left, anchor_right; /* the "anchor" trace's */
 
 static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count,
@@ -1289,6 +1372,7 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
             given = NULL;
             return;
         }
+        if (count == 4 && !span.kind) sides_draw(primitive, layout, data);
     }
     gpu = gfx.gl && !port_trace("vertex") ? gfx_gl_gpu_draw(primitive) : 0;
     if (gpu && gfx_pica_draw && !gfx_check_vertex && !port_trace("draw") && !port_trace("caller") &&

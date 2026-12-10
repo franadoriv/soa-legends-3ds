@@ -361,6 +361,12 @@ static unsigned unit_coords;
 static int unit_retry;
 static int units_flat;              /* every texture bound is at most FLAT_TEXELS a side: a colour, not a picture */
 static int units_repeat;            /* every picture bound repeats both ways (a layer of haze or clouds) */
+static int sides_on;                /* gfx_gl_sides_on: map 0 is the picture of the sides (sides_art) */
+static PicaTexture sides_art;       /* gfx_gl_sides: the picture of the sides, both of them side by side */
+static uint32_t sides_sum;          /* the texture it goes with; 0 before it was looked for */
+static int sides_state;             /* 0 not looked for, 1 loaded, -1 none */
+static unsigned sides_width, sides_height; /* the picture's, within sides_art's powers of two */
+static const GfxBinding sides_sampler = {NULL, 0, 0, 1, 1, 0, 0, 0, 0}; /* clamped, linear, no mipmaps */
 #define FLAT_TEXELS 16
 static int ras_channel;             /* the lit channel the vertices carry as their colour */
 /* A last stage that only adds the other channel's colour (PREV + RAS): drawn as a second pass (second_pass). The
@@ -659,6 +665,77 @@ static int plain_edges(const GfxSpan *s)
         pictures++;
     }
     return pictures > 0;
+}
+
+static unsigned power_of_two(unsigned size);
+static int texture_flip;
+
+/* Pictures of the port's own for the sides (gfx.h). romfs:/textures/sides-SUM-WxH.rgba (or SOAL_TEXTURES's folder):
+ * RGBA bytes, the left side's W/2 columns then the right side's, H rows from the top of the console's picture; each
+ * side as wide as what the 400-pixel picture adds on that side. Made from the game's art (build/art), so only in the
+ * program's RomFS, never in the repository. */
+int gfx_gl_sides(uint32_t sum)
+{
+    static const uint32_t known[] = {0x627427C9u}; /* the parchment's atlas (battle results, menus) */
+    char path[160];
+    unsigned width = 80, height = 240, w2, h2, x, y, tiles_across;
+    uint8_t *pixels;
+    uint32_t *out;
+    FILE *f;
+    size_t i;
+
+    if (sides_state) return sides_state > 0 && sum == sides_sum;
+    for (i = 0; i < sizeof known / sizeof known[0] && known[i] != sum; i++) {
+    }
+    if (i == sizeof known / sizeof known[0]) return 0;
+    sides_state = -1;
+    snprintf(path, sizeof path, "%s/sides-%08lX-%ux%u.rgba", port_setting("SOAL_TEXTURES", "romfs:/textures"),
+             (unsigned long)sum, width, height);
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    pixels = malloc((size_t)width * height * 4);
+    if (!pixels || fread(pixels, 4, (size_t)width * height, f) != (size_t)width * height) {
+        fclose(f);
+        free(pixels);
+        port_log("PICA: %s is not %ux%u RGBA", path, width, height);
+        return 0;
+    }
+    fclose(f);
+    w2 = power_of_two(width), h2 = power_of_two(height), tiles_across = w2 >> 3;
+    if (!C3D_TexInit(&sides_art.tex, (u16)w2, (u16)h2, GPU_RGBA8)) {
+        free(pixels);
+        return 0;
+    }
+    out = (uint32_t *)sides_art.tex.data;
+    memset(out, 0, (size_t)w2 * h2 * 4);
+    for (y = 0; y < height; y++) {
+        unsigned row = texture_flip & 1 ? y : h2 - 1 - y;
+        size_t row_base = (size_t)(row >> 3) * tiles_across * 64;
+        for (x = 0; x < width; x++) {
+            unsigned column = texture_flip & 2 ? w2 - 1 - x : x;
+            const uint8_t *c = &pixels[(y * width + x) * 4];
+            out[row_base + (column >> 3) * 64 + morton[(row & 7) * 8 + (column & 7)]] =
+                (uint32_t)c[0] << 24 | (uint32_t)c[1] << 16 | (uint32_t)c[2] << 8 | c[3];
+        }
+    }
+    free(pixels);
+    GSPGPU_FlushDataCache(out, (u32)w2 * h2 * 4);
+    C3D_TexSetFilter(&sides_art.tex, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetWrap(&sides_art.tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    sides_art.owner = NULL, sides_art.version = 0, sides_art.upload = ++texture_upload, sides_art.frame = frames;
+    sides_art.width = (uint16_t)w2, sides_art.height = (uint16_t)h2, sides_art.levels = 1, sides_art.ready = 1;
+    sides_width = width, sides_height = height, sides_sum = sum, sides_state = 1;
+    port_log("PICA: the sides beside texture %08lX from %s", (unsigned long)sum, path);
+    return 1;
+}
+
+void gfx_gl_sides_on(int on)
+{
+    if (on == sides_on) return;
+    gfx_gl_flush();
+    sides_on = on;
+    span_units = 1;
+    gfx.state_changed = 1;
 }
 
 /* gfx.h: asked by gfx_draw.c before each draw while the picture is wider than the console's (gfx_pica_spans). */
@@ -2190,6 +2267,17 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
                 break;
         }
         if (u < unit_count || unit_count == UNITS) continue;
+        if (sides_on && (stage->tex_map & 7) == 0 && sides_state > 0) {
+            Unit *n = &units[unit_count];
+            n->map = 0, n->coord = stage->tex_coord & 7, n->order = SWAP_IDENTITY;
+            n->st[0][0] = (float)sides_width / sides_art.width, n->st[0][1] = n->st[0][2] = 0.0f;
+            n->st[1][0] = 0.0f, n->st[1][1] = -(float)sides_height / sides_art.height, n->st[1][2] = 1.0f;
+            bound[unit_count] = (UnitBinding){&sides_art, &sides_sampler};
+            units_flat = 0, units_repeat = 0;
+            unit_coords |= 1u << n->coord;
+            unit_count++;
+            continue;
+        }
         copy = screen_copy_of(binding->texture);
         p = copy ? &screen_texture
                  : order != SWAP_IDENTITY ? swapped_texture(binding->texture, order)
@@ -2741,7 +2829,7 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
     set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]),
                    gfx_float(viewport[3]) - (float)state->offset_x + shift, gfx_float(viewport[4]) - (float)state->offset_y,
                    gfx_float(viewport[2]), gfx_float(viewport[5]), stretch);
-    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !anchored
+    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !anchored && !sides_on
                     ? FRAME_LEFT
                     : picture_side);
     set_transform();
