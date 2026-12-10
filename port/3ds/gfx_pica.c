@@ -1492,6 +1492,37 @@ static int upload(GfxTexture *t, PicaTexture *p)
     return 1;
 }
 
+/* The largest block linear memory can give now, in bytes, to 64 KB (a measuring aid for the log). */
+static uint32_t largest_linear(void)
+{
+    uint32_t low = 0, high = linearSpaceFree() / 65536 + 1;
+    while (low + 1 < high) {
+        uint32_t mid = (low + high) / 2;
+        void *block = linearAlloc((size_t)mid * 65536);
+        if (block) linearFree(block), low = mid;
+        else high = mid;
+    }
+    return low * 65536;
+}
+
+/* A texture a draw wants that the PICA cannot have: the draw samples white in its place (as the console does with no
+ * texture), so a model shows lit but blank. Logged, at most 40 times a run and once a texture a second. */
+static PicaTexture *texture_failed(const GfxTexture *t, const char *why)
+{
+    static unsigned logged;
+    static uint32_t last_address, last_frame;
+    if (logged < 40 && (t->address != last_address || frames > last_frame + 60)) {
+        logged++;
+        last_address = t->address, last_frame = frames;
+        port_log("PICA: frame %lu (retrace %lu): texture %08lX %ux%u format %u not drawn (white): %s; linear %lu KB free "
+                 "(largest block %lu KB), %d textures held",
+                 (unsigned long)frames, (unsigned long)gfx_frame_made_at(), (unsigned long)t->address,
+                 (unsigned)t->width, (unsigned)t->height, (unsigned)t->format, why,
+                 (unsigned long)linearSpaceFree() / 1024, (unsigned long)largest_linear() / 1024, texture_count);
+    }
+    return NULL;
+}
+
 static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
 {
     PicaTexture *p = NULL;
@@ -1512,7 +1543,7 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
                 texture_count++;
             } else { /* the table is full: the slot drawn with longest ago */
                 i = oldest_texture(0);
-                if (i < 0) return NULL;
+                if (i < 0) return texture_failed(t, "the table full of this frame's textures");
                 texture_counts.evicted++;
                 if (textures[i].frame + 2 > frames) texture_counts.evicted_hot++;
                 if (textures[i].ready) C3D_TexDelete(&textures[i].tex);
@@ -1538,12 +1569,12 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
     width = power_of_two(t->width), height = power_of_two(t->height);
     if (width > 1024 || height > 1024) {
         too_big++;
-        return NULL;
+        return texture_failed(t, "too large");
     }
     gfx_texture_replace_again(t); /* the bytes about to be read may be the game's again */
     source = texture_source(t, levels);
     if (!source && levels > 1) source = texture_source(t, levels = 1); /* levels past the game's memory */
-    if (!source) return NULL;
+    if (!source) return texture_failed(t, "not in the console's memory");
     port_time_push(PORT_TIME_TEXTURE);
     format = pica_format(t, source, levels);
     port_time_pop();
@@ -1552,7 +1583,7 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
         RetiredTexture *old = malloc(sizeof *old);
         if (!old) {
             no_memory++;
-            return NULL;
+            return texture_failed(t, "no heap for the old storage");
         }
         /* Earlier draws still hold this address, even when the new decoding fits in the old storage. */
         old->tex = p->tex;
@@ -1568,7 +1599,7 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
         (in_vram(p->tex.data) && !vram_copy_room())) {
         if (p->ready) C3D_TexDelete(&p->tex);
         p->ready = texture_init(&p->tex, width, height, format, levels);
-        if (!p->ready) return NULL;
+        if (!p->ready) return texture_failed(t, "no linear memory or VRAM for it");
         p->width = (uint16_t)width, p->height = (uint16_t)height, p->levels = (uint8_t)levels;
         p->version = ~t->version;
     }
@@ -1580,7 +1611,7 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
         if (done) note_upload(t, p, reason);
         if (!done) {
             no_memory++;
-            return NULL;
+            return texture_failed(t, "the upload failed");
         }
         p->version = t->version;
         p->upload = ++texture_upload;
@@ -2289,7 +2320,9 @@ static int read_later(const GfxStage *stage, unsigned from, unsigned count, unsi
 
 /* The console's stages as planned. The overbright idiom of the battles' models: Cj = 2x not clamped, Cm = 2x clamped,
  * then Cn = Cj - Cm, the part of 2x past 1 (added to PREV after). The PICA clamps every stage to 1, so Cj would be Cm
- * and the part 0: the three stages are planned as one, Cn = 2 (x - 1/2) clamped (a half of 128/255). */
+ * and the part 0: the three stages are planned as one, Cn = 2 (x - 1/2) clamped (a half of 128/255). The texture's
+ * unit and swap need to agree only when x is the texture, the rasterized swap only when x is the rasterized colour
+ * (the first battle's characters at times choose another texture swap for Cj than for Cm, the colour being x). */
 static unsigned rewrite_stages(const GfxState *state, GfxStage *out)
 {
     unsigned i, n = 0, count = state->stage_count;
@@ -2298,8 +2331,10 @@ static unsigned rewrite_stages(const GfxState *state, GfxStage *out)
         const GfxStage *a = &state->stage[i], *b = a + 1, *c = a + 2;
         if (i + 2 < count && doubles(a) && doubles(b) && a->color_in[0] == b->color_in[0] && !a->color_clamp &&
             b->color_clamp && (a->color_dest & 3) != (b->color_dest & 3) && a->ras_channel == b->ras_channel &&
-            a->tex_enable == b->tex_enable && a->tex_map == b->tex_map && a->tex_coord == b->tex_coord &&
-            !memcmp(a->ras_swap, b->ras_swap, 4) && !memcmp(a->tex_swap, b->tex_swap, 4) &&
+            (a->color_in[0] >= 10 || (a->tex_enable == b->tex_enable && a->tex_map == b->tex_map &&
+                                      a->tex_coord == b->tex_coord && !memcmp(a->tex_swap, b->tex_swap, 4))) &&
+            (a->color_in[0] < 10 || a->color_in[0] > 11 || !memcmp(a->ras_swap, b->ras_swap, 4)) &&
+            (a->color_in[0] != 14 || a->konst_color == b->konst_color) &&
             c->color_in[0] == 2 * (b->color_dest & 3) && c->color_in[1] == 15 && c->color_in[2] == 15 &&
             c->color_in[3] == 2 * (a->color_dest & 3) && c->color_op == 1 && c->color_bias == 0 &&
             c->color_scale == 0 && alpha_passes(a) && alpha_passes(b) && alpha_passes(c) &&
@@ -2350,6 +2385,44 @@ static int second_stage(const GfxStage *stages, unsigned count)
     return last->ras_channel + 1;
 }
 
+/* A measuring aid: the stages of each environment planned with a stale register read (a register a stage wrote two or
+ * more stages before, read as its starting value), logged once each (up to 24): the console's TEV words (colour, alpha),
+ * the stages' order (texture coordinate, map, enable, rasterized channel), the registers' starting values. */
+static uint32_t stale_before;
+
+static void stale_log(const GfxState *state, const uint32_t *tev, uint32_t reads)
+{
+    static uint32_t seen[24];
+    static unsigned seen_count;
+    uint32_t hash = 2166136261u;
+    unsigned i, k;
+    char line[1024];
+    int at;
+
+    for (i = 0; i < state->stage_count; i++) {
+        hash = (hash ^ tev[2 * i]) * 16777619u;
+        hash = (hash ^ (tev[2 * i + 1] & ~0xFu)) * 16777619u;
+    }
+    for (i = 0; i < seen_count; i++) {
+        if (seen[i] == hash) return;
+    }
+    if (seen_count == 24) return;
+    seen[seen_count++] = hash;
+    at = snprintf(line, sizeof line, "PICA: stale reads (%lu) at frame %lu, retrace %lu, %u stages:", (unsigned long)reads,
+                  (unsigned long)frames, (unsigned long)gfx_frame_made_at(), (unsigned)state->stage_count);
+    for (i = 0; i < state->stage_count && at < (int)sizeof line - 80; i++) {
+        const GfxStage *g = &state->stage[i];
+        at += snprintf(line + at, sizeof line - at, " [%06lX %06lX t%u m%u e%u r%u]", (unsigned long)(tev[2 * i] & 0xFFFFFF),
+                       (unsigned long)(tev[2 * i + 1] & 0xFFFFFF), (unsigned)g->tex_coord, (unsigned)g->tex_map,
+                       (unsigned)g->tex_enable, (unsigned)g->ras_channel);
+    }
+    for (k = 1; k < 4 && at < (int)sizeof line - 40; k++) {
+        at += snprintf(line + at, sizeof line - at, " C%u=%d,%d,%d,%d", k - 1, gfx.tev_register[k][0], gfx.tev_register[k][1],
+                       gfx.tev_register[k][2], gfx.tev_register[k][3]);
+    }
+    port_log("%s", line);
+}
+
 static void environment(const GfxState *state, const uint32_t *tev, int slot)
 {
     static GfxStage stage_slots[2][16];
@@ -2381,6 +2454,7 @@ static void environment(const GfxState *state, const uint32_t *tev, int slot)
         bind_units(bound, tev_units);
         return;
     }
+    stale_before = stale_reads;
     memset(ep, 0, sizeof *ep);
     for (k = 0; k < 4; k++) ep->written_by[0][k] = ep->written_by[1][k] = -1;
     ep->captured[0] = ep->captured[1] = -1;
@@ -2452,6 +2526,7 @@ static void environment(const GfxState *state, const uint32_t *tev, int slot)
         cb->operand[0][0] = GPU_TEVOP_RGB_SRC_COLOR;
         ep->count = 1;
     }
+    if (stale_reads != stale_before) stale_log(state, tev, stale_reads - stale_before);
     commit(ep);
     env_committed = slot;
     env_ras[slot] = ras_channel;
