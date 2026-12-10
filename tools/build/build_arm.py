@@ -141,8 +141,8 @@ if N3DS:
             "const uint8_t port_bottom_picture[320 * 240 * 3] __attribute__((aligned(4))) = {\n%s\n};\n"
             % (source.relative_to(ROOT).as_posix(), rows))
     put("bottom_picture.c", text)
-    # The opening title's "3DS" (intro_3ds.c): the letters of port/3ds/textures/title-3ds.png as RGBA8, rows from the top.
-    source = ROOT / "port" / "3ds" / "textures" / "title-3ds.png"
+    # The opening title's "3D" (intro_3ds.c): the letters of port/3ds/textures/title-3d.png as RGBA8, rows from the top.
+    source = ROOT / "port" / "3ds" / "textures" / "title-3d.png"
     width, height, pixels = png.read(source)
     rows = ",\n".join(",".join("%d" % byte for byte in pixels[i:i + 48]) for i in range(0, len(pixels), 48))
     text = ("/* %s for the opening's title, made by build_arm.py */\n#include <stdint.h>\n\n"

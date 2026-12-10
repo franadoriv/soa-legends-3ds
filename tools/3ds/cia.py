@@ -70,12 +70,12 @@ PYCGFX = ("https://github.com/skyfloogle/pycgfx/archive/6c2e0cd53a5f4c3265b9aa9a
           "d16c384bc06c442c928d43c7322684bbb8c6254d6eda7d68fb59932d5c90439e")
 PACKAGES = ("gltflib==1.0.13", "pillow==13.0.0")
 
-# Where the title screen's atlas (title/ts900000.mld, 1024x512) has the logo, and the port's "3DS" laid under it
+# Where the title screen's atlas (title/ts900000.mld, 1024x512) has the logo, and the port's "3D" laid under it
 # (port/3ds/textures/list.txt).
 LOGO_FILE = "title/ts900000.mld"
 LOGO_BOX = (35, 57, 614, 266)
 EMBLEM_BOX = (133, 143, 80, 66)  # around the skull on the logo's ribbon: left, top, width, height
-LAYER_3DS = ("title-3ds.png", 496, 199)
+LAYER_3D = ("title-3d.png", 513, 199)
 # The banner's tune: the start of the title theme.
 TUNE = ("sound/m02_L.dsp", "sound/m02_R.dsp", 3.0, 0.6)  # left, right, seconds, fade-out seconds
 
@@ -143,11 +143,11 @@ def converter():
 
 
 def logo(disc):
-    """The title's logo with the port's "3DS" under it, cropped: (width, height, RGBA)."""
+    """The title's logo with the port's "3D" under it, cropped: (width, height, RGBA)."""
     data = disc_art.load(LOGO_FILE, disc)
     atlas = disc_art.gvr(data, disc_art.mld_textures(data)[0])
     width, height, pixels = disc_art.decode(data, atlas)
-    picture, x, y = LAYER_3DS
+    picture, x, y = LAYER_3D
     lw, lh, layer = png.read(texture.LAYERS / picture)
     pixels = disc_art.over(pixels, width, height, layer, lw, lh, x, y)
     x0, y0, x1, y1 = LOGO_BOX

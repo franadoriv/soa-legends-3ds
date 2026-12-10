@@ -339,7 +339,7 @@ void port_live_frame(const uint8_t *rgb)
     }
 }
 
-extern volatile int port_intro_sound_on;                  /* intro_3ds.c: the opening title's "3DS" sounds */
+extern volatile int port_intro_sound_on;                  /* intro_3ds.c: the opening title's "3D" sounds */
 void port_intro_sound_add(int16_t *left, int16_t *right);
 
 /* 32 kHz stereo frames, left then right, into buffers of SOAL_SOUND_FRAMES (10 ms) queued on the DSP as they fill;

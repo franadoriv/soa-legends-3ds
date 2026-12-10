@@ -131,8 +131,8 @@ upright strokes are one of the console's pixels wide, come out blurred there. Th
 one pixel to a texel, without filtering, and look the same in the 800-pixel mode (two columns to a texel); the game's
 other signs (Japanese brackets, symbols) stay its own.
 
-In the opening, a quarter of a second after the title has come in and settled from its white glow, the port's "3DS"
-(`port/3ds/textures/title-3ds.png`, the letters the title screen shows) comes in under the ribbon's tail the same way:
+In the opening, a quarter of a second after the title has come in and settled from its white glow, the port's "3D"
+(`port/3ds/textures/title-3d.png`, the letters the title screen shows) comes in under the ribbon's tail the same way:
 the screen flashes, the letters appear as a white glow grown large with cyan rays behind them, shrink into place and
 settle into their colours; in stereo they come out of the screen and settle as far out as the title stands. They fade
 with the title over the flag that comes up behind it. A sound of their own comes with them, mixed into the game's on its
@@ -153,7 +153,7 @@ a texture whose bytes sum to a picture's, the picture is written over the textur
 after uses it; it is written again before the GPU reads a texture of that size and format (the game may have loaded its
 own bytes again where the cache's quick check does not look). Two kinds:
 - layers over part of a texture, listed in `port/3ds/textures/list.txt` (the picture, a PNG with alpha in that folder;
-  the texture's format, size and sum; where the picture goes in it): the "3DS" under the title logo is one. The
+  the texture's format, size and sum; where the picture goes in it): the "3D" under the title logo is one. The
   program lays them over the game's own texels, so only the port's picture is in the repository. Only for RGB565,
   RGB5A3 and RGBA8 textures.
 - whole textures: `python tools/3ds/texture.py DUMP PICTURE.png` makes one from a PNG of the texture's size, in the

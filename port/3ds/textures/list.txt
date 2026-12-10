@@ -4,5 +4,5 @@
 # the picture's top left corner goes in that texture (texels from its top left). Only for the formats RGB565 (4),
 # RGB5A3 (5) and RGBA8 (6).
 #
-# The "3DS" under the title logo, in the title screen's atlas.
-title-3ds.png 5 1024x512 C39D43DF 496 199
+# The "3D" under the title logo, in the title screen's atlas.
+title-3d.png 5 1024x512 C39D43DF 513 199

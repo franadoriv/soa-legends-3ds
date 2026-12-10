@@ -1,6 +1,6 @@
-/* The "3DS" of the opening's title (SOAL_INTRO_3DS, default 1). After the narration the opening's title comes in: its
+/* The "3D" of the opening's title (SOAL_INTRO_3DS, default 1). After the narration the opening's title comes in: its
  * letters fly together, it turns into a white glow with rays of light behind it, and settles into its colours. A
- * quarter of a second after that, the port's "3DS" (port/3ds/textures/title-3ds.png, the letters the title screen shows
+ * quarter of a second after that, the port's "3D" (port/3ds/textures/title-3d.png, the letters the title screen shows
  * under the logo) comes in the same way, with a punch: the screen flashes white, the letters appear as a white glow
  * grown large with cyan rays of light behind them, shrink into place under the ribbon's tail and settle into their own
  * colours; in stereo they come out of the screen and settle as far out as the logo stands. They fade with the title, over the
@@ -30,11 +30,11 @@
  * half as wide; each is drawn at its own place. */
 static int across = 1;
 
-extern const uint8_t port_intro_letters[]; /* build_arm.py: title-3ds.png, RGBA8 rows from the top, alpha not mixed in */
+extern const uint8_t port_intro_letters[]; /* build_arm.py: title-3d.png, RGBA8 rows from the top, alpha not mixed in */
 extern const int port_intro_letters_width, port_intro_letters_height;
 
 /* Where and when, in the console's pixels and in retraces from the title's glow. */
-#define CENTRE_X 548.0f /* under the ribbon's tail, beside the trademark */
+#define CENTRE_X 548.5f /* under the ribbon's tail, beside the trademark: list.txt's layer's middle */
 #define CENTRE_Y 334.0f
 #define SIZE 1.0f        /* the letters' size: the console's pixels to a texel of the picture */
 #define LEAVE 290        /* the title fades over the flag (x86 frames: about 2542 to 2566 of the opening, its glow at 2250) */
@@ -515,7 +515,7 @@ void port_3ds_intro(int t, int eyes, float eye_pixels, int width)
         if (took > most) most = took;
     }
     if (drawn && t + 2 >= LEAVE + LEAVING) { /* their last frame: what they cost the GSP thread, which holds the game's */
-        port_log("intro: the \"3DS\" drawn in %lu frames, %.2f ms a frame, %.2f at most", (unsigned long)drawn,
+        port_log("intro: the \"3D\" drawn in %lu frames, %.2f ms a frame, %.2f at most", (unsigned long)drawn,
                  (double)all / drawn * 1000.0 / SYSCLOCK_ARM11, (double)most * 1000.0 / SYSCLOCK_ARM11);
         drawn = 0, all = 0, most = 0;
     }
