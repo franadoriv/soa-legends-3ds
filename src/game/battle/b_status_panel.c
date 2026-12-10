@@ -36,6 +36,12 @@ extern void fn_80299040(void *);
 extern void texSelectIndexClamped(void *, s16);
 extern void bStatusPanelDrawTexturedQuad(f32 *, f32 *, u32, f32);
 extern UnkTask *lbl_803475A8;
+#ifdef PORT_GUEST
+/* The port: a widget's draws anchored to an edge of a picture wider than the console's (port/host/gfx_fifo.c), -100
+ * left to 100 right, 0 at the end; and what that moves them by, in the console's pixels. */
+extern void port_hud_anchor(s32 percent);
+extern s32 port_hud_shift(s32 percent);
+#endif
 extern u8 *lbl_80309DE4[];
 extern s16 lbl_80309DCC[];
 extern u8 lbl_803098C8[];
@@ -707,6 +713,11 @@ void bStatusPanelTask(UnkTask *task)
         work->panelDepth = work->priority;
         work->panelTextureList = work->nameTextureList;
         work->panelTextureIndex = work->nameTextureIndex;
+#ifdef PORT_GUEST
+        /* the port: the target's panel (mode 2, at a fixed place) at the edge of the picture on its side */
+        s32 anchor = work->displayMode == 2 ? (fn_800290A8_Q5(work->panelX) < 320 ? -100 : 100) : 0;
+        if (anchor) port_hud_anchor(anchor);
+#endif
         hudDrawStatusPanel(work, bStatusPanelTextureLists[0], work->displayMode);
         if (work->displayMode == 2) {
             x = fn_800290A8_Q5(work->panelX);
@@ -726,8 +737,15 @@ void bStatusPanelTask(UnkTask *task)
             vector[1] = work->worldY + work->modelHeight * bStatusPanelHalf;
             vector[2] = work->worldZ;
             njProjectScreen(0, vector, screen);
+#ifdef PORT_GUEST
+            /* the line from the panel, moved with it, to the actor, where the console puts it */
+            port_hud_anchor(0);
+            bStatusPanelDrawSelectionLink(fn_800290A8_Q5(work->panelX) + port_hud_shift(anchor), (s32)work->panelY,
+                        (s32)screen[0], (s32)screen[1], work->actorId < 4 ? 0 : 1);
+#else
             bStatusPanelDrawSelectionLink(fn_800290A8_Q5(work->panelX), (s32)work->panelY,
                         (s32)screen[0], (s32)screen[1], work->actorId < 4 ? 0 : 1);
+#endif
         }
     }
     if (!(work->flags & 0x08000000) && !(work->flags & 0x04000000) && work->removedIconMask != 0) {

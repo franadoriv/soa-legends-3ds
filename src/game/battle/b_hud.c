@@ -23,6 +23,15 @@ extern u8 lbl_802C7C34[], lbl_802C4BF0[];
 extern u8 *lbl_80309DE4[];
 extern f32 lbl_80302A00[7];
 
+#ifdef PORT_GUEST
+/* The port: a widget's draws anchored to an edge of a picture wider than the console's (port/host/gfx_fifo.c), -100
+ * left to 100 right, 0 at the end. */
+extern void port_hud_anchor(s32 percent);
+#define HUD_ANCHOR(percent) port_hud_anchor(percent)
+#else
+#define HUD_ANCHOR(percent)
+#endif
+
 #define S8(p, o) (*(s8 *)((u8 *)(p) + (o)))
 #define U8(p, o) (*(u8 *)((u8 *)(p) + (o)))
 #define S16(p, o) (*(s16 *)((u8 *)(p) + (o)))
@@ -139,6 +148,7 @@ void bHudElementSelectorTask(UnkTask *task)
 {
     s32 i;
     f32 z;
+    HUD_ANCHOR(-100);
     switch (task->unk19[0]) {
     case 0: case 0xFE:
         bHudElementSelectorPulseDirection = 1;
@@ -191,6 +201,7 @@ void bHudElementSelectorTask(UnkTask *task)
         task->unk18 |= 0x40;
         break;
     }
+    HUD_ANCHOR(0);
 }
 
 void bHudClosePartyStatus(void)
@@ -256,12 +267,16 @@ void bHudPartyStatusTask(UnkTask *task)
         if (lbl_80347324 == 0) {
             bHudStatusDisplayMode = S8(work, 0);
             if (bHudStatusDisplayMode == 0) {
+                HUD_ANCHOR(-100);
                 bHudDrawPartyStatusPanel(work, SPRITES(task), (s8)lbl_8034732C, 0);
             } else {
                 for (i = 0; i < bHudStatusPartyCount; ++i) {
+                    /* the port: the panels spread across the picture, the first at its left edge, the last at its right */
+                    HUD_ANCHOR(bHudStatusPartyCount > 1 ? -100 + 200 * i / (bHudStatusPartyCount - 1) : -100);
                     bHudDrawPartyStatusPanel(work, SPRITES(task), (s8)i, (s8)i);
                 }
             }
+            HUD_ANCHOR(0);
         }
         break;
     case 2:
@@ -441,6 +456,7 @@ BattleHudSpriteImage *bHudGetDigitSprite(s16 value)
 void bHudSelectionListTask(UnkTask *task)
 {
     s32 type;
+    HUD_ANCHOR(-100);
     switch (task->unk19[0]) {
     case 0: case 0xFE:
         lbl_80346AEC = bHudListDescriptionVisible = 0;
@@ -559,6 +575,7 @@ void bHudSelectionListTask(UnkTask *task)
         break;
     case 0xFF: task->unk18 |= 0x40; break;
     }
+    HUD_ANCHOR(0);
 }
 
 /* NON_MATCHING: bHudDrawSelectionList - Range-test/switch, literal-pool and scheduling probes retain register and branch-layout differences; all menu modes and selection sentinel paths were reviewed. */
@@ -840,6 +857,7 @@ void bHudCommandWheelTask(UnkTask *task)
     s32 i, direction, next;
     f32 angle, blend, shade;
     BattleHudSpriteImage *currentSprite, *nextLabel, *outgoingHighlight;
+    HUD_ANCHOR(-100);
     switch (task->unk19[0]) {
     case 0: case 0xFE:
         bHudWheelLastTask = task;
@@ -1077,6 +1095,7 @@ void bHudCommandWheelTask(UnkTask *task)
         break;
     case 0xFF: task->unk18 |= 0x40; break;
     }
+    HUD_ANCHOR(0);
 }
 
 void bHudGetCommandWheelLabelSprites(UnkTask *task, BattleHudSpriteImage **currentLabel,

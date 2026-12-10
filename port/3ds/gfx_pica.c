@@ -75,6 +75,9 @@ static int shown_eyes[4]; /* the eyes of the frames shown (shots) */
  * GPUREG_RESTART_PRIMITIVE (C3D_DrawElements and C3D_DrawArrays begin with the two, after the state
  * C3Di_UpdateContext sent, which holds for both eyes; C3D_DrawElements writes PRIMITIVE_CONFIG again later). The eyes
  * alternate from draw to draw, so the GPU switches once a draw. */
+static u32 probe_viewport = ~0u;
+static int eye_probe; /* SOAL_STEREO_PROBE (a measuring aid): 1 the second eye's copies left out, 2 the left eye always first, 3 the right, 4 no shift, 5 no limit out of the screen, 6 no depth of the screen's plane, 7 the shifts swapped, 8 as 7 with the right eye moved by its viewport, 9 citro3d's viewport and scissor set to each draw's first eye */
+
 static void eye_again(int first, u32 from)
 {
     u32 *buffer, size, to, at = from, before = UINT32_MAX, start = UINT32_MAX;
@@ -88,6 +91,7 @@ static void eye_again(int first, u32 from)
         before = at;
         at += 2 + extra + (extra & 1);
     }
+    if (eye_probe == 1) return;
     eye_go(1 - first);
     GPUCMD_GetBuffer(&buffer, &size, &at);
     if (start < to && at + (to - start) <= size) GPUCMD_AddRawCommands(buffer + start, to - start);
@@ -101,7 +105,8 @@ static void eye_again(int first, u32 from)
             call;                                                                                                      \
             break;                                                                                                     \
         }                                                                                                              \
-        eye_first_ = gpu_eye < 0 ? 0 : gpu_eye;                                                                        \
+        eye_first_ = eye_probe == 2 || eye_probe == 3 ? eye_probe - 2 : gpu_eye < 0 ? 0 : gpu_eye;                                                   \
+        if (eye_probe == 9) eye_view(eye_first_), gpu_eye = -1;                                                        \
         eye_go(eye_first_);                                                                                            \
         GPUCMD_GetBuffer(&eye_buffer_, &eye_size_, &eye_from_);                                                        \
         call;                                                                                                          \
@@ -217,7 +222,7 @@ static gxCmdQueue_s *intro_queue;
 static volatile int intro_quit;
 
 void port_3ds_overlay(int eyes); /* screens_3ds.c: the frames a second, before the buffers are shown */
-void port_3ds_intro(int t, int eyes, float eye_pixels, int width); /* intro_3ds.c: the opening title's "3DS" */
+void port_3ds_intro(int t, int eyes, float eye_pixels, int width); /* intro_3ds.c: the opening title's "3D" */
 void port_intro_sound_start(void);
 extern int port_intro_at, port_intro_sound_lead;
 
@@ -355,6 +360,10 @@ static int unit_retry;
 static int units_flat;              /* every texture bound is at most FLAT_TEXELS a side: a colour, not a picture */
 #define FLAT_TEXELS 16
 static int ras_channel;             /* the lit channel the vertices carry as their colour */
+/* A last stage that only adds the other channel's colour (PREV + RAS): drawn as a second pass (second_pass). The
+ * channel + 1, 0 for none; the passes drawn and those left out, and why (the vertices lit on the CPU, the state). */
+static int second_channel, batch_cpu_colours, second_setting = 1; /* SOAL_PICA_SECOND */
+static uint32_t second_passes, second_cpu, second_other;
 /* The transform unit's registers the transform and lighting are taken from (set_transform, native_batch): its own, or
  * those an NM_STATE stands for (native_state_batch, below). */
 static uint32_t native_xf[0x58];
@@ -457,7 +466,7 @@ static void queue_finished(gxCmdQueue_s *queue)
     LightLock_Unlock(&queue_finish_lock);
 }
 
-/* The frames with the opening's "3DS" (intro_thread): drawn, then shown as the drain would. */
+/* The frames with the opening's "3D" (intro_thread): drawn, then shown as the drain would. */
 static void intro_main(void *unused)
 {
     (void)unused;
@@ -704,6 +713,7 @@ static void begin_frame(void)
         eye_pixels = slider * stereo_pixels;
         eye_view(0); /* citro3d's own record: the left eye */
         gpu_eye = -1;
+        probe_viewport = ~0u;
         if (eyes == 1) eye_go(-1); /* no shift */
     }
     { /* A measuring aid (SOAL_PICA_PROBE=1): every pixel but a corner's 16x16 left out by the scissor, so the
@@ -820,12 +830,27 @@ static void eye_view(int e)
  * shift), written straight into the command list where they change; citro3d's record of the uniform kept the same, and its
  * viewport and scissor (the left eye's, set at the frame's start) never sent again within the frame. The console's
  * clip x moves by k (1 - D / w): in the PICA's clip space k times column 0 of `projection` times (w - D). */
+/* Stereo: the projection type (GXSetProjection's, 1 orthographic) of the vertices in the batch being made. A batch is
+ * drawn when the next draw's state comes, after the registers already hold that draw's projection: with the type read
+ * from them, the last batch before an orthographic draw went unshifted in both eyes. In the attract demo's intro
+ * (retraces 6750 to 8100) that was the right half of the sky, whose left half moved: a dark strip as wide as the
+ * shift opened at the middle column in the left eye. So a batch keeps its own type, and ends when the type changes. */
+static int batch_type = -1;
+
+static void batch_type_now(void)
+{
+    int type = (int)(gfx.xf_register[0x26] & 1);
+    if (type == batch_type) return;
+    gfx_gl_flush();
+    batch_type = type;
+}
+
 static void eye_go(int e)
 {
     static uint32_t stamp;
     static int type = -1, flat = -1;
     static float pixels = -1.0f, shift[2][2];
-    int now_type = (int)(gfx.xf_register[0x26] & 1);
+    int now_type = batch_type >= 0 ? batch_type : (int)(gfx.xf_register[0x26] & 1);
     C3D_FVec *held = &C3D_FVUnif[GPU_VERTEX_SHADER][eye_at];
     float x = 0.0f, y = 0.0f;
 
@@ -843,18 +868,30 @@ static void eye_go(int e)
             }
         }
         x = shift[e][0], y = shift[e][1];
+        if (eye_probe == 4) x = y = 0.0f;
+        if (eye_probe == 7 || eye_probe == 8) x = -x, y = -y;
+        if (eye_probe == 8) { /* the right eye moved by its viewport, not in the shader */
+            static int logged;
+            int vx = e ? (int)lroundf(x * TARGET_HEIGHT * 0.5f) : 0, vy = e ? (int)lroundf(y * TARGET_WIDTH * 0.5f) : 0;
+            u32 at = ((u32)(e * TARGET_WIDTH + vy) & 0x3FF) << 16 | ((u32)vx & 0x3FF);
+            if (e && !logged && (vx || vy)) logged = 1, port_log("stereo probe 8: viewport moved by %d, %d", vx, vy);
+            if (e) x = y = 0.0f;
+            if (at != probe_viewport) probe_viewport = at, GPUCMD_AddWrite(GPUREG_VIEWPORT_XY, at), gpu_eye = -2;
+        }
         if (gpu_eye != e || gpu_side != scissor_side) {
             u32 top = (u32)e * TARGET_WIDTH;
             u32 scissor[3] = {GPU_SCISSOR_NORMAL, (top + (u32)scissor_side) << 16,
                               (top + TARGET_WIDTH - (u32)scissor_side - 1) << 16 | (TARGET_HEIGHT - 1)};
-            GPUCMD_AddWrite(GPUREG_VIEWPORT_XY, top << 16);
+            if (eye_probe != 8) GPUCMD_AddWrite(GPUREG_VIEWPORT_XY, top << 16);
             GPUCMD_AddIncrementalWrites(GPUREG_SCISSORTEST_MODE, scissor, 3);
             gpu_eye = e;
             gpu_side = scissor_side;
         }
     }
-    if (held->x != x || held->y != y || held->z != -stereo_depth || held->w != -stereo_out) {
-        held->x = x, held->y = y, held->z = -stereo_depth, held->w = -stereo_out;
+    float out = eye_probe == 5 ? 1e30f : stereo_out;
+    float depth = eye_probe == 6 ? 0.0f : stereo_depth;
+    if (held->x != x || held->y != y || held->z != -depth || held->w != -out) {
+        held->x = x, held->y = y, held->z = -depth, held->w = -out;
         C3D_FVUnifDirty[GPU_VERTEX_SHADER][eye_at] = false;
         GPUCMD_AddWrite(GPUREG_VSH_FLOATUNIFORM_CONFIG, 0x80000000u | (u32)eye_at);
         GPUCMD_AddWrites(GPUREG_VSH_FLOATUNIFORM_DATA, (u32 *)held, 4);
@@ -1718,6 +1755,7 @@ typedef struct Environment {
     int captured[2];        /* colour and alpha: the PICA stage whose output the buffer takes last, or -1 */
     Combiner combiner[PICA_STAGES];
     int count, buffer_mask[2];
+    int second;             /* the second pass's channel + 1, 0 for none (second_channel) */
 } Environment;
 
 static int clamp_byte(int value)
@@ -2280,6 +2318,38 @@ static unsigned rewrite_stages(const GfxState *state, GfxStage *out)
     return n;
 }
 
+/* A material that lights its colour with two channels and adds the second last: stage n - 1 is PREV + RAS of a channel
+ * the stages before do not read, every side but that colour passing PREV through, and no stage's alpha reads the
+ * rasterized alpha (Ninja's metallic models, Cupil's among them: a texture made from the normal times the diffuse
+ * channel, then the specular channel added). The PICA's vertices carry one colour: the stages before are drawn with the
+ * first channel and the sum made by a second pass of the second channel, added by the blending (second_pass). Returns
+ * that channel + 1, or 0. */
+static int second_stage(const GfxStage *stages, unsigned count)
+{
+    static const uint8_t add_ras[4] = {10, 15, 15, 0}, pass_alpha[4] = {7, 7, 7, 0};
+    const GfxStage *last, *before;
+    int first = -1;
+    unsigned i, k;
+
+    if (count < 2 || second_setting == 0) return 0;
+    last = &stages[count - 1], before = &stages[count - 2];
+    if (memcmp(last->color_in, add_ras, 4) || memcmp(last->alpha_in, pass_alpha, 4) ||
+        last->ras_channel > 1)
+        return 0;
+    if (last->color_bias || last->color_op || last->color_scale || (last->color_dest & 3) || last->alpha_bias ||
+        last->alpha_op || last->alpha_scale || (last->alpha_dest & 3) || (before->color_dest & 3) ||
+        (before->alpha_dest & 3))
+        return 0;
+    for (i = 0; i + 1 < count; i++) {
+        for (k = 0; k < 4; k++) {
+            if (stages[i].alpha_in[k] == 5) return 0;
+        }
+        if (stages[i].ras_channel < 2 && first < 0) first = stages[i].ras_channel;
+    }
+    if (first < 0 || first == last->ras_channel) return 0;
+    return last->ras_channel + 1;
+}
+
 static void environment(const GfxState *state, const uint32_t *tev, int slot)
 {
     static GfxStage stage_slots[2][16];
@@ -2307,6 +2377,7 @@ static void environment(const GfxState *state, const uint32_t *tev, int slot)
             env_committed = slot;
         }
         ras_channel = env_ras[slot];
+        second_channel = ep->second;
         bind_units(bound, tev_units);
         return;
     }
@@ -2314,6 +2385,8 @@ static void environment(const GfxState *state, const uint32_t *tev, int slot)
     for (k = 0; k < 4; k++) ep->written_by[0][k] = ep->written_by[1][k] = -1;
     ep->captured[0] = ep->captured[1] = -1;
     count = rewrite_stages(state, stages);
+    ep->second = second_channel = second_stage(stages, count);
+    if (second_channel) count--;
     ras_channel = 0;
     for (i = 0; i < count; i++) {
         if (stages[i].ras_channel < 2) {
@@ -2403,6 +2476,7 @@ static void plain_environment(void)
     unit_count = 0;
     unit_coords = 0;
     ras_channel = 0;
+    second_channel = 0;
 }
 
 static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int planned);
@@ -2438,7 +2512,8 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
         GPU_LOGICOP_COPY_INVERTED, GPU_LOGICOP_OR_INVERTED, GPU_LOGICOP_NAND, GPU_LOGICOP_SET};
     const uint32_t *viewport = &gfx.xf_register[0x1A];
     unsigned mask = 0;
-    float stretch;
+    int anchored;
+    float stretch, shift;
     GPU_TESTFUNC depth;
     GPU_BLENDFACTOR source = GPU_ONE, dest = GPU_ZERO;
     GPU_BLENDEQUATION equation = GPU_BLEND_ADD;
@@ -2450,11 +2525,16 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
                             stencil_mode == NM_STENCIL_SHADOW)
                   ? span_stretch
                   : 1.0f;
-    set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]), gfx_float(viewport[3]) - (float)state->offset_x,
-                   gfx_float(viewport[4]) - (float)state->offset_y, gfx_float(viewport[2]), gfx_float(viewport[5]),
-                   stretch);
-    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges ? FRAME_LEFT
-                                                                                                : picture_side);
+    /* a widget anchored to an edge of the picture (gfx_anchor): its flat draws moved by a share of what the picture
+     * adds on a side, in the console's pixels, and seen across the picture */
+    anchored = gfx_anchor && stretch == 1.0f && (gfx.xf_register[0x26] & 1);
+    shift = anchored ? (float)gfx_anchor * 0.01f * (float)(FRAME_LEFT - picture_side) / PIXEL_X : 0.0f;
+    set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]),
+                   gfx_float(viewport[3]) - (float)state->offset_x + shift, gfx_float(viewport[4]) - (float)state->offset_y,
+                   gfx_float(viewport[2]), gfx_float(viewport[5]), stretch);
+    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !anchored
+                    ? FRAME_LEFT
+                    : picture_side);
     set_transform();
 
     if (state->logic >= 0) {
@@ -2855,6 +2935,7 @@ static void fog_init(void)
     int c, i;
 
     fog_setting = port_setting_number("SOAL_PICA_FOG", 1) != 0;
+    second_setting = port_setting_number("SOAL_PICA_SECOND", 1) != 0;
     if (fogon_at >= 0) C3D_BoolUnifSet(GPU_VERTEX_SHADER, fogon_at, false);
     fog_bool = 0;
     if (!fog_setting || fog_at < 0 || fogon_at < 0) {
@@ -2977,6 +3058,7 @@ static void prepare_pica(void)
     uint32_t light_stamp;
 
     if (!in_frame) begin_frame();
+    batch_type_now();
     changed = gfx.state_changed || prepared_bp != gfx.bp_clock || gfx_state.epoch != gfx.texture_epoch || pica_native;
     light_stamp = gfx.xf_light_stamp > gfx.xf_floor ? gfx.xf_light_stamp : gfx.xf_floor;
     if (!changed && !(gpu_ok && light_stamp != lights_checked && light_mask(lighting_control))) return;
@@ -3098,23 +3180,84 @@ static void pica_time_pop(void)
     if (pica_times > 0) port_time_pop();
 }
 
+
+/* The second pass of a material lit by two channels (second_stage): the batch drawn again with the second channel's
+ * lighting, a stage after the environment's (and the fog's) giving that colour with the first pass's alpha, added by
+ * the blending to what the first pass left: source x factor + destination, the first pass's source factor, on the
+ * pixels it wrote (depth equal when it wrote the depth), colour only. That is the console's sum before its blending
+ * but for the clamp of the sum, and the fog laid over the first pass only. Left out (counted) when the vertices were
+ * lit on the CPU (they carry one colour) or the pixels' state is one the sum cannot be made with. */
+static void second_pass(int elements, u32 first, u32 count)
+{
+    unsigned blend = pixel_values[PIXEL_BLEND], depth = pixel_values[PIXEL_DEPTH], mask;
+    int k = env_committed >= 0 ? env_slots[env_committed].count + (fog_bool ? 1 : 0) : PICA_STAGES;
+    int channel = ras_channel, emitted = state_emitted;
+    C3D_TexEnv env = {0};
+
+    if (batch_cpu_colours) {
+        second_cpu++;
+        return;
+    }
+    if (k >= PICA_STAGES || !(pixel_known >> PIXEL_BLEND & 1) || !(pixel_known >> PIXEL_DEPTH & 1) || blend >> 16 || (blend >> 8 & 0xFF) != GPU_BLEND_ADD ||
+        stencil_mode != NM_STENCIL_OFF) {
+        second_other++;
+        return;
+    }
+    ras_channel = second_channel - 1;
+    set_transform();
+    if (!gpu_ok) {
+        second_other++;
+    } else {
+        C3D_TexEnvInit(&env);
+        C3D_TexEnvSrc(&env, C3D_RGB, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+        C3D_TexEnvFunc(&env, C3D_RGB, GPU_REPLACE);
+        *C3D_GetTexEnv(k) = env;
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, (GPU_BLENDFACTOR)(blend >> 4 & 15), GPU_ONE,
+                       (GPU_BLENDFACTOR)(blend >> 4 & 15), GPU_ONE);
+        mask = depth & 0xFF;
+        C3D_DepthTest(depth >> 12 & 1, (depth >> 12 & 1) && (mask & GPU_WRITE_DEPTH) ? GPU_EQUAL
+                                                                                     : (GPU_TESTFUNC)(depth >> 8 & 15),
+                      (GPU_WRITEMASK)(mask & (GPU_WRITE_RED | GPU_WRITE_GREEN | GPU_WRITE_BLUE)));
+        if (elements) EYE_DRAW(C3D_DrawElements(GPU_TRIANGLES, (int)count, C3D_UNSIGNED_SHORT, indices + first));
+        else EYE_DRAW(C3D_DrawArrays(GPU_TRIANGLES, (int)first, (int)count));
+        *C3D_GetTexEnv(k) = emitted_tev[k];
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, (GPU_BLENDFACTOR)(blend >> 4 & 15), (GPU_BLENDFACTOR)(blend & 15),
+                       (GPU_BLENDFACTOR)(blend >> 4 & 15), (GPU_BLENDFACTOR)(blend & 15));
+        C3D_DepthTest(depth >> 12 & 1, (GPU_TESTFUNC)(depth >> 8 & 15), (GPU_WRITEMASK)mask);
+        second_passes++;
+    }
+    ras_channel = channel;
+    set_transform();
+    state_emitted = emitted;
+}
+
 void gfx_gl_flush(void)
 {
+    int elements = index_used != batch_index;
+    u32 first, count, made = vertex_used - batch_start;
+
     if (!in_frame || vertex_used == batch_start) return;
     if (mesh_bound) bind_window();
     pica_time_push(PORT_TIME_VERTICES);
-    if (index_used != batch_index) {
+    if (elements) {
+        first = batch_index, count = index_used - batch_index;
         EYE_DRAW(C3D_DrawElements(GPU_TRIANGLES, (int)(index_used - batch_index), C3D_UNSIGNED_SHORT,
                                   indices + batch_index));
         gfx.triangles += (index_used - batch_index) / 3;
         batch_index = index_used;
     } else {
+        first = batch_start - window, count = vertex_used - batch_start;
         EYE_DRAW(C3D_DrawArrays(GPU_TRIANGLES, (int)(batch_start - window), (int)(vertex_used - batch_start)));
         gfx.triangles += (vertex_used - batch_start) / 3;
     }
+    if (second_channel) {
+        batch_start = vertex_used; /* a flush from the pass's setters has nothing left to draw */
+        second_pass(elements, first, count);
+    }
+    batch_cpu_colours = 0;
     pica_time_pop();
     port_count(PORT_COUNT_DRAWS, 1);
-    port_count(PORT_COUNT_VERTICES, vertex_used - batch_start);
+    port_count(PORT_COUNT_VERTICES, made);
     batch_start = vertex_used;
     batch_slots = 0;
     if (gpuCmdBufOffset >= split_at) {
@@ -3138,6 +3281,7 @@ static void put_in(const GfxVertex *v, int slot)
     } else {
         out->position[3] = v->w;
         memset(out->normal, 0, sizeof out->normal);
+        batch_cpu_colours = 1;
     }
     memcpy(out->color, color, sizeof out->color);
     for (u = 0; u < UNITS; u++) {
@@ -3777,6 +3921,7 @@ static int native_batch_timed(const NmBatch *b, const float *matrices, unsigned 
 static int native_batch(const NmBatch *b, const float *matrices, unsigned bones, unsigned flags)
 {
     int done;
+    if (in_frame) batch_type_now();
     pica_time_push(PORT_TIME_MODEL);
     done = native_batch_timed(b, matrices, bones, flags);
     pica_time_pop();
@@ -3802,6 +3947,7 @@ static int native_state_batch(const NmBatch *b, const float *matrices, unsigned 
 
     if (!gpu_transform) return 0;
     if (!in_frame) begin_frame();
+    batch_type_now();
     port_time_push(gfx.in_list ? PORT_TIME_STATE_LIST : PORT_TIME_STATE);
     state_emitted = 0;
     if (prepare) {
@@ -4363,7 +4509,7 @@ void gfx_gl_present(int left, int top, int width, int height)
             frame_intro < port_intro_at + 30) {
             intro_sounded = intro_start;
             port_intro_sound_start();
-            port_log("intro: the \"3DS\" sound from the frame of retrace %lu (the title's glow at %lu)",
+            port_log("intro: the \"3D\" sound from the frame of retrace %lu (the title's glow at %lu)",
                      (unsigned long)made, (unsigned long)intro_start);
         }
     }
@@ -4426,13 +4572,15 @@ void gfx_gl_present(int left, int top, int width, int height)
                  (unsigned long)as_rgba8);
         port_log("PICA: frame %lu: %lu vertices in the last frame, %d textures, %lu triangles dropped, %lu "
                  "textures too large, command buffer %.0f%% full at the end; %lu environments cut at six "
-                 "PICA stages, %lu constant clashes, %lu stale register reads, %lu PREVs lost, %lu overbright idioms; %lu "
+                 "PICA stages, %lu constant clashes, %lu stale register reads, %lu PREVs lost, %lu overbright idioms; "
+                 "second passes of a second channel %lu, left out %lu (lit on the CPU) and %lu (state); %lu "
                  "textures without memory to decode; linear %lu KB free; "
                  "draws transformed on the PICA %lu, on the CPU %lu, batches ended by a full palette %lu",
                  (unsigned long)frames, (unsigned long)vertex_used, texture_count, (unsigned long)dropped,
                  (unsigned long)too_big, usage * 100.0f, (unsigned long)too_many_stages,
                  (unsigned long)constant_clashes, (unsigned long)stale_reads, (unsigned long)prevs_lost,
-                 (unsigned long)excess_idioms, (unsigned long)no_memory, (unsigned long)linearSpaceFree() / 1024,
+                 (unsigned long)excess_idioms, (unsigned long)second_passes, (unsigned long)second_cpu,
+                 (unsigned long)second_other, (unsigned long)no_memory, (unsigned long)linearSpaceFree() / 1024,
                  (unsigned long)gpu_draws, (unsigned long)cpu_draws, (unsigned long)palette_flushes);
     }
 }
@@ -4524,6 +4672,7 @@ int gfx_gl_start(void)
     big = stereo;
     stereo_pixels = (float)port_setting_number("SOAL_STEREO_PIXELS", 6);
     stereo_depth = (float)port_setting_number("SOAL_STEREO_DEPTH", 40);
+    eye_probe = (int)port_setting_number("SOAL_STEREO_PROBE", 0);
     stereo_out = (float)port_setting_number("SOAL_STEREO_OUT", 100) / 100.0f;
     /* ninja_native.c leaves out the batches the screen shows nothing of (SOAL_NM_CULL): an eye's picture is moved by
      * up to stereo_pixels of the target, more out of the screen with SOAL_STEREO_OUT over 100; twice that in the
@@ -4614,6 +4763,7 @@ int gfx_gl_start(void)
         port_log("PICA: stereo while the 3D slider is up: %.0f pixels at infinity, the screen's plane at depth %.0f, "
                  "at most %.0f%% of that out of the screen", (double)stereo_pixels, (double)stereo_depth,
                  (double)stereo_out * 100.0);
+        if (eye_probe) port_log("PICA: stereo probe %d (SOAL_STEREO_PROBE, a measuring aid)", eye_probe);
     }
     meshes_on = texgen_at >= 0 && fromuv_at >= 0 ? (int)port_setting_number("SOAL_PICA_MESHES", 1) : 0;
     mesh_limit = (uint32_t)port_setting_number("SOAL_PICA_MESH_KB", 4096) * 1024u;

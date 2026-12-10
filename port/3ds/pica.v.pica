@@ -62,9 +62,14 @@
 		mul outclr, k.zzzz, inclr
 	.end
 	; the position (r0) moved for the eye drawn: eye.xy (the eye's k times the console's clip x in ours) times
-	; max(w - D, -m w): k (1 - D / w) on the screen, at most m k out of it
+	; max(w - D, min(-m w, 255 w)): k (1 - D / w) on the screen, at most m k out of it. A vertex behind the eye
+	; (w < 0) gets the straight w - D (255 w is below it there), the shift that stays right when the GPU clips a
+	; triangle at the near plane: with -m w it moved the other way, by m |w|, and the near plane's point took a share
+	; of that divided by its small w: lines to the picture's edge, in one eye
 	add r1.x, eye.zzzz, r0.wwww
 	mul r1.y, eye.wwww, r0.wwww
+	mul r1.z, k2.yyyy, r0.wwww
+	min r1.y, r1.yyyy, r1.zzzz
 	max r1.x, r1.xxxx, r1.yyyy
 	mul r1.xy, eye.xyyy, r1.xxxx
 	mov r1.zw, k.xxxx

@@ -226,6 +226,7 @@ static void clear_frame_buffer(int left, int top, int width, int height)
 #define KEPT_TLUT 0xF2       /* then the size in 4 bytes, a GXLoadTlut's register write, the palette's bytes */
 #define FRAME_STAMP 0xF4     /* then the retrace of the display copy that follows, 4 bytes (the drawing thread's) */
 #define LIST_MARK 0xF5       /* then 1: the commands that follow come from a display list; 0: no more (the drawing thread's) */
+#define HUD_ANCHOR 0xFB      /* then a signed byte: where the flat draws that follow go (port_hud_anchor), in the ring only */
 #define REGISTER_BYTES offsetof(Gfx, color)
 #define COPY_TARGETS 32
 #define COPY_FRAMES 4 /* a destination used this many frames ago or less is an effect of every frame */
@@ -327,6 +328,7 @@ static void frame_buffer_copy(uint32_t control)
         }
         display_copies++;
         gfx.draws = gfx.triangles = texture_copies = 0;
+        gfx_anchor = 0; /* an anchor's end that did not reach the ring ends with its frame */
     } else if (!copied_lately(gfx.bp[0x4B] << 5) && gfx.skip_drawing && keeping) {
         /* A capture in a frame that is not being drawn: draw the frame, then make the copy. The
          * registers the copy reads were written by commands that have just run again. */
@@ -509,6 +511,15 @@ static uint32_t command(const uint8_t *p, uint32_t available, uint32_t *need)
         gfx_native_state(p);
         keep(p, sizeof(NmState));
         return sizeof(NmState);
+    }
+    if (opcode == HUD_ANCHOR) {
+        if (available < 2) return *need = 2, 0;
+        if (gfx_anchor != (int8_t)p[1]) {
+            gfx_anchor = (int8_t)p[1];
+            gfx.state_changed = 1; /* the next draw sets its projection again */
+        }
+        keep(p, 2);
+        return 2;
     }
     if (opcode == NM_STENCIL) { /* the stencil mode of the draws that follow (ninja_native.c), in the ring only */
         if (available < 2) return *need = 2, 0;
@@ -1727,6 +1738,48 @@ static __attribute__((noinline)) void typed_reopen(void)
     if (quick_list) list_written += (uint32_t)(port_wg_quick.at - quick_list);
     list_ended();
     open_quick();
+}
+
+/* Widgets of the game's own screens anchored to the picture's edges (gfx.h, gfx_anchor): the flat draws between this
+ * and the next call move toward the left (percent -100) or the right (100) edge of a picture wider than the console's
+ * 4:3, by that share of the width it adds on a side, and may reach past the 4:3. The game's code calls it around a
+ * widget's drawing (src/game/battle/b_hud.c), 0 at the end. A call that finds the typed way closed is not sent (the
+ * widget stays where the console put it; an end not sent ends with the frame) and counted. */
+int gfx_anchor;
+static uint32_t anchors_sent, anchors_unsent;
+static int hud_current; /* the game thread's: the last anchor asked for (port_hud_current: text queued under it) */
+
+int port_hud_current(void)
+{
+    return hud_current;
+}
+
+void port_hud_anchor(int percent)
+{
+    uint8_t *to;
+    if (percent < -100) percent = -100;
+    if (percent > 100) percent = 100;
+    hud_current = percent;
+    to = port_gx_native_open(2);
+    if (!to) {
+        anchors_unsent++;
+        return;
+    }
+    to[0] = HUD_ANCHOR, to[1] = (uint8_t)(int8_t)percent;
+    port_gx_native_close(2);
+    anchors_sent++;
+    if ((anchors_sent & 0xFFFF) == 0) {
+        port_log("HUD anchors: %lu sent, %lu not (the typed way closed)", (unsigned long)anchors_sent,
+                 (unsigned long)anchors_unsent);
+    }
+}
+
+/* What port_hud_anchor(percent) moves a widget by, in the console's pixels, for game code that draws something
+ * between an anchored widget and a place where the console puts it (a line from a panel to an actor): 0 on the PC. */
+int port_hud_shift(int percent)
+{
+    float shift = (float)percent * 0.01f * port_nm_cull_wide;
+    return (int)(shift < 0.0f ? shift - 0.5f : shift + 0.5f);
 }
 
 /* A command of this program's own that host code writes whole (ninja_native.h): straight into the ring,

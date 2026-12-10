@@ -84,6 +84,9 @@ typedef struct Gfx {
 } __attribute__((aligned(32))) Gfx; /* cache lines of its own: the drawing thread's (port_host.h's counts) */
 
 extern Gfx gfx;
+/* gfx_fifo.c port_hud_anchor: where the flat draws being made go, -100 (the picture's left edge) to 100 (its right);
+ * 0 where the console puts them. Only the 3DS's wider picture uses it (gfx_pica.c). */
+extern int gfx_anchor;
 
 /* Console memory by the physical address the graphics registers hold; NULL when outside RAM. */
 #define gfx_ram port_ram

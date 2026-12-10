@@ -1245,6 +1245,8 @@ static void edge_draw(unsigned primitive, const GfxVertex *v, const Span *span)
 }
 #endif
 
+static float anchor_left, anchor_right; /* the "anchor" trace's */
+
 static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count,
                         const uint8_t *data)
 {
@@ -1316,6 +1318,11 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
         int dirty = gfx.state_changed;
 #endif
         gfx_trace_state();
+        port_log("GX:   channels %u: colour %05X %05X alpha %05X %05X; texgens %u: %05X %05X %05X, post %u: %03X %03X %03X",
+                 gfx.xf_register[0x09] & 3, gfx.xf_register[0x0E], gfx.xf_register[0x0F], gfx.xf_register[0x10],
+                 gfx.xf_register[0x11], gfx.xf_register[0x3F] & 15, gfx.xf_register[0x40], gfx.xf_register[0x41],
+                 gfx.xf_register[0x42], gfx.xf_register[0x12] & 1, gfx.xf_register[0x50], gfx.xf_register[0x51],
+                 gfx.xf_register[0x52]);
 #ifdef __3DS__
         if (gfx.gl) gfx.state_changed |= dirty;
 #endif
@@ -1324,6 +1331,18 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     for (i = 0; i < count; i++) {
         GfxVertex *v;
         data = decode(data, layout, &raw);
+        if (gfx_anchor && port_trace("anchor")) { /* where an anchored widget's draws are, in the console's pixels */
+            GfxVertex t;
+            float x;
+            transform(&raw, &t);
+            x = 320.0f + 320.0f * t.x / (t.w != 0.0f ? t.w : 1.0f);
+            if (!i || x < anchor_left) anchor_left = x;
+            if (!i || x > anchor_right) anchor_right = x;
+            if (i + 1 == count) {
+                port_log("anchor %d: draw of %u vertices, x %.0f to %.0f%s", gfx_anchor, count, anchor_left,
+                         anchor_right, gfx.xf_register[0x26] & 1 ? "" : " (perspective)");
+            }
+        }
         if (port_trace("vertex")) {
             GfxVertex t;
             transform(&raw, &t);

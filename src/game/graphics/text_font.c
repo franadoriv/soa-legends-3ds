@@ -135,8 +135,21 @@ const char fontAfntMagic[4] = {'A', 'F', 'N', 'T'};
         (c) = (u16)(lead << 8) | (p)[1]; (p) += 2; \
     } else { (c) = 0x8197; } }
 
+#ifdef PORT_GUEST
+/* The port: text queued while a widget is anchored to an edge of the picture (port/host/gfx_fifo.c port_hud_anchor) is
+ * drawn anchored the same way: the anchor kept in continueCursor's bits 8-15, the continuation flag in its low byte. */
+extern void port_hud_anchor(s32 percent);
+extern s32 port_hud_current(void);
+#define TEXT_ANCHOR ((s32)((u32)(u8)(s8)port_hud_current() << 8))
+#define TEXT_CONTINUES(entry) (((entry)->continueCursor & 0xFF) != 0)
+#define TEXT_ANCHOR_OF(entry) ((s32)(s8)((u32)(entry)->continueCursor >> 8))
+#else
+#define TEXT_ANCHOR 0
+#define TEXT_CONTINUES(entry) ((entry)->continueCursor != 0)
+#endif
+
 #define ENQUEUE(p, x, y) \
-    (p)->continueCursor = 0; \
+    (p)->continueCursor = TEXT_ANCHOR; \
     (p)->drawState = textCurrentDrawState; \
     (p)->drawState.layout.cursorX = (x); \
     (p)->drawState.layout.cursorY = (y); \
@@ -163,12 +176,26 @@ void textDrawQueuedEntries(void)
         GXSetVtxDesc(13, 1);
         GXSetVtxAttrFmt(7, 9, 1, 4, 0);
         GXSetVtxAttrFmt(7, 13, 1, 4, 0);
+#ifdef PORT_GUEST
+        {
+            s32 anchor = 0;
+            do {
+                drawnEntry = entry;
+                if (TEXT_ANCHOR_OF(entry) != anchor) port_hud_anchor(anchor = TEXT_ANCHOR_OF(entry));
+                fontDrawTextEntry(entry);
+                entry = entry->next;
+                OSFreeToHeap(mainFontAndTextureHeap, drawnEntry);
+            } while (--count > 0);
+            if (anchor) port_hud_anchor(0);
+        }
+#else
         do {
             drawnEntry = entry;
             fontDrawTextEntry(entry);
             entry = entry->next;
             OSFreeToHeap(mainFontAndTextureHeap, drawnEntry);
         } while (--count > 0);
+#endif
         fn_80296F28();
         textQueueCount = 0;
         textCurrentDrawState.layout.priority = -1.0699999f;
@@ -277,7 +304,7 @@ void fontDrawTextEntry(textEntry *entry)
         ((volatile u8 *)&textActiveColorRgba)[3] = ((volatile u8 *)&textActiveColorArgb)[0];
     }
     state = entry->drawState.layout;
-    if (entry->continueCursor == 0) {
+    if (!TEXT_CONTINUES(entry)) {
         textLineStartX = state.cursorX;
         textCursorX = state.cursorX;
         textCursorY = state.cursorY;
@@ -467,7 +494,7 @@ textEntry *textQueueStringContinuationLimited(const u8 *src, s16 limit)
         entry = textAllocEntryFromStringLimited(src, limit);
         if (entry != 0) { ENQUEUE(entry, 0.0f, 0.0f); }
     }
-    if (entry != 0) entry->continueCursor = 1;
+    if (entry != 0) entry->continueCursor |= 1;
     return entry;
 }
 
