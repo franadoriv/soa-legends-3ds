@@ -16,6 +16,18 @@ void port_psq_st(double value, void *base, int offset, int gqr);
 void port_set_gqr(int reg, int type);
 void port_unsupported_asm(void);
 
+/* The original compiler's floating-point intrinsics (port/host/ppc.c), known to it with their types
+ * whether or not a unit declares them. Called through an implicit declaration they would return an int
+ * here, which becc cannot convert (the value is lost: the sky map's cells, the ship's speed). The integer
+ * ones lose nothing that way, and some units declare them with other integer types. */
+double __fabs(double value);
+double __frsqrte(double value);
+double __fmadd(double a, double b, double c);
+double __fnmsub(double a, double b, double c);
+float __fmadds(float a, float b, float c);
+float __fmsubs(float a, float b, float c);
+float __fnmsubs(float a, float b, float c);
+
 /* Variadic functions. The original compiler's va_start is __builtin_va_info(&record), which fills a
  * three-word record; the C library then reads arguments through it. Here the record only carries this
  * compiler's own argument pointer, and vsprintf, vprintf and __va_arg (port/host/varargs.c) take it out

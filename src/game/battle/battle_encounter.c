@@ -288,7 +288,10 @@ void battleLoadEncountTables(void)
         sprintf(dataPath, pathFormats->parameterPathFormat, lbl_8034746C,
                 lbl_80311AC0.sceneNumber, lbl_80311AC0.sceneSuffix);
     } else {
-        sprintf(groupPath, pathFormats->worldGroupPathFormat, lbl_8034746C);
+        /* [V] "%sa%03da.ect" takes a number the console's call does not pass: its %03d reads r6, which
+         * still holds the scene number (99) loaded for the comparison above (800C24F4), so the file is
+         * a099a.ect. Passed here, or the sky map has no encounter tables and its first encounter faults. */
+        sprintf(groupPath, pathFormats->worldGroupPathFormat, lbl_8034746C, lbl_80311AC0.sceneNumber);
         sprintf(dataPath, pathFormats->worldParameterPathFormat, lbl_8034746C, lbl_80311AC0.sceneNumber);
     }
     if (dvdFileExists(groupPath) == 1) {

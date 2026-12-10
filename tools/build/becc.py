@@ -468,7 +468,7 @@ class Module:
         self.replaced = replaced  # functions this unit defines and another unit owns
         # What a call is checked against: the program's functions, then this module's own (also static).
         self.signatures = dict(signatures or {})
-        self.adapted = self.missing = 0
+        self.adapted = self.missing = self.lost = 0
         self.copies = []  # stack slots for structures a callee takes by address: (name, size)
         self.uses_memcpy = False
         self.types = Types(self.lines)
@@ -704,6 +704,7 @@ class Module:
             out.append("%s%s = %s %s %s to %s" % (indent, result, "fpext" if returned == "double" else "fptrunc",
                                                   wanted, value, returned))
         else:  # an integer expected of a function that returns a float, or the reverse: no meaningful value
+            self.lost += 1
             out.append("%s%s = select i1 true, %s %s, %s %s" % (indent, result, returned, zero, returned, zero))
         return out
 
@@ -878,7 +879,7 @@ def rewrite(text, externs=frozenset(), replaced=frozenset(), signatures=None, re
     module = Module(text, externs, replaced, signatures)
     out = module.run()
     if report is not None:
-        report.extend([module.adapted, module.missing])
+        report.extend([module.adapted, module.missing, module.lost])
     return out
 
 
@@ -944,6 +945,8 @@ def main(argv):
         print("becc: %d calls adapted to their callee's types" % report[0])
     if report[1]:
         print("becc: %d arguments missing in calls (tools/build/check_calls.py lists them)" % report[1])
+    if report[2]:  # a declaration that says int for a float (or the reverse), whose value the caller uses
+        print("becc: %d calls take an integer for a floating-point result, or the reverse: given 0" % report[2])
     with open(swapped, "w", encoding="utf-8") as handle:
         handle.write(text)
     subprocess.run([CLANG, *TARGET, "-c", optimize, "-fno-pic", "-msse2", "-mfpmath=sse",

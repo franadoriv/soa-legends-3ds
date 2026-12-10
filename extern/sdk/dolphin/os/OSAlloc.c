@@ -45,6 +45,11 @@ extern int NumHeaps;
 extern HeapDesc* HeapArray;
 volatile int __OSCurrHeap = -1;
 
+#ifdef PORT_GUEST
+/* The port logs each allocation a heap could not give (port/host/debug.c). */
+extern void port_heap_failed(int heap, u32 size);
+#endif
+
 static inline Cell* DLAddFront(Cell* neighbor, Cell* cell) {
     cell->next = neighbor;
     cell->prev = NULL;
@@ -140,6 +145,9 @@ void* OSAllocFromHeap(int heap, u32 size) {
     }
 
     if (cell == NULL) {
+#ifdef PORT_GUEST
+        port_heap_failed(heap, size);
+#endif
         return NULL;
     }
 

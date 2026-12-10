@@ -20,6 +20,8 @@
  * cleared, partyInitNewGameState), and Vyse put in the party (partyInsertCharacter(0)), which the opening
  * scene's script does in a real new game: without anyone in the party the menu (X) read widget tasks that
  * were never made, and the port crashed. Nothing else of the story is set up (items, flags, other members).
+ * Whether the scene is the sky map (lbl_80347464) is set again for the new scene: state 0 had set it for
+ * the attract demo's, and the sky map's flight display faulted without its pictures loaded.
  * Until the scene runs (state 8 of
  * the field mode, where its script is updated) the port goes as fast as it can, drawing nothing and
  * playing no sound (port_fast): the logos take no time, and the scene starts about a second after the
@@ -46,6 +48,9 @@ int port_fast;
 void scptClearSavedVariables(void);
 void partyInitNewGameState(void);
 int partyInsertCharacter(int index);
+int mapIsSkyTravelScene(void);
+void mapRequestSkyMapWarpAtPosition(float x, float y, float z);
+#define SKY_TRAVEL 0x80347464u /* lbl_80347464: the scene is the sky map (mapInitFieldMode, state 0) */
 
 static uint32_t word(uint32_t address) { return be32(port_ram(address, 4)); }
 
@@ -119,6 +124,7 @@ static void start_scene(const char *name)
     put_be32(port_ram(SCENE_PREVIOUS, 4), (uint32_t)number);
     put_be32(port_ram(SCENE_NUMBER, 4), (uint32_t)number);
     *port_ram(SCENE_PART, 1) = (uint8_t)part;
+    put_be32(port_ram(SKY_TRAVEL, 4), (uint32_t)mapIsSkyTravelScene()); /* state 0 set it for the game's scene */
     scptClearSavedVariables();
     partyInitNewGameState();
     partyInsertCharacter(0);
@@ -232,10 +238,117 @@ static void watch(const char *list)
     }
 }
 
+/* SOAL_SKY_WARP=X,Y,Z[@RETRACE] takes the party to the sky map at that place, as the scene scripts' command
+ * does when the ship leaves a port (scptCmdSkyMapWarp, opcode 238: mapRequestSkyMapWarpAtPosition, the
+ * warp to me099a.sct with the place to preload the map's cells around): once, at the first retrace from
+ * RETRACE on (default 0) where the field's scene runs (state 8), after SOAL_SCENE's scene if one is given.
+ * The places are in the scripts: Pirate Isle's dock 1543,12,-815 (me002a), for one. */
+static void sky_warp(const char *place)
+{
+    static int done;
+    float x, y, z;
+    long at = 0;
+    const char *at_text;
+
+    if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    at_text = strchr(place, '@');
+    if (at_text) at = strtol(at_text + 1, NULL, 10);
+    if ((long)port_frame < at) return;
+    done = 1;
+    if (sscanf(place, "%f,%f,%f", &x, &y, &z) != 3) {
+        port_log("SOAL_SKY_WARP=%s is not X,Y,Z[@RETRACE]", place);
+        return;
+    }
+    mapRequestSkyMapWarpAtPosition(x, y, z);
+    port_log("retrace %u: to the sky map at %.0f, %.0f, %.0f (SOAL_SKY_WARP)", port_frame, x, y, z);
+}
+
+/* Called by OSAllocFromHeap (OSAlloc.c) when a heap has no room: the game may go on with the fallback heap
+ * (memAllocWithHeapFallback), so a line here is not yet a fault. The first 200 are logged, the first three
+ * with the calls that led there under SOAL_TRACE=heap. */
+void port_heap_failed(int heap, uint32_t size)
+{
+    static unsigned count;
+    if (count++ < 200)
+        port_log("heap %d could not give %u bytes at retrace %u (current heap %d)", heap, size, port_frame,
+                 (int)word(0x80346720u)); /* __OSCurrHeap */
+    if (count <= 3 && port_trace("heap")) port_sys_backtrace(); /* SOAL_TRACE=heap: who asked */
+}
+
+/* SOAL_HEAP_LOG=N logs, every N retraces and at the end of each scene's load (the field mode's state 8
+ * reached), the free bytes and the largest free block of each of the game's heaps (OSAlloc.c's
+ * HeapArray: the file heap, Ninja's and the fallback heap, the sound groups', fonts and textures', the
+ * general heap, as main.c makes them), and the least free seen so far of the general and the fallback
+ * heaps, which memAllocTrackedBlock takes from (an allocation both cannot give is a null pointer the
+ * game writes to). */
+#define NUM_HEAPS 0x80347890u
+#define HEAP_ARRAY 0x80347894u
+#define HEAP_GENERAL 0x80347694u
+#define HEAP_FALLBACK 0x803476A0u
+
+static void heap_free(uint32_t heap, uint32_t *total, uint32_t *largest, uint32_t *cells)
+{
+    uint32_t cell = word(word(HEAP_ARRAY) + heap * 12 + 4), n = 0;
+    *total = *largest = 0;
+    while (cell && n < 100000 && port_ram(cell, 12)) {
+        uint32_t size = word(cell + 8);
+        *total += size;
+        if (size > *largest) *largest = size;
+        cell = word(cell + 4);
+        n++;
+    }
+    *cells = n;
+}
+
+static void heap_log(uint32_t every)
+{
+    static uint32_t least_general = 0xFFFFFFFFu, least_fallback = 0xFFFFFFFFu, last_state;
+    static const char *names[] = {"file", "ninja+fallback", "sound groups", "fonts+textures", "general"};
+    uint32_t state = word(FIELD_STATE), heaps = word(NUM_HEAPS), general = word(HEAP_GENERAL);
+    uint32_t fallback = word(HEAP_FALLBACK), i, total, largest, cells;
+    int loaded = word(MAIN_MODE) == 6 && state == 8 && last_state != 8;
+    char line[512];
+    size_t used = 0;
+
+    last_state = word(MAIN_MODE) == 6 ? state : 0;
+    if (!word(HEAP_ARRAY) || heaps == 0 || heaps > 16 || general >= heaps) return;
+    heap_free(general, &total, &largest, &cells);
+    if (total < least_general) least_general = total;
+    heap_free(fallback, &total, &largest, &cells);
+    if (total < least_fallback) least_fallback = total;
+    if (!loaded && port_frame % every) return;
+    for (i = 0; i < heaps && i < 5; i++) {
+        heap_free(i, &total, &largest, &cells);
+        used += (size_t)snprintf(line + used, sizeof line - used, "%s%s %u KB free (largest %u KB, %u pieces)",
+                                 i ? "; " : "", names[i], total >> 10, largest >> 10, cells);
+        if (used >= sizeof line) break;
+    }
+    port_log("heaps, retrace %u%s: %s; least free: general %u KB, fallback %u KB", port_frame,
+             loaded ? " (a scene loaded)" : "", line, least_general >> 10, least_fallback >> 10);
+    if (port_trace("heap")) { /* the blocks each heap holds, by size: the largest 12 */
+        for (i = 0; i < heaps && i < 5; i++) {
+            uint32_t cell = word(word(HEAP_ARRAY) + i * 12 + 8), n = 0, sizes[12] = {0}, held = 0, k;
+            while (cell && n < 100000 && port_ram(cell, 12)) {
+                uint32_t size = word(cell + 8);
+                held += size;
+                for (k = 0; k < 12; k++)
+                    if (size > sizes[k]) { memmove(sizes + k + 1, sizes + k, (11 - k) * 4); sizes[k] = size; break; }
+                cell = word(cell + 4);
+                n++;
+            }
+            used = 0;
+            for (k = 0; k < 12 && sizes[k]; k++) used += (size_t)snprintf(line + used, sizeof line - used, " %u", sizes[k] >> 10);
+            line[used] = 0;
+            port_log("  heap %u: %u blocks, %u KB held; largest (KB):%s", i, n, held >> 10, line);
+        }
+    }
+}
+
 void port_debug_frame(void)
 {
     static int select = -1, rand_trace, mld_trace, command_trace;
-    static const char *scene, *watched;
+    static long heap_every;
+    static const char *scene, *watched, *warp;
 
     if (select < 0) rand_trace = port_trace("rand"), mld_trace = port_trace("mld"), command_trace = port_trace("commands"), watched = port_setting("SOAL_WATCH", NULL);
     if (rand_trace) trace_rand();
@@ -245,8 +358,12 @@ void port_debug_frame(void)
     if (select < 0) {
         select = port_setting_number("SOAL_SCENE_SELECT", 0) != 0;
         scene = port_setting("SOAL_SCENE", NULL);
+        warp = port_setting("SOAL_SKY_WARP", NULL);
+        heap_every = port_setting_number("SOAL_HEAP_LOG", 0);
         port_fast = scene != NULL;
     }
     if (scene) start_scene(scene);
     if (select) scene_select();
+    if (warp) sky_warp(warp);
+    if (heap_every > 0) heap_log((uint32_t)heap_every);
 }

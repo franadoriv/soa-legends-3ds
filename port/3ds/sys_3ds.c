@@ -511,7 +511,7 @@ static void finish(void)
                   (stat(LOG_PATH, &info) == 0 ? (size_t)info.st_size : 0);
     report = malloc(report_size);
     if (!report) {
-        /* the heap may be gone with the fault: the RAM's last megabyte is not the game's (arena end) */
+        /* the heap may be gone with the fault: the game is over, its RAM's last megabyte will do */
         report = GUEST_PTR(GUEST_RAM_BASE + GUEST_RAM_SIZE - 0x100000);
         report_size = 0x100000;
     }

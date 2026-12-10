@@ -99,15 +99,20 @@ int port_stub(const char *name)
     return 0;
 }
 
+#define DISC_FST_MAX 0x20D1Au /* this release's FST, 134,426 bytes */
+
 /* The first 32 bytes of the disc (game code, maker, disc and version numbers, the audio streaming
  * settings, the disc's magic word), which the console's boot code copies to the start of RAM. The
  * memory card library takes the game code and the maker from there for the files it creates, and the
  * game looks for its saves by them. From the extracted disc (sys/boot.bin beside the files, or beside
- * the DOL); without it, the six characters every copy of this release has, and zeros. */
-static void load_disc_header(const char *dol_path)
+ * the DOL); without it, the six characters every copy of this release has, and zeros. Returns the
+ * FST's largest size (boot.bin at 0x42C): the console's loader puts the FST at the end of RAM and the
+ * arena ends where it starts. */
+static uint32_t load_disc_header(const char *dol_path)
 {
     char path[1024];
     const char *slash = strrchr(dol_path, '/');
+    uint8_t fst[4];
     FILE *file;
 
     snprintf(path, sizeof path, "%s/../sys/boot.bin", port_setting("SOAL_DISC", "build/disc-extract/files"));
@@ -117,21 +122,24 @@ static void load_disc_header(const char *dol_path)
         file = fopen(path, "rb");
     }
     if (file && fread(GUEST_PTR(0x80000000), 1, 0x20, file) == 0x20) {
+        uint32_t size = DISC_FST_MAX;
+        if (fseek(file, 0x42C, SEEK_SET) == 0 && fread(fst, 1, 4, file) == 4) size = be32(fst);
         fclose(file);
-        return;
+        return size;
     }
     if (file) fclose(file);
     memset(GUEST_PTR(0x80000000), 0, 0x20);
     memcpy(GUEST_PTR(0x80000000), "GEAE8P", 6);
     put_be32(GUEST_PTR(0x8000001C), 0xC2339F3D);
     port_log("no disc header (%s): using the game code alone", path);
+    return DISC_FST_MAX;
 }
 
 static void load_dol(const char *path)
 {
     FILE *file = fopen(path, "rb");
     uint8_t header[0x100];
-    uint32_t end = 0;
+    uint32_t end = 0, fst_max;
     int i;
 
     if (!file) port_fatal("cannot open %s (set SOAL_DOL to the main.dol of your own disc)", path);
@@ -151,15 +159,18 @@ static void load_dol(const char *path)
         uint32_t bss = be32(header + 0xD8), bss_size = be32(header + 0xDC);
         if (bss + bss_size > end) end = bss + bss_size;
     }
-    /* What the boot code leaves in low memory, and the arena the linker script gave the game: after
-     * the program and its stack, up to where the retail FST would start. */
-    load_disc_header(path);
+    /* What the boot code leaves in low memory, and the arena: after the program and its stack, up to
+     * where the console's loader puts the FST (its largest size below the end of RAM, 32-byte aligned).
+     * The game's general heap runs to the arena's end: the port first ended it a megabyte below RAM's
+     * end, which gave the game ~870 KB less than the console does. Nothing of the port's lives there. */
+    fst_max = load_disc_header(path);
+    if (fst_max == 0 || fst_max > 0x100000) fst_max = DISC_FST_MAX;
     put_be32(GUEST_PTR(0x80000028), GUEST_RAM_SIZE); /* physical memory size */
     put_be32(GUEST_PTR(0x800000F0), GUEST_RAM_SIZE); /* simulated memory size */
     put_be32(GUEST_PTR(0x800000F8), 162000000);       /* bus clock */
     put_be32(GUEST_PTR(0x800000FC), 486000000);       /* core clock */
     port_arena_lo = GUEST_ADDR((end + 0x10000 + 0x1F) & ~0x1Fu);
-    port_arena_hi = GUEST_RAM_BASE + GUEST_RAM_SIZE - 0x100000;
+    port_arena_hi = (GUEST_RAM_BASE + GUEST_RAM_SIZE - fst_max) & ~0x1Fu;
 #ifdef PORT_LOW_MEMORY
     for (i = 0; i < (int)port_pointer_slot_count; i++) {
         uint8_t *word = GUEST_PTR(port_pointer_slots[i]);
