@@ -11,7 +11,7 @@
  *     environment" below for what is approximated);
  *   - depth, blending, logic operations, the alpha compare when one of its two tests decides, culling;
  *   - clears as rectangles drawn with the clear colour and depth, under the write controls;
- *   - fog, by a texture of its curve and a combiner stage after the environment's (set_fog);
+ *   - fog, by a texture of its curve (or the colour alpha) and a combiner stage after the environment's (set_fog);
  *   - copies of the frame's colour into textures, made by the GPU from its target (gfx_gl_copy);
  *   - not done: the scissor box, projected texture coordinates (divided per vertex), depth and intensity
  *     copies (constants).
@@ -258,7 +258,8 @@ static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
  * of the console's whole width that reads a copy of the frame (scene changes) is stretched too, its coordinates
  * scaled back about the middle column (span_extend), so that it shows the whole copy at its own scale: the copy holds
  * the wider picture. A draw of the console's width whose pictures are plain at its edges gets bands of its edge columns
- * beyond them (gfx_gl_span, gfx_draw.c edge_draw). The other flat draws keep the console's scissor, the 4:3 middle: menus
+ * beyond them (gfx_gl_span, gfx_draw.c edge_draw). A mesh of the console's width (more than 8 vertices) whose pictures
+ * all repeat both ways is stretched across: the sky map's haze, a grid of triangles over the screen. The other flat draws keep the console's scissor, the 4:3 middle: menus
  * park their panels and icons just outside the console's picture, where the wider one would show them. */
 static volatile int picture_width_wanted = 400;
 static int picture_side;            /* the target's columns left out on each side this frame */
@@ -348,6 +349,7 @@ static RetiredTexture *retired_textures;
  * (screen_copy) the target's quarter turn too. */
 typedef struct Unit {
     int map, coord;
+    unsigned order; /* the channels' order it is read in (stage_order) */
     float st[2][3];
 } Unit;
 #define UNIT_ST(out, unit, s, t)                                                                                     \
@@ -358,11 +360,15 @@ static int unit_count;
 static unsigned unit_coords;
 static int unit_retry;
 static int units_flat;              /* every texture bound is at most FLAT_TEXELS a side: a colour, not a picture */
+static int units_repeat;            /* every picture bound repeats both ways (a layer of haze or clouds) */
 #define FLAT_TEXELS 16
 static int ras_channel;             /* the lit channel the vertices carry as their colour */
 /* A last stage that only adds the other channel's colour (PREV + RAS): drawn as a second pass (second_pass). The
  * channel + 1, 0 for none; the passes drawn and those left out, and why (the vertices lit on the CPU, the state). */
 static int second_channel, batch_cpu_colours, second_setting = 1; /* SOAL_PICA_SECOND */
+/* SOAL_PICA_IDIOMS: 1 the overbright idioms planned as one stage (rewrite_stages), 0 not, 2 also each environment so
+ * planned logged once (its stages as stale_log writes them). */
+static int idiom_setting = 1;
 static uint32_t second_passes, second_cpu, second_other;
 /* The transform unit's registers the transform and lighting are taken from (set_transform, native_batch): its own, or
  * those an NM_STATE stands for (native_state_batch, below). */
@@ -671,7 +677,8 @@ int gfx_gl_span(const GfxSpan *given)
     edges = with_textures && plain_edges(s);
     if (edges != span_edges) span_edges = edges, gfx.state_changed = 1;
     if (s->kind == span_draw &&
-        (!s->kind || (s->square == span.square && !memcmp(s->s_middle, span.s_middle, sizeof span.s_middle))))
+        (!s->kind || (s->square == span.square && s->mesh == span.mesh &&
+                      !memcmp(s->s_middle, span.s_middle, sizeof span.s_middle))))
         return edges;
     if (s->kind) span = *s;
     span_draw = s->kind;
@@ -1620,6 +1627,105 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
     return p;
 }
 
+/* Texture swap tables (GXSetTevSwapModeTable): a stage may read its texture's channels in another order, which the
+ * PICA's units cannot (the sky map's clouds: one texture sampled twice and added, the second time as blue, red, red
+ * and green; without it the clouds and the sea came out cyan). A texture read in such an order is drawn from a variant
+ * of its own: its first level decoded from the game's memory (gfx_texture_region), the channels moved, as RGBA8 in
+ * linear memory. Kept by texture, decoding and order, SWAP_LIMIT of them; for room the one drawn with longest ago that
+ * the frame being made does not use is given up. SOAL_PICA_SWAPS=0 reads every texture in its own order. */
+#define SWAP_LIMIT 16
+#define SWAP_IDENTITY 0xE4u /* 0, 1, 2, 3 in two bits each from the low end: red, green, blue, alpha */
+typedef struct SwapTexture {
+    PicaTexture p;
+    uint32_t address;
+    unsigned order, format, width, height;
+} SwapTexture;
+static SwapTexture swap_textures[SWAP_LIMIT];
+static int swaps_on = -1;
+static struct { uint32_t made, failed, drawn; } swap_stats;
+
+/* The order a stage reads its texture's channels in, as far as it reads them: SWAP_IDENTITY for the texture as it is. */
+static unsigned stage_order(const GfxStage *stage)
+{
+    unsigned order = SWAP_IDENTITY, k;
+    int colour = 0, alpha = 0;
+
+    if (swaps_on <= 0) return order;
+    for (k = 0; k < 4; k++) {
+        if (stage->color_in[k] == 8) colour = 1;
+        if (stage->color_in[k] == 9 || stage->alpha_in[k] == 4) alpha = 1;
+    }
+    if (colour) order = (order & 0xC0u) | stage->tex_swap[0] | stage->tex_swap[1] << 2 | stage->tex_swap[2] << 4;
+    if (alpha) order = (order & 0x3Fu) | (unsigned)stage->tex_swap[3] << 6;
+    return order;
+}
+
+static PicaTexture *swapped_texture(GfxTexture *t, unsigned order)
+{
+    SwapTexture *s = NULL;
+    unsigned width = power_of_two(t->width), height = power_of_two(t->height), x, y, k, tiles_across = width >> 3;
+    uint32_t *pixels, *out;
+    int i;
+
+    for (i = 0; i < SWAP_LIMIT; i++) {
+        SwapTexture *e = &swap_textures[i];
+        if (e->p.ready && e->p.owner == t && e->p.version == t->version && e->order == order &&
+            e->address == t->address && e->format == t->format && e->width == t->width && e->height == t->height) {
+            e->p.frame = frames;
+            swap_stats.drawn++;
+            return &e->p;
+        }
+        if (!e->p.ready) {
+            if (!s || s->p.ready) s = e;
+        } else if (e->p.frame < frames && (!s || (s->p.ready && e->p.frame < s->p.frame))) {
+            s = e;
+        }
+    }
+    if (!s || width > 1024 || height > 1024) {
+        swap_stats.failed++;
+        return NULL;
+    }
+    pixels = malloc((size_t)t->width * t->height * sizeof *pixels);
+    if (!pixels || !gfx_texture_region(t, 0, 0, t->width, t->height, pixels)) {
+        free(pixels);
+        swap_stats.failed++;
+        return NULL;
+    }
+    if (s->p.ready) C3D_TexDelete(&s->p.tex);
+    s->p.ready = 0;
+    while (!C3D_TexInit(&s->p.tex, (u16)width, (u16)height, GPU_RGBA8)) {
+        if (!free_oldest_texture()) {
+            free(pixels);
+            swap_stats.failed++;
+            return NULL;
+        }
+    }
+    out = (uint32_t *)s->p.tex.data;
+    memset(out, 0, (size_t)width * height * 4);
+    for (y = 0; y < t->height; y++) {
+        unsigned row = texture_flip & 1 ? y : height - 1 - y;
+        size_t row_base = (size_t)(row >> 3) * tiles_across * 64;
+        for (x = 0; x < t->width; x++) {
+            unsigned column = texture_flip & 2 ? width - 1 - x : x;
+            uint32_t v = pixels[y * t->width + x], c[4];
+            for (k = 0; k < 4; k++) c[k] = v >> (8 * k) & 0xFF;
+            out[row_base + (column >> 3) * 64 + morton[(row & 7) * 8 + (column & 7)]] =
+                c[order & 3] << 24 | c[order >> 2 & 3] << 16 | c[order >> 4 & 3] << 8 | c[order >> 6 & 3];
+        }
+    }
+    free(pixels);
+    GSPGPU_FlushDataCache(out, (u32)width * height * 4);
+    s->p.owner = t;
+    s->p.version = t->version;
+    s->p.upload = ++texture_upload;
+    s->p.frame = frames;
+    s->p.width = (uint16_t)width, s->p.height = (uint16_t)height, s->p.levels = 1;
+    s->p.ready = 1;
+    s->order = order, s->address = t->address, s->format = t->format, s->width = t->width, s->height = t->height;
+    swap_stats.made++;
+    return &s->p;
+}
+
 /* -- state ------------------------------------------------------------------------------------------- */
 
 static const GPU_TESTFUNC compare[8] = {GPU_NEVER, GPU_LESS, GPU_EQUAL, GPU_LEQUAL,
@@ -2069,18 +2175,25 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
     unit_coords = 0;
     unit_retry = 0;
     units_flat = 1;
+    units_repeat = 1;
     span_units = 0;
     for (i = 0; with_textures && i < state->stage_count; i++) {
         const GfxStage *stage = &state->stage[i];
         const GfxBinding *binding = &state->map[stage->tex_map & 7];
         PicaTexture *p;
+        unsigned order;
         if (!stage->tex_enable || !binding->texture) continue;
+        order = stage_order(stage);
         for (u = 0; u < unit_count; u++) {
-            if (units[u].map == (stage->tex_map & 7) && units[u].coord == (stage->tex_coord & 7)) break;
+            if (units[u].map == (stage->tex_map & 7) && units[u].coord == (stage->tex_coord & 7) &&
+                units[u].order == order)
+                break;
         }
         if (u < unit_count || unit_count == UNITS) continue;
         copy = screen_copy_of(binding->texture);
-        p = copy ? &screen_texture : texture_for(binding->texture, wanted_levels(binding));
+        p = copy ? &screen_texture
+                 : order != SWAP_IDENTITY ? swapped_texture(binding->texture, order)
+                                          : texture_for(binding->texture, wanted_levels(binding));
         if (!copy && intro_on > 0 && binding->texture->format == 5 && binding->texture->width == 512 &&
             binding->texture->height == 512 && binding->texture->sum == 0xC0DF7C8Du)
             intro_frame = frames;
@@ -2090,6 +2203,7 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
         }
         units[unit_count].map = stage->tex_map & 7;
         units[unit_count].coord = stage->tex_coord & 7;
+        units[unit_count].order = order;
         scale = state->coord_scale[stage->tex_coord & 7];
         if (copy) {
             screen_map(&units[unit_count], copy, scale);
@@ -2103,6 +2217,7 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
         if (copy || binding->texture->width > FLAT_TEXELS || binding->texture->height > FLAT_TEXELS) {
             units_flat = 0;
             pictures++;
+            if (copy || !binding->wrap_s || !binding->wrap_t) units_repeat = 0;
             if (copy && (span.square >> (stage->tex_coord & 7) & 1)) extend[unit_count] = 1, copies++;
         }
         unit_coords |= 1u << units[unit_count].coord;
@@ -2183,10 +2298,14 @@ static void bind_units(const UnitBinding bound[UNITS], unsigned used)
 static int unit_of(const GfxState *state, const GfxStage *stage)
 {
     int u;
+    unsigned order;
 
     if (!stage->tex_enable || !state->map[stage->tex_map & 7].texture) return -1;
+    order = stage_order(stage);
     for (u = 0; u < unit_count; u++) {
-        if (units[u].map == (stage->tex_map & 7) && units[u].coord == (stage->tex_coord & 7)) return u;
+        if (units[u].map == (stage->tex_map & 7) && units[u].coord == (stage->tex_coord & 7) &&
+            units[u].order == order)
+            return u;
     }
     return -1;
 }
@@ -2329,7 +2448,7 @@ static unsigned rewrite_stages(const GfxState *state, GfxStage *out)
 
     for (i = 0; i < count; i++) {
         const GfxStage *a = &state->stage[i], *b = a + 1, *c = a + 2;
-        if (i + 2 < count && doubles(a) && doubles(b) && a->color_in[0] == b->color_in[0] && !a->color_clamp &&
+        if (i + 2 < count && idiom_setting && doubles(a) && doubles(b) && a->color_in[0] == b->color_in[0] && !a->color_clamp &&
             b->color_clamp && (a->color_dest & 3) != (b->color_dest & 3) && a->ras_channel == b->ras_channel &&
             (a->color_in[0] >= 10 || (a->tex_enable == b->tex_enable && a->tex_map == b->tex_map &&
                                       a->tex_coord == b->tex_coord && !memcmp(a->tex_swap, b->tex_swap, 4))) &&
@@ -2386,14 +2505,14 @@ static int second_stage(const GfxStage *stages, unsigned count)
 }
 
 /* A measuring aid: the stages of each environment planned with a stale register read (a register a stage wrote two or
- * more stages before, read as its starting value), logged once each (up to 24): the console's TEV words (colour, alpha),
- * the stages' order (texture coordinate, map, enable, rasterized channel), the registers' starting values. */
-static uint32_t stale_before;
+ * more stages before, read as its starting value), or with an overbright idiom (SOAL_PICA_IDIOMS=2), logged once each
+ * (up to 24 of each): the console's TEV words (colour, alpha), the stages' order (texture coordinate, map, enable,
+ * rasterized channel), the registers' starting values. */
+static uint32_t stale_before, idioms_before;
 
-static void stale_log(const GfxState *state, const uint32_t *tev, uint32_t reads)
+static void stages_log(const char *what, uint32_t *seen, unsigned *seen_count, const GfxState *state,
+                       const uint32_t *tev, uint32_t reads)
 {
-    static uint32_t seen[24];
-    static unsigned seen_count;
     uint32_t hash = 2166136261u;
     unsigned i, k;
     char line[1024];
@@ -2403,12 +2522,12 @@ static void stale_log(const GfxState *state, const uint32_t *tev, uint32_t reads
         hash = (hash ^ tev[2 * i]) * 16777619u;
         hash = (hash ^ (tev[2 * i + 1] & ~0xFu)) * 16777619u;
     }
-    for (i = 0; i < seen_count; i++) {
+    for (i = 0; i < *seen_count; i++) {
         if (seen[i] == hash) return;
     }
-    if (seen_count == 24) return;
-    seen[seen_count++] = hash;
-    at = snprintf(line, sizeof line, "PICA: stale reads (%lu) at frame %lu, retrace %lu, %u stages:", (unsigned long)reads,
+    if (*seen_count == 24) return;
+    seen[(*seen_count)++] = hash;
+    at = snprintf(line, sizeof line, "PICA: %s (%lu) at frame %lu, retrace %lu, %u stages:", what, (unsigned long)reads,
                   (unsigned long)frames, (unsigned long)gfx_frame_made_at(), (unsigned)state->stage_count);
     for (i = 0; i < state->stage_count && at < (int)sizeof line - 80; i++) {
         const GfxStage *g = &state->stage[i];
@@ -2421,6 +2540,20 @@ static void stale_log(const GfxState *state, const uint32_t *tev, uint32_t reads
                        gfx.tev_register[k][2], gfx.tev_register[k][3]);
     }
     port_log("%s", line);
+}
+
+static void stale_log(const GfxState *state, const uint32_t *tev, uint32_t reads)
+{
+    static uint32_t seen[24];
+    static unsigned seen_count;
+    stages_log("stale reads", seen, &seen_count, state, tev, reads);
+}
+
+static void idiom_log(const GfxState *state, const uint32_t *tev, uint32_t idioms)
+{
+    static uint32_t seen[24];
+    static unsigned seen_count;
+    stages_log("overbright idioms", seen, &seen_count, state, tev, idioms);
 }
 
 static void environment(const GfxState *state, const uint32_t *tev, int slot)
@@ -2454,7 +2587,7 @@ static void environment(const GfxState *state, const uint32_t *tev, int slot)
         bind_units(bound, tev_units);
         return;
     }
-    stale_before = stale_reads;
+    stale_before = stale_reads, idioms_before = excess_idioms;
     memset(ep, 0, sizeof *ep);
     for (k = 0; k < 4; k++) ep->written_by[0][k] = ep->written_by[1][k] = -1;
     ep->captured[0] = ep->captured[1] = -1;
@@ -2527,6 +2660,7 @@ static void environment(const GfxState *state, const uint32_t *tev, int slot)
         ep->count = 1;
     }
     if (stale_reads != stale_before) stale_log(state, tev, stale_reads - stale_before);
+    if (idiom_setting == 2 && excess_idioms != idioms_before) idiom_log(state, tev, excess_idioms - idioms_before);
     commit(ep);
     env_committed = slot;
     env_ras[slot] = ras_channel;
@@ -2597,7 +2731,7 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
         environment(state, tev, slot);
     /* after the environment, which says whether the draw reads a texture (unit_count) */
     stretch = span_draw && (!unit_count || units_flat || span_extend || stencil_mode == NM_STENCIL_CLEAR ||
-                            stencil_mode == NM_STENCIL_SHADOW)
+                            stencil_mode == NM_STENCIL_SHADOW || (span_draw == 1 && span.mesh && units_repeat))
                   ? span_stretch
                   : 1.0f;
     /* a widget anchored to an edge of the picture (gfx_anchor): its flat draws moved by a share of what the picture
@@ -2991,12 +3125,18 @@ static void set_transform(void)
  * is a ratio of two affine functions of z alone, whose coefficients are made here in double precision: far away the
  * denominator is a small difference, which the PICA's 24-bit floats would lose. The shader makes it per vertex and the
  * PICA interpolates it, so within a triangle long in depth it is not the console's per-pixel value. Draws whose
- * environment takes all three units or all six stages go without fog (counted). SOAL_PICA_FOG=0 turns it off. (A
+ * environment takes all three units (the sky map's clouds and sea: one texture at two coordinates and another) carry the
+ * amount in the vertices' colour alpha instead, when no stage reads it: the shader makes the curve per vertex
+ * (fog_bools), and the stage mixes by that alpha. Draws with neither a unit nor that alpha free, or all six stages
+ * taken, go without fog (counted). SOAL_PICA_FOG=0 turns it off; SOAL_PICA_FOG_COLOUR=0 leaves the second way out. (A
  * first form stopped the console at its first fogged draw: see the shader's note on the coordinate's clamp.) */
-static int fog_setting = 1, fog_at = -1, fogon_at = -1, fog_bool;
+enum { FOG_RAMP = 1, FOG_COLOUR = 2, FOG_REV = 4, FOG_SQ = 8, FOG_EXP = 16, FOG_FLIP = 32 }; /* the shader's bools */
+static int fog_setting = 1, fog_colour_setting = 1, fog_at = -1, fog_bool_at[6] = {-1, -1, -1, -1, -1, -1};
+static int fog_bool;  /* a fog stage after the environment's */
+static int fog_bools; /* the shader's fog bools as set, FOG_* */
 static C3D_Tex fog_ramp[8];
 static int8_t fog_ramp_made[8]; /* 1 made, -1 could not be */
-static uint32_t fog_draws, fog_missed;
+static uint32_t fog_draws, fog_missed, fog_coloured;
 
 /* The curve of fog type t (GX_FOG_LIN 2, EXP 4, EXP2 5, REVEXP 6, REVEXP2 7; the others are taken as linear). */
 static int fog_curve(int type)
@@ -3010,10 +3150,16 @@ static void fog_init(void)
     int c, i;
 
     fog_setting = port_setting_number("SOAL_PICA_FOG", 1) != 0;
+    fog_colour_setting = port_setting_number("SOAL_PICA_FOG_COLOUR", 1) != 0;
     second_setting = port_setting_number("SOAL_PICA_SECOND", 1) != 0;
-    if (fogon_at >= 0) C3D_BoolUnifSet(GPU_VERTEX_SHADER, fogon_at, false);
-    fog_bool = 0;
-    if (!fog_setting || fog_at < 0 || fogon_at < 0) {
+    idiom_setting = (int)port_setting_number("SOAL_PICA_IDIOMS", 1);
+    for (c = 0; c < 6; c++) {
+        if (fog_bool_at[c] >= 0) C3D_BoolUnifSet(GPU_VERTEX_SHADER, fog_bool_at[c], false);
+        else if (c == 0) fog_setting = 0;
+        else fog_colour_setting = 0;
+    }
+    fog_bool = fog_bools = 0;
+    if (!fog_setting || fog_at < 0) {
         fog_setting = 0;
         return;
     }
@@ -3046,12 +3192,13 @@ static void fog_init(void)
     }
 }
 
-/* The shader's fog row for the state (q, p, s, r: the ramp's coordinate is (p + q z) / (r + s z)); 0 when there is none. */
-static int fog_row(const GfxState *state, float row[4])
+/* The shader's fog row for the state (q, p, s, r: the ramp's coordinate, or with `amount` the amount before the curve,
+ * is (p + q z) / (r + s z)); 0 when there is none. */
+static int fog_row(const GfxState *state, float row[4], int amount)
 {
     const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
     double sz = gfx_float(viewport[2]) / 16777216.0, oz = gfx_float(viewport[5]) / 16777216.0;
-    double p4 = gfx_float(p[4]), p5 = gfx_float(p[5]), a = state->fog_a, offset;
+    double p4 = gfx_float(p[4]), p5 = gfx_float(p[5]), a = state->fog_a, offset, scale;
     double alpha = sz * p4 - oz, beta = -sz * p5, num[2], den[2]; /* constant, z */
     int perspective = !(p[6] & 1);
 
@@ -3072,32 +3219,77 @@ static int fog_row(const GfxState *state, float row[4])
         num[0] = 0.0, num[1] = -a;
         den[0] = 1.0, den[1] = 0.0;
     }
-    /* (e - c) 255/256 + 1/512: texel i of the ramp holds the curve at i / 255 */
-    offset = (0.5 - 255.0 * (double)state->fog_c) / 256.0;
-    row[0] = (float)(num[1] * 255.0 / 256.0 + offset * den[1]);
-    row[1] = (float)(num[0] * 255.0 / 256.0 + offset * den[0]);
+    /* (e - c) 255/256 + 1/512: texel i of the ramp holds the curve at i / 255; or e - c */
+    scale = amount ? 1.0 : 255.0 / 256.0;
+    offset = amount ? -(double)state->fog_c : (0.5 - 255.0 * (double)state->fog_c) / 256.0;
+    row[0] = (float)(num[1] * scale + offset * den[1]);
+    row[1] = (float)(num[0] * scale + offset * den[0]);
     row[2] = (float)den[1];
     row[3] = (float)den[0];
     return 1;
 }
 
-/* After apply_with's environment (e, committed) and units: the fog's stage after the environment's last, unit 2 and the
- * shader's row, or that stage left to pass its input through. */
+/* Whether a stage of the environment reads the vertices' colour alpha. */
+static int reads_primary_alpha(const Environment *e)
+{
+    int k, side, j;
+
+    for (k = 0; k < e->count; k++) {
+        const Combiner *cb = &e->combiner[k];
+        for (side = 0; side < 2; side++) {
+            GPU_COMBINEFUNC func = cb->func[side];
+            int inputs = func == GPU_REPLACE ? 1 : func == GPU_INTERPOLATE || func == GPU_MULTIPLY_ADD ? 3 : 2;
+            for (j = 0; j < inputs; j++) {
+                int op = cb->operand[side][j];
+                if (cb->source[side][j] == GPU_PRIMARY_COLOR && (side ? op <= 1 : op == 2 || op == 3)) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* The shader's bools for the fog's amount in the colour alpha, by the curve. */
+static int fog_colour_bools(int curve)
+{
+    switch (curve) {
+    case 4: return FOG_COLOUR | FOG_EXP | FOG_FLIP;
+    case 5: return FOG_COLOUR | FOG_SQ | FOG_EXP | FOG_FLIP;
+    case 6: return FOG_COLOUR | FOG_REV | FOG_EXP;
+    case 7: return FOG_COLOUR | FOG_REV | FOG_SQ | FOG_EXP;
+    default: return FOG_COLOUR;
+    }
+}
+
+/* After apply_with's environment (e, committed) and units: the fog's stage after the environment's last, unit 2 or the
+ * colour's alpha, and the shader's row, or that stage left to pass its input through. */
 static void set_fog(const GfxState *state, const Environment *e)
 {
-    int k = e->count, on = 0, curve = fog_curve(state->fog_type);
+    int k = e->count, on = 0, bools = 0, curve = fog_curve(state->fog_type), b;
     float row[4];
 
     if (fog_setting && state->fog_type) {
         fog_draws++;
-        if (unit_count < UNITS && k < PICA_STAGES && fog_ramp_made[curve] > 0 && fog_row(state, row)) on = 1;
-        else fog_missed++;
+        if (k >= PICA_STAGES) {
+            fog_missed++;
+        } else if (unit_count < UNITS && fog_ramp_made[curve] > 0) {
+            if (fog_row(state, row, 0)) on = 1, bools = FOG_RAMP;
+            else fog_missed++;
+        } else if (fog_colour_setting && !reads_primary_alpha(e) && fog_row(state, row, 1)) {
+            on = 1, bools = fog_colour_bools(curve);
+            fog_coloured++;
+        } else {
+            fog_missed++;
+        }
     }
     if (k < PICA_STAGES) {
         C3D_TexEnv env = {0};
         C3D_TexEnvInit(&env);
         if (on) {
-            C3D_TexEnvSrc(&env, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_TEXTURE2);
+            C3D_TexEnvSrc(&env, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS,
+                          bools & FOG_RAMP ? GPU_TEXTURE2 : GPU_PRIMARY_COLOR);
+            if (!(bools & FOG_RAMP)) {
+                C3D_TexEnvOpRgb(&env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+            }
             C3D_TexEnvFunc(&env, C3D_RGB, GPU_INTERPOLATE);
             C3D_TexEnvColor(&env, GFX_RGBA(state->fog_color[0], state->fog_color[1], state->fog_color[2], 255));
         } else if (grouped) {
@@ -3109,7 +3301,7 @@ static void set_fog(const GfxState *state, const Environment *e)
             tev_known |= 1u << k;
         }
     }
-    if (on) {
+    if (bools & FOG_RAMP) {
         uint32_t mark = 0xFFFFFF00u | (uint32_t)curve; /* no texture's upload number */
         if (!grouped || !(unit_known >> 2 & 1) || unit_upload[2] != mark) {
             change_state();
@@ -3118,13 +3310,16 @@ static void set_fog(const GfxState *state, const Environment *e)
             unit_texture[2] = fog_ramp[curve];
             C3D_TexBind(2, &unit_texture[2]);
         }
-        uniform_row(fog_at, row[0], row[1], row[2], row[3], 0);
     }
-    if (fog_bool != on) {
+    if (on) uniform_row(fog_at, row[0], row[1], row[2], row[3], 0);
+    if (fog_bools != bools) {
         change_state();
-        C3D_BoolUnifSet(GPU_VERTEX_SHADER, fogon_at, on != 0);
-        fog_bool = on;
+        for (b = 0; b < 6; b++) {
+            if ((fog_bools ^ bools) >> b & 1) C3D_BoolUnifSet(GPU_VERTEX_SHADER, fog_bool_at[b], (bools >> b & 1) != 0);
+        }
+        fog_bools = bools;
     }
+    fog_bool = on;
 }
 
 static void prepare_pica(void)
@@ -4631,9 +4826,15 @@ void gfx_gl_present(int left, int top, int width, int height)
                  (unsigned long)frames, (unsigned long)cmpr_levels, (unsigned long)cmpr_checked,
                  (unsigned long)cmpr_differ);
     }
+    if (frames % 600 == 0 && (swap_stats.made || swap_stats.failed)) {
+        port_log("PICA: frame %lu: textures read in another channel order: %lu variants made, %lu could not be, %lu draws",
+                 (unsigned long)frames, (unsigned long)swap_stats.made, (unsigned long)swap_stats.failed,
+                 (unsigned long)swap_stats.drawn);
+    }
     if (frames % 600 == 0 && fog_draws) {
-        port_log("PICA: frame %lu: fog on %lu draws, %lu of them without it (three textures or six stages)",
-                 (unsigned long)frames, (unsigned long)fog_draws, (unsigned long)fog_missed);
+        port_log("PICA: frame %lu: fog on %lu draws, %lu of them by the colour's alpha (three textures), %lu without it "
+                 "(three textures and the alpha read, or six stages)",
+                 (unsigned long)frames, (unsigned long)fog_draws, (unsigned long)fog_coloured, (unsigned long)fog_missed);
     }
     if (frames % 600 == 0 && port_trace("time")) {
         uint32_t held = 0, as_rgba8 = 0;
@@ -4729,6 +4930,7 @@ int gfx_gl_start(void)
     half = port_setting_number("SOAL_PICA_HALF", 1) != 0;
     stereo = port_setting_number("SOAL_STEREO", 0) != 0;
     mips_on = port_setting_number("SOAL_PICA_MIPS", 1) != 0;
+    swaps_on = port_setting_number("SOAL_PICA_SWAPS", 1) != 0;
     intro_on = port_setting_number("SOAL_INTRO_3DS", 1) != 0;
     port_intro_at = (int)port_setting_number("SOAL_INTRO_3DS_AT", port_intro_at);
     intro_sound = port_setting_number("SOAL_INTRO_3DS_SOUND", 1) != 0;
@@ -4829,7 +5031,11 @@ int gfx_gl_start(void)
         fromuv_at = shaderInstanceGetUniformLocation(vs, "fromuv");
         eye_at = shaderInstanceGetUniformLocation(vs, "eye");
         fog_at = shaderInstanceGetUniformLocation(vs, "fog");
-        fogon_at = shaderInstanceGetUniformLocation(vs, "fogon");
+        {
+            static const char *const names[6] = {"fogon", "fogclr", "fogrev", "fogsq", "fogexp", "fogflip"};
+            int b;
+            for (b = 0; b < 6; b++) fog_bool_at[b] = shaderInstanceGetUniformLocation(vs, names[b]);
+        }
     }
     fog_init();
     C3D_FVUnifSet(GPU_VERTEX_SHADER, eye_at, 0.0f, 0.0f, 0.0f, 0.0f);

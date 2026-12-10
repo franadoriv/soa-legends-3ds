@@ -681,14 +681,16 @@ void gfx_trace_state(void)
         const GfxTexture *t = stage->tex_enable ? state.map[stage->tex_map].texture : NULL;
         port_log("GX:   stage %u: colour %u %u %u %u bias %u op %u scale %u clamp %u to %u; alpha %u %u %u %u bias %u op %u "
                  "scale %u clamp %u to %u; channel %u; konstant %u/%u; texture %s map %u coordinate %u %ux%u format %X "
-                 "at %08X wrap %u/%u linear %u",
+                 "at %08X wrap %u/%u linear %u; swaps %u%u%u%u/%u%u%u%u",
                  i, stage->color_in[0], stage->color_in[1], stage->color_in[2], stage->color_in[3], stage->color_bias,
                  stage->color_op, stage->color_scale, stage->color_clamp, stage->color_dest, stage->alpha_in[0],
                  stage->alpha_in[1], stage->alpha_in[2], stage->alpha_in[3], stage->alpha_bias, stage->alpha_op,
                  stage->alpha_scale, stage->alpha_clamp, stage->alpha_dest, stage->ras_channel, stage->konst_color,
                  stage->konst_alpha, stage->tex_enable ? "on" : "off", stage->tex_map, stage->tex_coord,
                  t ? t->width : 0, t ? t->height : 0, t ? t->format : 0, t ? t->address : 0,
-                 state.map[stage->tex_map].wrap_s, state.map[stage->tex_map].wrap_t, state.map[stage->tex_map].linear);
+                 state.map[stage->tex_map].wrap_s, state.map[stage->tex_map].wrap_t, state.map[stage->tex_map].linear,
+                 stage->tex_swap[0], stage->tex_swap[1], stage->tex_swap[2], stage->tex_swap[3], stage->ras_swap[0],
+                 stage->ras_swap[1], stage->ras_swap[2], stage->ras_swap[3]);
     }
     port_log("GX:   registers: previous %d %d %d %d, c0 %d %d %d %d, c1 %d %d %d %d, c2 %d %d %d %d; konstants %d %d %d %d, "
              "%d %d %d %d", gfx.tev_register[0][0], gfx.tev_register[0][1], gfx.tev_register[0][2], gfx.tev_register[0][3],

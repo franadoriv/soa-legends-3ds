@@ -925,16 +925,18 @@ void gfx_native_draw(const uint8_t *command)
  * with the row alone, q 1: a picture square to the screen), its s at the middle column, so that gfx_pica.c can show
  * more of the picture at its own scale. */
 typedef struct GfxSpan Span;
+#define SPAN_MESH_MOST 1024 /* the most vertices of a flat draw looked at: a layer of haze has a few hundred */
+
 static int spans_width(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data, Span *out)
 {
     const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
     float sx, ox, sy, oy, low = 1.0e30f, high = -1.0e30f, xs[8], ys[8], st[8][8][3];
     unsigned i, k, generators = gfx.xf_register[0x3F] & 15, lo = 0, hi = 0, top = 0, bottom = 0;
-    int kind;
+    int kind, mesh = count > 8; /* a mesh: only its extent across is found (see GfxSpan) */
     Raw raw;
 
-    if (out) out->kind = 0;
-    if (!(p[6] & 1) || count < 3 || count > 8 || primitive > 4 || layout->pos != DIRECT) return 0;
+    if (out) out->kind = 0, out->mesh = 0;
+    if (!(p[6] & 1) || count < 3 || count > SPAN_MESH_MOST || primitive > 4 || layout->pos != DIRECT) return 0;
     if (layout->nrm > DIRECT || layout->col[0] > DIRECT || layout->col[1] > DIRECT) return 0;
     for (i = 0; i < 8; i++) {
         if (layout->tex[i] > DIRECT) return 0;
@@ -951,7 +953,7 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
         x = sx * (gfx_float(p[0]) * x + gfx_float(p[1])) + ox;
         if (x < low) low = x, lo = i;
         if (x > high) high = x, hi = i;
-        if (out) {
+        if (out && !mesh) {
             GfxVertex v;
             y = gfx_float(m[4]) * raw.pos[0] + gfx_float(m[5]) * raw.pos[1] + gfx_float(m[6]) * raw.pos[2] +
                 gfx_float(m[7]);
@@ -969,6 +971,10 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
 #ifdef __3DS__
     if (low <= 320.0f - gfx_pica_span_reach + 1.0f && high >= 320.0f + gfx_pica_span_reach - 1.0f) kind = 2;
 #endif
+    if (out && mesh) {
+        out->kind = kind, out->square = 0, out->rect = 0, out->mesh = 1;
+        return kind;
+    }
     if (out) {
         /* the rows of the console's picture the draw covers, their middles */
         float first = (ys[top] > 0.0f ? ys[top] : 0.0f) + 0.5f, last = (ys[bottom] < 480.0f ? ys[bottom] : 480.0f) - 0.5f;

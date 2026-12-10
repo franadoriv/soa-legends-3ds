@@ -195,6 +195,9 @@ typedef struct GfxSpan {
     int rect;
     float y_top, y_bottom;
     float s_left[8], s_right[8], t_top[8], t_bottom[8];
+    /* A mesh: more than 8 vertices (a layer of haze made of a grid of triangles); only kind is known of it, not square
+     * or rect. */
+    int mesh;
 } GfxSpan;
 
 #ifdef __3DS__

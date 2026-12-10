@@ -16,6 +16,9 @@
 ; vertex, kept meshes too): (p + q z) / (r + s z), already in the coordinates of a ramp texture of the curve that unit 2
 ; samples (gfx_pica.c set_fog), clamped to 0..1. The PICA interpolates each vertex's value (perspective-correct), which
 ; within a triangle long in depth is not the console's per-pixel value: the fog is a ratio there, not affine.
+; When the environment takes all three units, the fog goes in the colour's alpha instead (fogclr: no stage reads it):
+; the same row gives the amount itself, and its curve is made here per vertex (fogrev 1 - a, fogsq squared, fogexp
+; 2^(-8 x), fogflip 1 - that), a stage after the environment's mixing the colour with the fog's by it.
 
 .fvec projection[4]                       ; the console's clip space to the PICA's
 .fvec final[4]                            ; view space to the PICA's clip space: projection x the console's
@@ -34,9 +37,14 @@
 .bool anylight
 .bool fromuv
 .bool fogon
+.bool fogclr
+.bool fogrev
+.bool fogsq
+.bool fogexp
+.bool fogflip
 
 .constf k(0.0, 1.0, 0.003921569, 0.0000153787)  ; 0, 1, 1/255, 1/65025
-.constf k2(1e18, 255.0, 0.5, 0.0)
+.constf k2(1e18, 255.0, 0.5, -8.0)
 
 .out outpos position
 .out outclr color
@@ -59,7 +67,7 @@
 		dp4 r0.y, projection[1], inpos
 		dp4 r0.z, projection[2], inpos
 		dp4 r0.w, projection[3], inpos
-		mul outclr, k.zzzz, inclr
+		mul r9, k.zzzz, inclr
 	.end
 	; the position (r0) moved for the eye drawn: eye.xy (the eye's k times the console's clip x in ours) times
 	; max(w - D, min(-m w, 255 w)): k (1 - D / w) on the screen, at most m k out of it. A vertex behind the eye
@@ -107,6 +115,27 @@
 		mov r3, r2
 	.end
 	mov outtc2, r3
+	; the colour (r9, from either kind of vertex), with the fog's amount in its alpha (fogclr)
+	ifu fogclr
+		mov r1, k
+		max r2.x, r2.x, r1.x
+		min r2.x, r2.x, r1.y
+		ifu fogrev
+			add r2.x, r1.y, -r2.x
+		.end
+		ifu fogsq
+			mul r2.x, r2.x, r2.x
+		.end
+		ifu fogexp
+			mul r2.x, k2.w, r2.x
+			ex2 r2.x, r2.x
+		.end
+		ifu fogflip
+			add r2.x, r1.y, -r2.x
+		.end
+		mov r9.w, r2.x
+	.end
+	mov outclr, r9
 	end
 .end
 
@@ -202,5 +231,5 @@
 	add r5, r5, -r6
 	mov r3, litmask
 	mul r5, r3, r5
-	add outclr, r6, r5
+	add r9, r6, r5                        ; the colour, written out in main
 .end

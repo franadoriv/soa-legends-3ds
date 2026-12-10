@@ -28,6 +28,15 @@ extern Task *taskCreateAfterCurrent(Task *,void (*)(Task *));
 extern void *fn_801E1C7C(u32);
 extern void spriteDrawImageTilesWithAngleUnits(Draw *,f32,f32,f32,f32,s32,s32,f32,f32,void *);
 extern fldHudResource *mldLoadFile(char *);
+
+#ifdef PORT_GUEST
+/* The port: a widget's draws anchored to an edge of a picture wider than the console's (port/host/gfx_fifo.c), -100
+ * left to 100 right, 0 at the end: the altitude meter to the left edge, the compass to the right one. */
+extern void port_hud_anchor(s32 percent);
+#define HUD_ANCHOR(percent) port_hud_anchor(percent)
+#else
+#define HUD_ANCHOR(percent)
+#endif
 extern void texLoadTexList(void *),texListRelease(void *,s32),memFree(fldHudResource *);
 extern s32 sprintf(char *,const char *,...);
 extern f64 __fabs(f64);
@@ -611,6 +620,7 @@ void fldFlightHudDrawAltitude(void)
     Args args;
     f32 oldX,oldY;
     s32 imageIndex;
+    HUD_ANCHOR(-100);
     for(imageIndex=0;imageIndex<3;++imageIndex) {
         args.draw=fldFlightHudAltitudeTaskSlot.task->draws[imageIndex];
         oldX=args.draw->x; oldY=args.draw->y;
@@ -633,6 +643,7 @@ void fldFlightHudDrawAltitude(void)
         DRAW_KIND(A->kind,args);
         args.draw->x=oldX; args.draw->y=oldY;
     }
+    HUD_ANCHOR(0);
 }
 
 void fldFlightHudAltitudeTask(Task *task)
@@ -776,6 +787,7 @@ void fldFlightHudDrawCompass(void)
     fldHudDrawState state;
     f32 oldX,oldY,y,x;
     s32 imageIndex;
+    HUD_ANCHOR(100);
     for(imageIndex=0;imageIndex<5;++imageIndex) {
         args.draw=fldFlightHudCompassTaskSlot.task->draws[imageIndex];
         oldX=args.draw->x; oldY=args.draw->y;
@@ -799,6 +811,7 @@ void fldFlightHudDrawCompass(void)
         gfxDrawTexturedRect(lbl_803467A0,-1,x,y,fldFlightHudEventMarkerDepth,fldFlightHudEventMarkerSize,fldFlightHudEventMarkerSize,fldFlightHudCompassZero,fldFlightHudCompassZero,fldFlightHudCompassDrawOne,fldFlightHudCompassDrawOne);
         drawStatePop(0); lbl_803467A0=-1;
     }
+    HUD_ANCHOR(0);
 }
 void fldFlightHudCompassTask(Task *task)
 {

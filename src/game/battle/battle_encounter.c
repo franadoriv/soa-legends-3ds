@@ -3,6 +3,11 @@
 #include "game/memory.h"
 #include "game/system/mem_string.h"
 
+#ifdef PORT_GUEST
+/* SOAL_NO_ENCOUNTERS (port/host/debug.c): no random encounters, a testing aid. */
+extern int port_no_encounters(void);
+#endif
+
 extern battleEncounterTextPoolView lbl_802B1300;
 extern battleEncounterRequestView lbl_803097F0;
 extern battleEncounterResourceBankView lbl_803098C8;
@@ -109,6 +114,11 @@ s32 battleUpdateFieldEncounter(void)
         lbl_80310B3C.flags88 &= ~0x80;
         return 0;
     }
+#ifdef PORT_GUEST
+    if (port_no_encounters()) {
+        return 0;
+    }
+#endif
     if (lbl_80347450 == 0) {
         return 0;
     }

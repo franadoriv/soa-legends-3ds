@@ -263,6 +263,15 @@ static void sky_warp(const char *place)
     port_log("retrace %u: to the sky map at %.0f, %.0f, %.0f (SOAL_SKY_WARP)", port_frame, x, y, z);
 }
 
+/* SOAL_NO_ENCOUNTERS=1: battleUpdateFieldEncounter (battle_encounter.c) starts no random encounter, so a test can fly the
+ * sky map or walk a dungeon as long as it wants. A testing aid. */
+int port_no_encounters(void)
+{
+    static int on = -1;
+    if (on < 0) on = port_setting_number("SOAL_NO_ENCOUNTERS", 0) != 0;
+    return on;
+}
+
 /* Called by OSAllocFromHeap (OSAlloc.c) when a heap has no room: the game may go on with the fallback heap
  * (memAllocWithHeapFallback), so a line here is not yet a fault. The first 200 are logged, the first three
  * with the calls that led there under SOAL_TRACE=heap. */
