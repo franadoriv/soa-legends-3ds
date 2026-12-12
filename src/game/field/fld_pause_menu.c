@@ -61,6 +61,9 @@ extern void sndApplyStoredSeqVolumes(void);
 extern void cameraRequestHoldCurrentPose(void);
 extern void *texFindTextureById(s32 id);
 extern s32 mapTryScheduleCallback(void (*callback)(void), s32 value);
+#ifdef PORT_GUEST
+extern s32 port_bottom_on_sky(void);
+#endif
 
 const char fldPauseMenuBridgeLabel[10] = "To Bridge";
 const char fldPauseMenuNoBridgeFormat[15] = "NoBridge %d %d";
@@ -270,6 +273,13 @@ void fldPauseMenuInit(fldPauseMenuWork *work)
         break;
     default: debugPrintf(fldPauseMenuInvalidModeFormat, menuMode); break;
     }
+#ifdef PORT_GUEST
+    /* Draw and input already walk enabled slots. Keep Bridge and Save at 1 and 2. */
+    if (work->optionEnabled[0] && port_bottom_on_sky()) {
+        work->optionEnabled[0] = 0;
+        work->enabledOptionCount--;
+    }
+#endif
     work->selectionIndex = 0;
     work->chosenOption = 0;
     selectionInitialized = 0;
@@ -361,6 +371,9 @@ BOOL fldPauseMenuTryOpen(s32 openMapDirectly)
 {
     BOOL result = 0;
     UnkTask *task;
+#ifdef PORT_GUEST
+    if (openMapDirectly && port_bottom_on_sky()) return 0;
+#endif
     if (lbl_803473DC == 0 && !(lbl_80310B3C.unk84 & 0x80000000) &&
         lbl_803473E4 == 0 && lbl_80347444 == 0 && texFindTextureById(0x1869E) != 0 &&
         mapTryScheduleCallback(fldPauseMenuCaptureBackground, 0) != 0) {

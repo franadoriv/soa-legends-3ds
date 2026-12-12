@@ -32,7 +32,7 @@ reads the report of a run already sent: the program serves it on TCP port 5000 u
 
 The files of the disc's large folders (more than 128 entries: battle, bchara, beff, field, sound) go into
 `sdmc:/3ds/soal/disc/files-split/FOLDER/NN/` (NN one of 64 buckets, from a hash of the name: `sys_3ds.c`
-split_bucket, `run.py` split_bucket). The console's file service reads a folder from its start up to the file
+`port_3ds_split_bucket`, `run.py` split_bucket). The console's file service reads a folder from its start up to the file
 at every open, about 0.18 ms an entry: up to 340 ms an open in a folder of 1,900 files, a few ms in a bucket.
 A disc put there the flat way before is moved into that layout on the console by one start with
 `--set SOAL_DISC_SPLIT=1` (`remote.py send`; the moves come before the game, the log follows them; 30
@@ -115,7 +115,7 @@ were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha
 L, R and START together open the debug menu, a panel over the top screen's last picture darkened: the game waits
 while it is open (its retraces stop, the sound is paused) and goes on where it was when B, or L, R and START again,
 closes it. Up and down pick an item, left and right (or A) change it: the top screen's resolution, the letters, the
-picture's width (by 10 pixels) and the counter of frames a second. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
+picture's width (by 10 pixels), the counter of frames a second and the bottom map. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
 screen showed in the last second, in its top left corner; the game's full speed is 30. While the menu is open the game
 gets no buttons, and none after until every button is let go; `remote.py press L+R+START` opens it from the PC (presses
 from the PC count the retraces the menu waits too). The menu's foot shows the remote server's address.
@@ -144,9 +144,34 @@ letters into the top screen's buffers before each frame is shown (`port/3ds/intr
 the third core, so that the game's thread and the sound go on meanwhile. `SOAL_INTRO_3DS=0` (default 1) leaves them out; `SOAL_INTRO_3DS_AT` (default 110) is when
 they come, in retraces after the title's glow begins.
 
-The bottom screen shows one picture and nothing else: `build/art/bottom.png` when that file exists, else
-`port/3ds/bottom.png` (320x240; build_arm.py makes it the program's data). Pictures made from the game's own art go in
-`build/art/`, outside the repository. A run that ends by itself (`SOAL_FRAMES`) writes its last lines there as text.
+During free flight the bottom screen shows the game's whole map screen at half size. The magnifier follows
+the ship and shows the name of a nearby discovered place. Drag the magnifier with the stylus to explore
+the chart. It returns to the ship about two seconds after the last touch. The compass turns with the ship
+on the bottom screen. The altitude meter on the top screen sits nine pixels in from the left and bottom
+edges of the sky picture. The chart uses the disc's files and the current game's exploration flags. Menus, battles and other scenes show parchment.
+
+While the bottom map is on, the sky pause menu omits Map and the Y shortcut is disabled. Save and the bridge
+option remain available as usual. Choose **Bottom map** in the debug menu to switch it off or on for this run.
+With it off the original map and the top compass are available again. `SOAL_BOTTOM_MAP=0` starts with it off.
+
+The parchment is `build/art/bottom.png` when that file exists, else `port/3ds/bottom.png` (320x240).
+Keep pictures made from game art in the ignored `build/art/`. A run that ends by itself (`SOAL_FRAMES`) shows its
+last lines on the bottom screen.
+
+On the PC, `SOAL_BOTTOM_DUMP=FOLDER` enables the same compositor and writes `bottom-NNNNNN.png` every 60 retraces.
+Set `SOAL_BOTTOM_EVERY=N` for another interval in retraces. `SOAL_BOTTOM_MAP=0` still gives parchment in these dumps.
+Dumps request the exact picture at each capture time. Use `SOAL_BOTTOM_MAP=1` alone to measure the
+normal update schedule. At 60 retraces per second, the chart updates up to 15 times a second in straight
+flight or while dragging, ten while turning and five for the idle pulse. Changes of scene, exploration
+flags, stylus pickup and return bypass the interval. The worker can skip intermediate pictures under load.
+On PC, `SOAL_TOUCH='1800-1859:80,160;1860-1920:101,109'` supplies two consecutive stylus positions.
+Intervals are inclusive retraces in ascending order and coordinates are pixels from the top left.
+
+The 3DS status reports milliseconds per retrace. `bottom-hook` covers the game thread's sample and
+submission. `bottom-wait` measures waiting for the worker at shutdown and should stay zero in flight.
+`bottom-work` is elapsed time on the worker for active requests, including loading and display waits.
+The worker keeps a 320x240 chart and tracks changed regions for each bottom display buffer separately.
+With the default disc reader, map files are read in steps of at most 16 KiB between game requests.
 
 Pictures of the port's own can go over game textures or in their place (`gfx_tex.c`): when the texture cache meets
 a texture whose bytes sum to a picture's, the picture is written over the texture in the game's memory, so every draw

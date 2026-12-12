@@ -32,6 +32,8 @@ extern fldHudResource *mldLoadFile(char *);
 #ifdef PORT_GUEST
 /* The port: a widget's draws anchored to an edge of a picture wider than the console's (port/host/gfx_fifo.c), -100
  * left to 100 right, 0 at the end: the altitude meter to the left edge, the compass to the right one. */
+extern s32 port_bottom_on_sky(void);
+extern s32 port_altitude_margin(void);
 extern void port_hud_anchor(s32 percent);
 #define HUD_ANCHOR(percent) port_hud_anchor(percent)
 #else
@@ -620,6 +622,9 @@ void fldFlightHudDrawAltitude(void)
     Args args;
     f32 oldX,oldY;
     s32 imageIndex;
+#ifdef PORT_GUEST
+    s32 margin=port_altitude_margin();
+#endif
     HUD_ANCHOR(-100);
     for(imageIndex=0;imageIndex<3;++imageIndex) {
         args.draw=fldFlightHudAltitudeTaskSlot.task->draws[imageIndex];
@@ -640,6 +645,11 @@ void fldFlightHudDrawAltitude(void)
         }
         args.depth=fldFlightHudAltitudeDepthStep*(f32)imageIndex+(fldFlightHudAltitudeDepth); args.angle=fldFlightHudAltitudeDrawOne;
         args.flags=0; args.selector=0; args.colorBrightness=fldFlightHudAltitudeDrawOne; args.colorOpacity=fldFlightHudAltitudeDrawOne;
+#ifdef PORT_GUEST
+        /* Move the scale, marker and variable fill together, only for the draw. */
+        args.draw->x+=margin;
+        args.draw->y-=margin;
+#endif
         DRAW_KIND(A->kind,args);
         args.draw->x=oldX; args.draw->y=oldY;
     }
@@ -787,6 +797,13 @@ void fldFlightHudDrawCompass(void)
     fldHudDrawState state;
     f32 oldX,oldY,y,x;
     s32 imageIndex;
+#ifdef PORT_GUEST
+    if(port_bottom_on_sky()) {
+        /* Consume the one-frame event marker even when its compass is hidden. */
+        if(lbl_803467A0>=0) lbl_803467A0=-1;
+        return;
+    }
+#endif
     HUD_ANCHOR(100);
     for(imageIndex=0;imageIndex<5;++imageIndex) {
         args.draw=fldFlightHudCompassTaskSlot.task->draws[imageIndex];
