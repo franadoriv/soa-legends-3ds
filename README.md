@@ -44,6 +44,8 @@ Then:
    (for example, into `cias/`). In FBI, open the SD card and choose "Install CIA" for `soal-data.cia`, then
    for `soal.cia`. The data is add-on content with no separate HOME Menu icon. Allow about 2.9 GB of free
    space for the files and the installation together. You can delete the CIA files from the SD card afterwards.
+   If FBI says "out of resources", the SD card is full: delete the old Skies of Arcadia Legends title (your saves
+   stay: they are in `sdmc:/3ds/soal/play.raw`) or other files first. FBI's Remote Install needs no copy on the SD card.
 4. Start *Skies of Arcadia Legends* from the HOME Menu. Saves go to `sdmc:/3ds/soal/play.raw`; the 3D slider turns
    stereo on; L, R and START together open the port's own menu (the resolution, the letters, the picture's width,
    a frame counter).
