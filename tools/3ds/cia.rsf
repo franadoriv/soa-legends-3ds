@@ -1,7 +1,6 @@
 # The installable title's description for makerom (tools/3ds/cia.py fills in the $(...) values).
 # A New 3DS title: the 124 MB memory mode (what the Homebrew Launcher's 3dsx gets on the New 3DS), 804 MHz with the L2
-# cache, the third core for the drawing thread. Only the SD card is reached through the file service besides the
-# title's own RomFS (the disc's files, the settings, the port's pictures).
+# cache, the third core for the drawing thread. Only the split build needs title access (archive 0x2345678A).
 
 BasicInfo:
   Title                   : $(APP_TITLE)
@@ -33,6 +32,7 @@ AccessControlInfo:
   FileSystemAccess:
    - DirectSdmc
    - DirectSdmcWrite
+   # - CategoryFileSystemTool
 
   MemoryType                    : Application
   SystemMode                    : 64MB

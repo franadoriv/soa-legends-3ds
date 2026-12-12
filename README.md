@@ -31,26 +31,32 @@ Then:
    and open a terminal in its folder: the one that holds `make-cia.cmd` and `README.md`. A ZIP often unpacks into a
    folder inside a folder (`soa-legends-3ds-main\soa-legends-3ds-main`): take the inner one. On Windows, right-click
    an empty spot in that folder and choose "Open in Terminal".
-2. Make the installable title from your image, with one command:
+2. Build the program and its data from your disc image with one command.
    ```
    .\make-cia.cmd "D:\Games\Skies of Arcadia Legends (USA).rvz"    (Windows: PowerShell or cmd)
    sh make-cia.sh ~/games/skies-of-arcadia-legends.rvz            (Linux and macOS)
    ```
-   It writes `build/cia/soal.cia` (1.4 GB). The first time takes about four minutes on a 16-thread PC (the tools
-   are downloaded and the whole program built), later runs a minute or two. If PowerShell says that the term
+   Look in `build/cia/` for `soal-data.cia` (about 1.4 GB) and `soal.cia` (about 5 MB). The first run also
+   downloads the build tools and compiles the whole program. If PowerShell says that the term
    `.\make-cia.cmd` is not recognized, the terminal is in another folder, or your copy is older than the command:
    get the latest (`git pull`, or the ZIP again).
-3. Copy `soal.cia` to the console's SD card (into `cias/`, for example), start FBI, open the SD card, pick the file
-   and choose "Install CIA". While it installs, the SD card holds the file and the installed title, about 2.8 GB:
-   delete the file afterwards.
+3. **First installation**, including the switch from an older all-in-one release. Copy both files to the SD card
+   (for example, into `cias/`). In FBI, open the SD card and choose "Install CIA" for `soal-data.cia`, then
+   for `soal.cia`. The data is add-on content with no separate HOME Menu icon. Allow about 2.9 GB of free
+   space for the files and the installation together. You can delete the CIA files from the SD card afterwards.
 4. Start *Skies of Arcadia Legends* from the HOME Menu. Saves go to `sdmc:/3ds/soal/play.raw`; the 3D slider turns
    stereo on; L, R and START together open the port's own menu (the resolution, the letters, the picture's width,
    a frame counter).
 
-What the command does: it builds an image of the tools (`tools/docker/Dockerfile`: Ubuntu with clang 18 and
+**Updating the game**. Get the new release and run the same command. Install **only `soal.cia`** over the
+existing game. Keep `build/cia/soal-data.cia` on your computer to skip rebuilding it. If the game reports
+missing or out-of-date data, install `soal-data.cia` built with that release and start the game again.
+You can still append `--single` after the image path to make one self-contained `soal.cia` (about 1.4 GB).
+
+The command builds an image of the tools (`tools/docker/Dockerfile`: Ubuntu with clang 18 and
 devkitARM, about 2 GB) and runs `tools/3ds/make_cia.sh` in it, which checks your image (another release or a
 different executable is refused with a message), extracts the disc, splits its executable, builds the program and
-packs the title. The work is kept in a Docker volume of its own, `soal-3ds-work` (1.6 GB), so a later run, after a
+packs the install files. The work is kept in a Docker volume of its own, `soal-3ds-work` (1.6 GB), so a later run, after a
 `git pull`, makes again only what changed; `docker volume rm soal-3ds-work` frees it. On a Mac with Apple silicon the
 tools run as x86-64 under emulation, more slowly. Neither the tools' image nor the repository holds any part of the
 game: the title is made from your disc on your computer.
@@ -143,10 +149,10 @@ Steps:
    `build/arm-probe/3ds/`.
 
 ## Playing on a New 3DS
-`make-cia` (Getting started), or after a build by hand `python tools/3ds/cia.py`, packs the program and your disc into one
-CIA file, `build/cia/soal.cia` (1.4 GB). Copy it to the console's SD card and install it with FBI: the game is then on
-the HOME Menu like any other, with an icon, an animated 3D banner and a banner tune made from your disc when
-the file is built. The console also needs `sdmc:/3ds/dspfirm.cdc` for sound (DSP1 writes it). Saves go to
+`make-cia`, or `python tools/3ds/cia.py` after a manual build, produces the two files in
+[Getting started](#getting-started). Install both once and update the program with `soal.cia`.
+The HOME Menu icon, animated 3D banner and tune come from your disc.
+The console also needs `sdmc:/3ds/dspfirm.cdc` for sound (DSP1 writes it). Saves go to
 `sdmc:/3ds/soal/play.raw`; the 3D slider turns stereo on; L+R+START opens the port's own menu (the resolution,
 the letters, the picture's width, a frame counter).
 

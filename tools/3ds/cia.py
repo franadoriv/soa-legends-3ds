@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""The installable title: the 3DS program and the user's own disc packed into one CIA file, which a title manager on
-the console (FBI) installs to the HOME Menu like any other game.
+"""Build the program (soal.cia) and its add-on data (soal-data.cia) from the user's own disc.
 
-    python tools/3ds/cia.py                      # build/cia/soal.cia from build/disc-extract: the title to play
+    python tools/3ds/cia.py                      # install both once, then only the program
+    python tools/3ds/cia.py --single             # put the disc inside soal.cia instead
     python tools/3ds/cia.py --disc FOLDER --out FILE.cia
     python tools/3ds/cia.py --sd-disc sdmc:/3ds/soal/disc   # build/cia/soal-sd.cia, a few MB, for development: the
                                                             # disc read from the SD card, where run.py --ftp puts it
 
 Needs the program built (python3 tools/build/build_arm.py --3ds, in WSL) and the disc extracted (README.md, Building).
-The title holds in its RomFS the disc's executable, header and files, the program's settings (settings.txt: the disc
-from the RomFS, the memory card in sdmc:/3ds/soal/play.raw, stereo by the 3D slider, no remote control server: it is
+The data title holds the disc's executable, header and files. The program holds the settings (settings.txt:
+the memory card in sdmc:/3ds/soal/play.raw, stereo by the 3D slider, no remote control server: it is
 the title to play; --set SOAL_REMOTE=1 for one to drive from the PC) and the port's own pictures. Its icon, banner and
 banner tune are made from the disc's own art (disc_art.py), so they too stay out of the repository: the banner is the
 animated 3D scene of banner.py (the logo, and the Little Jack going round it and out of the screen), or with
@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import io
 import os
+import re
 import shlex
 import shutil
 import struct
@@ -54,7 +55,12 @@ SHORT_TITLE = "Skies of Arcadia"
 LONG_TITLE = "Skies of Arcadia Legends - New 3DS port"
 PUBLISHER = "Unofficial port, from your own disc"
 PRODUCT_CODE = "CTR-H-SOAL"
-UNIQUE_ID = "0xF5A1C"  # in the range left to homebrew (0xF0000-0xFFFFF)
+HEADER = ROOT / "port" / "3ds" / "data_title.h"
+DEFINES = dict(re.findall(r'^#define (SOAL_\w+) "?(\w+)"?$', HEADER.read_text(), re.MULTILINE))
+UNIQUE_ID = DEFINES["SOAL_UNIQUE_ID"]
+DATA_TITLE_ID = 0x0004008C00000000 | (int(UNIQUE_ID, 0) << 8)
+DATA_VERSION = DEFINES["SOAL_DATA_VERSION"]
+DISC_ID = DEFINES["SOAL_DISC_ID"]
 
 # The tools, each a zip of a release, with the file taken from it and its digest.
 DOWNLOADS = {
@@ -267,16 +273,54 @@ def link_tree(disc, romfs, copy):
     return len(wanted), total
 
 
-def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None):
-    """The RomFS folder: the disc (or, with SD_DISC, the settings that name its folder on the SD card), the settings,
-    the empty card, the port's pictures and the program's functions (symbols.py, for crash reports)."""
+def current_data(path):
+    """Read only the CIA header and title metadata. A moved CIA needs no separate cache file."""
+    if not path.is_file():
+        return False
+    with path.open("rb") as f:
+        header = f.read(32)
+        if len(header) != 32:
+            return False
+        size, _, _, cert, ticket, tmd, meta, content = struct.unpack("<IHHIIIIQ", header)
+        # Each section starts on a 64-byte boundary. Our data title has one content and no meta.
+        offset = sum((n + 63) & ~63 for n in (size, cert, ticket))
+        if meta or not content or offset + ((tmd + 63) & ~63) + content != path.stat().st_size:
+            return False
+        f.seek(offset)
+        info = f.read(0x1E0)
+        # RSA-2048/SHA-256 TMD, including the 0x140-byte signature block.
+        return (len(info) == 0x1E0 and info[:4] == b"\x00\x01\x00\x04"
+                and int.from_bytes(info[0x18C:0x194], "big") == DATA_TITLE_ID
+                and struct.unpack_from(">HH", info, 0x1DC) == (int(DATA_VERSION), 1))
+
+
+def make_data(makerom, disc, out, copy):
+    if current_data(out):
+        print("%s: reusing data format %s" % (out, DATA_VERSION))
+        return
+    romfs = WORK / "romfs-data"
+    count, total = link_tree(disc, romfs, copy)
+    (romfs / "stamp").write_bytes(("%s %s\n" % (DATA_VERSION, DISC_ID)).encode("ascii"))
+    # Publish only complete builds. An interrupted rebuild leaves the previous CIA intact.
+    part = out.with_suffix(".cia.part")
+    in_linux("%s -f cia -o %s -rsf %s -target t -dlc -ver %s -DAPP_UNIQUE_ID=%s -DAPP_ROMFS=%s" % (
+        shlex.quote(linux_path(makerom)), shlex.quote(linux_path(part)),
+        shlex.quote(linux_path(RSF.with_name("data.rsf"))), DATA_VERSION, UNIQUE_ID, shlex.quote(linux_path(romfs))))
+    if not current_data(part):
+        sys.exit("%s: unexpected data title or incomplete CIA" % part)
+    part.replace(out)
+    print("%s: %d disc files (%.1f MB), format %s" % (out, count, total / 1048576, DATA_VERSION))
+
+
+def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None, single=False):
+    """The program's settings, empty card, pictures, symbols and, with --single, the disc."""
     romfs.mkdir(parents=True, exist_ok=True)
-    if sd_disc:
-        count = total = 0
-        root = sd_disc.rstrip("/")
-    else:
+    if single:
         count, total = link_tree(disc, romfs, copy)
         root = "romfs:"
+    else:
+        count = total = 0
+        root = sd_disc.rstrip("/") if sd_disc else "disc:"
     settings = {"SOAL_DOL": root + "/sys/main.dol", "SOAL_DISC": root + "/files",
                 "SOAL_CARD": "sdmc:/3ds/soal/play.raw", "SOAL_STEREO": "1"}
     if not sd_disc:
@@ -303,9 +347,11 @@ def main():
                         help="the extracted disc: sys/ and files/ (default build/disc-extract)")
     parser.add_argument("--elf", default=str(ROOT / "build" / "arm-probe" / "3ds" / "soal"),
                         help="the program (default build/arm-probe/3ds/soal)")
-    parser.add_argument("--out", default=str(WORK / "soal.cia"), help="the CIA file (default build/cia/soal.cia)")
+    parser.add_argument("--out", help="program CIA (default build/cia/soal.cia), data CIA beside it")
     parser.add_argument("--copy", action="store_true", help="copy the disc's files into the RomFS folder, no links")
-    parser.add_argument("--sd-disc", metavar="sdmc:/FOLDER",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--single", action="store_true", help="pack the disc into the program CIA")
+    mode.add_argument("--sd-disc", metavar="sdmc:/FOLDER",
                         help="leave the disc out: the program reads it from this folder of the SD card (sys/, files/ "
                              "or files-split/); the CIA is then build/cia/soal-sd.cia, with the still banner")
     parser.add_argument("--still-banner", action="store_true",
@@ -313,15 +359,22 @@ def main():
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                         help="one more setting for the program (SOAL_FPS=1, ...); may be repeated")
     args = parser.parse_args()
-    if args.sd_disc and not args.sd_disc.startswith("sdmc:/"):
+    if args.sd_disc is not None and not args.sd_disc.startswith("sdmc:/"):
         sys.exit("--sd-disc: a folder of the SD card, sdmc:/...")
-    if args.sd_disc and args.out == parser.get_default("out"):
-        args.out = str(WORK / "soal-sd.cia")
-    disc, elf, out = Path(args.disc), Path(args.elf), Path(args.out)
-    if not (disc / "sys" / "main.dol").is_file() or not (disc / "files").is_dir():
-        sys.exit("%s: no extracted disc (sys/main.dol and files/); README.md, Building, says how" % disc)
+    split = not (args.sd_disc or args.single)
+    disc, elf = Path(args.disc), Path(args.elf)
+    out = Path(args.out) if args.out else WORK / ("soal-sd.cia" if args.sd_disc else "soal.cia")
+    if out.name.lower() == "soal-data.cia":
+        parser.error("soal-data.cia is reserved for the data title")
+    if not (disc / "sys" / "main.dol").is_file() or not (disc / "files").is_dir() or (
+            not args.sd_disc and not (disc / "sys" / "boot.bin").is_file()):
+        sys.exit("%s: incomplete disc extraction (sys/ and files/). See README.md, Building." % disc)
     if not elf.is_file():
         sys.exit("%s: build the program first: python3 tools/build/build_arm.py --3ds (WSL)" % elf)
+    if split:
+        with (disc / "sys" / "boot.bin").open("rb") as boot:
+            if boot.read(6) != DISC_ID.encode("ascii"):
+                sys.exit("%s: expected the %s disc" % (disc, DISC_ID))
     makerom, bannertool = tool("makerom"), tool("bannertool")
 
     art = WORK / "art"
@@ -335,19 +388,29 @@ def main():
         shlex.quote(linux_path(bannertool)), picture, shlex.quote(linux_path(art / "tune.wav")),
         shlex.quote(linux_path(art / "banner.bnr"))))
 
-    romfs = WORK / ("romfs-sd" if args.sd_disc else "romfs")
-    make_romfs(disc, romfs, args.copy, args.set, args.sd_disc, args.elf)
-
     out.parent.mkdir(parents=True, exist_ok=True)
+    if split:
+        make_data(makerom, disc, out.with_name("soal-data.cia"), args.copy)
+    # Never reuse the all-in-one staging folder for the small program.
+    romfs = WORK / ("romfs" if args.single else "romfs-sd" if args.sd_disc else "romfs-program")
+    make_romfs(disc, romfs, args.copy, args.set, args.sd_disc, elf, args.single)
+    rsf = RSF
+    if split:
+        rsf = WORK / "program.rsf"
+        rsf.write_text(RSF.read_text().replace("# - CategoryFileSystemTool", "- CategoryFileSystemTool"))
     defines = {"APP_TITLE": TITLE, "APP_PRODUCT_CODE": PRODUCT_CODE, "APP_UNIQUE_ID": UNIQUE_ID,
                "APP_ROMFS": linux_path(romfs)}
     in_linux("%s -f cia -o %s -rsf %s -target t -exefslogo -elf %s -icon %s -banner %s %s" % (
-        shlex.quote(linux_path(makerom)), shlex.quote(linux_path(out)), shlex.quote(linux_path(RSF)),
+        shlex.quote(linux_path(makerom)), shlex.quote(linux_path(out)), shlex.quote(linux_path(rsf)),
         shlex.quote(linux_path(elf)), shlex.quote(linux_path(art / "icon.smdh")),
         shlex.quote(linux_path(art / "banner.bnr")),
         " ".join("-D%s=%s" % (name, shlex.quote(value)) for name, value in defines.items())))
-    print("%s: %.1f MB; install it with FBI (copy it to the SD card, or FBI's remote install)" % (
-        out, out.stat().st_size / 1048576))
+    print("%s: %.1f MB" % (out, out.stat().st_size / 1048576))
+    if split:
+        print("Install soal-data.cia once, then %s. For updates install only %s unless the game asks for data."
+              % (out.name, out.name))
+    else:
+        print("Install %s with FBI." % out.name)
 
 
 if __name__ == "__main__":

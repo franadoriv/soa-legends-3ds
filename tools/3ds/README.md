@@ -171,18 +171,33 @@ default).
 `make-cia.cmd` / `make-cia.sh` (README.md) do all of it from a disc image in a container
 (`tools/docker/Dockerfile`, `make_cia.sh`); by hand, after the build:
 ```
-python tools/3ds/cia.py                                  # build/cia/soal.cia: the program and the whole disc, 1.4 GB
+python tools/3ds/cia.py                                  # build/cia/soal-data.cia and build/cia/soal.cia
+python tools/3ds/cia.py --single                         # self-contained build/cia/soal.cia, 1.4 GB
 python tools/3ds/cia.py --sd-disc sdmc:/3ds/soal/disc    # build/cia/soal-sd.cia, 5 MB: the disc read from the SD card
 python tools/3ds/remote.py CONSOLE_IP upload build/cia/soal-sd.cia sdmc:/cias/soal-sd.cia
 ```
-FBI installs the file from the SD card (`cias/`), and the HOME Menu then starts the port like any game: "Skies of
-Arcadia Legends", unique id 0xF5A1C. `soal.cia` is the title to play: the disc in it, the animated banner, no remote
-control server (`--set SOAL_REMOTE=1` puts it back; its log is still `sdmc:/3ds/soal/log.txt`, and `remote.py log
---before` reads it from the next run of the 3dsx). `soal-sd.cia`, for development, is the same title with the disc left
-on the SD card (as run.py's), the server and a still banner. The title's settings are its RomFS's `settings.txt` (the
-disc, the card `sdmc:/3ds/soal/play.raw`, stereo by the slider; `--set NAME=VALUE` adds one); `cia.rsf` describes the
-title (among
-its rights, 80% of the second core for the sound thread). makerom, bannertool and pycgfx (with gltflib and Pillow)
+Install both files with FBI the first time, including when switching from the old single CIA.
+Install `soal-data.cia` (about 1.4 GB) first, then `soal.cia` (about 5 MB). **For later releases install only
+`soal.cia`.** If the game reports missing or out-of-date data, install the matching `soal-data.cia` from the
+same build and restart. The data has no HOME Menu icon. Use FBI's remote install if the SD card has room for
+the installed titles but not a second copy of the data.
+
+The program (`000400000F5A1C00`) mounts the add-on title (`0004008C0F5A1C00`, content zero, `data.rsf`) as
+`disc:` and checks `disc:/stamp` before opening the card. Its own `romfs:` holds the settings, empty card,
+pictures and symbols. The split build enables `CategoryFileSystemTool` for title access in `cia.rsf`.
+The disc ID, unique ID and format version live in `port/3ds/data_title.h`. Bump the version when a new layout
+requires reinstalling the data. Rebuild the ARM program after changing the header. The packer reads the data
+CIA's title ID, version and size before reusing it. Keep that file beside the program CIA between builds.
+If you suspect corruption, remove the local `soal-data.cia` and build it again.
+
+Both the split and `--single` programs use the animated banner. The remote server is off by default
+(`--set SOAL_REMOTE=1` enables it). Append `--single` after the disc image path with either make-cia
+command to install only the self-contained `soal.cia`. The development build `soal-sd.cia` reads the disc
+from the SD card like the 3dsx and has a still banner and the server enabled. All three program variants
+replace one another and use `sdmc:/3ds/soal/play.raw` for saves. The 3D slider controls stereo.
+Use `--set NAME=VALUE` to override a setting in `romfs:/settings.txt`. The log is `sdmc:/3ds/soal/log.txt`
+and `remote.py log --before` reads it from the next run of the 3dsx. The title allows 80% of the second
+core for the sound thread. makerom, bannertool and pycgfx (with gltflib and Pillow)
 are fetched into `build/tools-ext/` at the first run, each checked against its digest, and run in WSL (or in
 make-cia's container). The disc's file names are looked up whatever their case (`disc_art.disc_path`).
 

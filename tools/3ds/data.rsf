@@ -1,0 +1,18 @@
+# One non-executable content at index zero, read through the title's RomFS.
+BasicInfo:
+  Title: SOALDATA
+  ProductCode: CTR-H-SOAL
+
+RomFs:
+  RootPath: $(APP_ROMFS)
+
+TitleInfo:
+  Category: AddOnContents
+  UniqueId: $(APP_UNIQUE_ID)
+  Variation: 0
+
+Option:
+  UseOnSD: true
+  FreeProductCode: true
+  MediaFootPadding: false
+  EnableCrypt: false

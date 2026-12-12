@@ -4,8 +4,7 @@
  *   - the console's RAM at 0x08000000 and its hardware area at 0x0C000000, reserved before the C library
  *     starts (libctru's __system_allocateHeaps, replaced); the C library's heap follows the RAM;
  *   - real time from the system tick; a fault is reported with its registers;
- *   - the disc's files and the DOL come from the program's RomFS (run.py packs them from the user's own
- *     disc; the 3dsx with them is the user's and stays on the user's SD card);
+ *   - the disc's files and the DOL come from the data title, the program's own RomFS or the SD card;
  *   - settings: romfs:/settings.txt, NAME=VALUE lines (the port's SOAL_* settings), then any NAME=VALUE
  *     argument; stderr goes to sdmc:/3ds/soal/log.txt;
  *   - every retrace's duration in ticks of the 268 MHz system clock is kept, and when the program ends
@@ -30,6 +29,7 @@
 #include <unistd.h>
 
 #include "port_host.h"
+#include "data_title.h"
 
 #define TICKS_PER_SECOND 268111856.0
 #define LINEAR_HEAP_SIZE 0x02000000u /* screens, the GPU's commands, vertices and textures, sound */
@@ -479,6 +479,14 @@ void port_3ds_end_forced(void)
     for (;;) svcSleepThread(100000000LL);
 }
 
+static int data_mounted;
+
+static void close_romfs(void)
+{
+    if (data_mounted) romfsUnmount("disc");
+    romfsExit();
+}
+
 static void finish(void)
 {
     static int done;
@@ -501,7 +509,7 @@ static void finish(void)
     if (port_3ds_remote_wants_restart()) { /* no report: the loader starts the program again */
         port_3ds_remote_close();
         socExit();
-        romfsExit();
+        close_romfs();
         svcControlMemory(&out, GUEST_HW_BASE, 0, GUEST_HW_SIZE, MEMOP_FREE, 0);
         gfxExit();
         return;
@@ -531,7 +539,7 @@ static void finish(void)
     port_3ds_remote_close();
     socExit();
     svcControlMemory(&out, GUEST_HW_BASE, 0, GUEST_HW_SIZE, MEMOP_FREE, 0);
-    romfsExit();
+    close_romfs();
     gfxExit();
 }
 
@@ -928,6 +936,40 @@ static void copy_file(const char *from, const char *to)
     fclose(in);
 }
 
+/* Keep the program's RomFS mounted for its pictures, card and symbols. Check the disc before
+ * opening the player's card or starting any threads, so a missing install can exit normally. */
+static int mount_disc(void)
+{
+    const u64 title = 0x0004008C00000000ULL | ((u64)SOAL_UNIQUE_ID << 8);
+    static const char expected[] = SOAL_DATA_VERSION " " SOAL_DISC_ID "\n";
+    char stamp[sizeof expected];
+    Result rc = romfsMountFromTitle(title, MEDIATYPE_SD, "disc");
+    data_mounted = R_SUCCEEDED(rc);
+    if (data_mounted) {
+        FILE *file = fopen("disc:/stamp", "rb");
+        if (file) {
+            size_t n = fread(stamp, 1, sizeof stamp, file);
+            int valid = n == sizeof expected - 1 && !ferror(file) && !memcmp(stamp, expected, n);
+            fclose(file);
+            if (valid) return 1;
+        }
+    }
+    port_3ds_text_screen();
+    if (data_mounted) {
+        printf("Game data is out of date or invalid.\n");
+    } else {
+        printf("Game data missing or unreadable.\nError %08lX\n", (unsigned long)rc);
+    }
+    printf("\nInstall soal-data.cia from this\nrelease and start the game again.\n"
+           "Required format " SOAL_DATA_VERSION " (" SOAL_DISC_ID ")\n\nPress START to exit.\n");
+    while (aptMainLoop()) {
+        hidScanInput();
+        if (hidKeysDown() & KEY_START) break;
+        gspWaitForVBlank();
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     char line[512];
@@ -978,6 +1020,12 @@ int main(int argc, char **argv)
         remove(FOLDER "/restart.txt");
     }
     for (i = 1; i < argc; i++) set_from(argv[i]);
+    if ((!strncmp(port_setting("SOAL_DISC", ""), "disc:/", 6) ||
+         !strncmp(port_setting("SOAL_DOL", ""), "disc:/", 6)) && !mount_disc()) {
+        close_romfs();
+        gfxExit();
+        return 1;
+    }
     /* The card, only in this program's folder: a copy of the RomFS's empty card, the one the PC's runs
      * start from (run.py), for every run with SOAL_3DS_NEW_CARD=1 and otherwise when there is none. */
     card = getenv("SOAL_CARD");

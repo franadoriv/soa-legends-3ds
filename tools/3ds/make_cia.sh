@@ -1,5 +1,5 @@
 #!/bin/bash
-# make_cia.sh IMAGE: the user's disc image to the installable title, build/cia/soal.cia in the repository. Runs in
+# make_cia.sh IMAGE: the user's disc image to the installable titles in build/cia in the repository. Runs in
 # the tools' container (tools/docker/Dockerfile), which make-cia.sh and make-cia.cmd start with the repository at
 # /repo, the disc image at /disc/image and a volume of its own at /work, where the build is made and kept: later runs
 # make again only what changed. Each step is left out when its result is there:
@@ -8,7 +8,7 @@
 #      files extracted to build/disc-extract (as they are on the disc: compressed files stay compressed);
 #   3. the executable split by decomp-toolkit into build/GEAE8P (the addresses and relocations the build needs);
 #   4. the program built: tools/build/build_arm.py --3ds;
-#   5. the title made: tools/3ds/cia.py, written into the repository's build/cia.
+#   5. the titles written into the repository's build/cia by tools/3ds/cia.py.
 set -euo pipefail
 IMAGE=${1:-/disc/image}
 REPO=/repo
@@ -55,10 +55,18 @@ step "4/5 the program (the first time takes a while)"
 python3 tools/build/build_arm.py --3ds
 [ -f build/arm-probe/3ds/soal ] || fail "the program was not built"
 
-step "5/5 the title"
-mkdir -p "$REPO/build/cia"
-python3 tools/3ds/cia.py --out "$REPO/build/cia/soal.cia"
+step "5/5 the install files"
+out="$REPO/build/cia"
+mkdir -p "$out"
+args=()
+files=("$out/soal.cia")
+if [ "${SOAL_SINGLE:-0}" = 1 ]; then
+    args+=(--single)
+else
+    files+=("$out/soal-data.cia")
+fi
+python3 tools/3ds/cia.py --out "$out/soal.cia" "${args[@]}"
 # the files written into the repository belong to its owner, not to the container's root
-chown "$(stat -c %u:%g "$REPO")" "$REPO/build" "$REPO/build/cia" "$REPO/build/cia/soal.cia" 2>/dev/null || true
+chown "$(stat -c %u:%g "$REPO")" "$REPO/build" "$out" "${files[@]}" 2>/dev/null || true
 
-printf '\nDone: build/cia/soal.cia. Copy it to the SD card and install it with FBI.\n'
+printf '\nDone. The install files are in build/cia/.\n'
