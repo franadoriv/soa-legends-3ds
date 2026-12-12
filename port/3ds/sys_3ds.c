@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include "port_host.h"
+#include "bottom_map.h"
 #include "data_title.h"
 
 #define TICKS_PER_SECOND 268111856.0
@@ -141,11 +142,13 @@ void port_console_retrace(uint32_t count)
         hidScanInput();
         if (!aptMainLoop() || (hidKeysHeld() & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
             port_log("stopped by SELECT and START at retrace %lu", (unsigned long)retraces);
+            port_3ds_bottom_stop();
             exit(4);
         }
     }
     if (port_3ds_remote_wants_restart()) {
         port_log("restarting, as the PC asked (remote.py), at retrace %lu", (unsigned long)retraces);
+        port_3ds_bottom_stop();
         exit(5);
     }
 }
@@ -156,10 +159,15 @@ void port_console_retrace(uint32_t count)
 typedef struct TimeKeeping {
     u64 spent[PORT_TIME_KINDS], mark;
     int stack[16], depth; /* deeper pushes count, and are charged to the sixteenth */
-} __attribute__((aligned(32))) TimeKeeping; /* the two threads' in cache lines of their own (port_host.h) */
-static TimeKeeping game_time, drawing_time, sound_time; /* the game's thread, the drawing thread (port_sys_thread), the
-                                                         * sound thread (port_sys_sound_thread) */
+} __attribute__((aligned(32))) TimeKeeping; /* each thread in its own cache lines (port_host.h) */
+static TimeKeeping game_time, drawing_time, sound_time, bottom_time;
 static _Thread_local TimeKeeping *own_time;
+
+void port_3ds_bottom_timer(void)
+{
+    own_time = &bottom_time;
+    bottom_time.mark = svcGetSystemTick();
+}
 
 static int time_kind(const TimeKeeping *k, int depth)
 {
@@ -216,11 +224,11 @@ void port_time_guest_pop(void)
 uint32_t port_counts[8] __attribute__((aligned(32))); /* port_host.h */
 
 /* For remote_3ds.c: the ticks spent so far in each kind of work, on the game's thread (0), the drawing
- * thread (1) or the sound thread (2), the time since the thread's last push or pop with them: a thread
+ * thread (1), sound (2) or bottom screen (3), the time since the thread's last push or pop with them: a thread
  * may go long without one. Read while the thread writes them: a close reading. */
 void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS])
 {
-    const TimeKeeping *k = thread == 2 ? &sound_time : thread ? &drawing_time : &game_time;
+    const TimeKeeping *k = thread == 3 ? &bottom_time : thread == 2 ? &sound_time : thread ? &drawing_time : &game_time;
     u64 mark = __atomic_load_n(&k->mark, __ATOMIC_RELAXED), now = svcGetSystemTick();
     int i, depth = __atomic_load_n(&k->depth, __ATOMIC_RELAXED);
     for (i = 0; i < PORT_TIME_KINDS; i++) out[i] = k->spent[i];
@@ -465,14 +473,18 @@ static void serve(void)
 /* Ends the program from another thread than the game's, which is stuck (remote_3ds.c). Not through exit(): libctru's
  * exit gives the heaps back to the system before it ends the process, and a thread still running then faults. On the
  * console the drawing thread did: the process never ended (svcExitProcess waited for that thread), it kept the GPU,
- * and the next program, already started, waited for it in gspInit. So nothing is freed and no thread is waited for:
- * the log is closed, the GPU's right given up, the jump to the next program asked of the system (aptExit, as exit
- * would), and the process ended with its threads as they are. */
+ * and the next program, already started, waited for it in gspInit. Join the independent map worker first.
+ * Never run the normal cleanup if a kernel wait failed or other threads may still be using the heaps. */
 void port_3ds_end_forced(void)
 {
-    fflush(stderr);
-    fclose(stderr);
+    port_3ds_bottom_join();
+    /* stderr is line buffered. Never take a stuck thread's stdio locks. */
     socExit();
+    port_3ds_end_without_cleanup();
+}
+
+void port_3ds_end_without_cleanup(void)
+{
     GSPGPU_ReleaseRight();
     aptExit();
     svcExitProcess();
@@ -497,6 +509,7 @@ static void finish(void)
 
     if (done) return;
     done = 1;
+    port_3ds_bottom_stop();
     {
         struct mallinfo heap = mallinfo();
         port_log("heap at the end: %lu KB taken from the system, %lu KB in use, %lu KB free in %lu pieces",
@@ -714,7 +727,7 @@ static const Folder *folder_named(const char *path)
 #define SPLIT_BUCKETS 64
 #define SPLIT_LARGE 128 /* a folder of more entries is split */
 
-static unsigned split_bucket(const char *name)
+unsigned port_3ds_split_bucket(const char *name)
 {
     uint32_t hash = 2166136261u; /* FNV-1a, without case */
     for (; *name; name++) hash = (hash ^ (uint8_t)tolower((unsigned char)*name)) * 16777619u;
@@ -740,7 +753,7 @@ static int split_find(const char *root, const char *path, char *host, size_t siz
     for (i = 0; path + i < name && n < sizeof folder - 4; i++) folder[n++] = (char)tolower((unsigned char)path[i]);
     folder[n] = '\0';
     if (!folder_named(folder)) return 0;
-    snprintf(folder + n, sizeof folder - n, "/%02u", split_bucket(name + 1));
+    snprintf(folder + n, sizeof folder - n, "/%02u", port_3ds_split_bucket(name + 1));
     f = folder_named(folder);
     if (!f) return -1;
     key.name = (char *)(name + 1);
@@ -850,7 +863,7 @@ static void disc_split(const char *root, int join)
                 snprintf(to, sizeof to, "%s/%s", split, lower);
                 mkdir(to, 0777);
                 for (j = 0; j < inner.count; j++) {
-                    unsigned b = split_bucket(inner.entries[j].name);
+                    unsigned b = port_3ds_split_bucket(inner.entries[j].name);
                     if (inner.entries[j].kind != 1) continue;
                     if (!(made >> b & 1)) {
                         snprintf(to, sizeof to, "%s/%s/%02u", split, lower, b);
@@ -1041,6 +1054,7 @@ int main(int argc, char **argv)
     if (!retrace_ticks) port_fatal("no memory for the retrace times");
     atexit(finish);
     port_3ds_crash_report(); /* crash_3ds.c: the run before's fatal error, if SOAL_CRASH_DSN */
+    port_3ds_bottom_start();
     port_3ds_remote_start(argc > 0 ? argv[0] : NULL);
     if (port_setting_number("SOAL_DISC_SPLIT", 0)) {
         const char *root = port_setting("SOAL_DISC", "");
@@ -1051,5 +1065,7 @@ int main(int argc, char **argv)
      * which on the game's thread, at the title, was half a second of silence. */
     port_card_id(0);
     start_tick = last_tick = svcGetSystemTick();
-    return port_main();
+    int result = port_main();
+    port_3ds_bottom_stop();
+    return result;
 }

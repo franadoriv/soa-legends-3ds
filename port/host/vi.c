@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "port_host.h"
+#include "bottom_map.h"
 
 void port_time_frame(void);
 void port_dvd_pump(void);
@@ -54,6 +55,7 @@ static void retrace(void)
     polls = 0;
     poke();
     port_debug_frame();
+    port_bottom_frame();
     port_time_frame();
     port_dvd_pump();
     port_sound_frame();
@@ -63,6 +65,9 @@ static void retrace(void)
     if (post_callback) post_callback(retrace_count);
     if (frame_limit > 0 && retrace_count >= (uint32_t)frame_limit) {
         port_log("stopping after %u frames (SOAL_FRAMES)", retrace_count);
+#ifdef __3DS__
+        port_3ds_bottom_stop();
+#endif
         exit(0);
     }
 }

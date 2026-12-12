@@ -273,6 +273,8 @@ void gfx_texture_replace_again(const GfxTexture *t);
 void gfx_texture_tile(unsigned format, unsigned *tw, unsigned *th, unsigned *bytes);
 uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format);
 void gfx_texture_done(GfxTexture *t);
+/* Decode into t->pixels. Direct formats need no GX state. */
+void gfx_decode_texture(GfxTexture *t, const uint8_t *source);
 int gfx_texture_region(const GfxTexture *t, unsigned left, unsigned top, unsigned width, unsigned height, uint32_t *out);
 int gfx_texture_overlaps(uint32_t address, uint32_t bytes);
 GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsigned format,

@@ -59,6 +59,7 @@
 #include <unistd.h>
 
 #include "port_host.h"
+#include "bottom_map.h"
 
 #define REMOTE_PORT 5001
 #define FOLDER "sdmc:/3ds/soal"
@@ -416,24 +417,25 @@ static void status(int client)
 
     struct mallinfo heap = mallinfo(); /* newlib's: not under the heap's lock, so a close reading */
 
-    static const char *const kinds[3][PORT_TIME_KINDS] = {
+    static const char *const kinds[4][PORT_TIME_KINDS] = {
         {"game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
          "model", "vertices", "strips", "material", "texture-state", "motion", "lists", "io-wait", "tree",
-         "tree-vertices", "decode", "files"},
+         "tree-vertices", "decode", "files", "bottom-hook", "bottom-wait"},
         {"parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list",
          "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21",
          "kind22"},
         /* the last: gfx_pica.c, SOAL_PICA_TIMES */
         {"idle", "draw", "work", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
          "kind11", "kind12", "kind13", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21",
-         "kind22"}};
-    static const char *const names[3] = {"", "; drawing thread:", "; sound thread:"};
+         "kind22"},
+        {[PORT_TIME_BOTTOM_WORK] = "bottom-work"}};
+    static const char *const names[4] = {"", "; drawing thread:", "; sound thread:", "; bottom thread:"};
     enum { PIPE_BYTES = PORT_COUNT_KINDS, TYPED, DROPPED, COUNTS }; /* the game thread's, in port_wg_quick */
-    static uint64_t last_spent[3][PORT_TIME_KINDS];
+    static uint64_t last_spent[4][PORT_TIME_KINDS];
     static uint32_t last_counts[COUNTS], last_frames;
     static uint32_t last_gaps[4], last_out[9], last_blocks[PORT_SOUND_COUNTS];
     uint32_t gaps[4], out[9], blocks[PORT_SOUND_COUNTS];
-    uint64_t spent[3][PORT_TIME_KINDS];
+    uint64_t spent[4][PORT_TIME_KINDS];
     uint32_t counts[COUNTS], frames = __atomic_load_n(&gfx_pica_frames_shown, __ATOMIC_RELAXED);
     size_t used;
     int k, thread;
@@ -444,6 +446,7 @@ static void status(int client)
     port_3ds_time_spent(0, spent[0]);
     port_3ds_time_spent(1, spent[1]);
     port_3ds_time_spent(2, spent[2]);
+    port_3ds_time_spent(3, spent[3]);
     for (k = 0; k < PORT_COUNT_KINDS; k++) counts[k] = __atomic_load_n(&port_counts[k], __ATOMIC_RELAXED);
     for (k = 0; k < 4; k++) gaps[k] = __atomic_load_n(&gfx_pica_gaps[k], __ATOMIC_RELAXED);
     for (k = 0; k < 9; k++) out[k] = __atomic_load_n(&port_3ds_sound_out[k], __ATOMIC_RELAXED);
@@ -458,14 +461,17 @@ static void status(int client)
              (unsigned long)heap.ordblks, (unsigned long)heap.arena / 1024, (unsigned long)linearSpaceFree() / 1024, __DATE__, __TIME__);
     if (last_tick && retrace > last_retrace && used < sizeof text) { /* ms a retrace since the last status, by kind */
         used += (size_t)snprintf(text + used - 1, sizeof text - used + 1, "; ms a retrace by kind:") - 1;
-        for (thread = 0; thread < 3; thread++) {
+        for (thread = 0; thread < 4; thread++) {
             uint64_t sum = 0;
             for (k = 0; k < PORT_TIME_KINDS; k++) sum += spent[thread][k] - last_spent[thread][k];
-            if (thread && !sum) continue; /* no such thread */
+            if (thread && thread != 3 && !sum) continue; /* no such thread */
             if (thread && used < sizeof text) used += (size_t)snprintf(text + used, sizeof text - used, "%s", names[thread]);
             for (k = 0; k < PORT_TIME_KINDS && used < sizeof text; k++) {
-                if (spent[thread][k] == last_spent[thread][k] && (k == PORT_TIME_GX_WAIT || k > PORT_TIME_STATE_LIST || thread)) continue;
-                used += (size_t)snprintf(text + used, sizeof text - used, " %s %.1f", kinds[thread][k],
+                if (!kinds[thread][k]) continue;
+                int bottom = k >= PORT_TIME_BOTTOM_HOOK;
+                if (!bottom && spent[thread][k] == last_spent[thread][k] &&
+                    (k == PORT_TIME_GX_WAIT || k > PORT_TIME_STATE_LIST || thread)) continue;
+                used += (size_t)snprintf(text + used, sizeof text - used, bottom ? " %s %.4f" : " %s %.1f", kinds[thread][k],
                                          (spent[thread][k] - last_spent[thread][k]) / 268111.856 / (retrace - last_retrace));
             }
         }
@@ -706,7 +712,7 @@ static void restart_if_stuck(void)
     static u64 since;
     uint32_t now;
 
-    if (!restart_wanted) return;
+    if (!restart_wanted || stopping) return;
     port_3ds_timing(&now, NULL);
     if (now != last) {
         last = now;
@@ -714,8 +720,7 @@ static void restart_if_stuck(void)
         return;
     }
     if (svcGetSystemTick() - since < 4ULL * SYSCLOCK_ARM11) return;
-    port_log("remote: no retrace for 4 s since the restart was asked (at retrace %lu): the remote thread ends the program",
-             (unsigned long)now);
+    /* The stopped thread could be in stdio or already closing the log. */
     port_3ds_end_forced();
 }
 
@@ -909,8 +914,10 @@ const char *port_3ds_remote_where(void)
 void port_3ds_remote_close(void)
 {
     if (!thread) return;
+    Handle handle = threadGetHandle(thread);
     stopping = 1;
-    if (R_SUCCEEDED(threadJoin(thread, 3000000000ULL))) threadFree(thread); /* else it is left as it is */
+    if (svcWaitSynchronization(handle, 3000000000LL) != 0) port_3ds_end_without_cleanup();
+    threadFree(thread);
     close(server);
     thread = NULL;
     server = -1;

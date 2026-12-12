@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "port_host.h"
+#include "bottom_map.h"
 
 #define TICKS_PER_SECOND 268111856ull
 #define TICKS_PER_RETRACE (TICKS_PER_SECOND * 1001 / 60000)
@@ -273,7 +274,7 @@ static void long_retrace(u64 now)
     static const char *const kinds[PORT_TIME_KINDS] = {
         "game", "draw", "sound", "state", "texture", "gpu-wait", "present", "pace", "gx-wait", "draw-list", "state-list",
         "model", "vertices", "strips", "material", "texture-state", "motion", "lists", "io-wait", "tree", "tree-vertices",
-        "decode", "files"};
+        "decode", "files", "bottom-hook", "bottom-wait", "bottom-work"};
     static const char *const drawing[PORT_TIME_KINDS] = { /* remote_3ds.c */
         "parse", "draw", "sound", "state", "texture", "gpu-wait", "present", "idle", "gx-wait", "draw-list", "state-list",
         "native", "submit", "fast", "kind14", "kind15", "kind16", "kind17", "kind18", "kind19", "kind20", "kind21",
@@ -394,7 +395,7 @@ static int8_t axis(int value)
  * (remote.py press) work it too: their clock goes on while the game waits. */
 #define MENU_KEYS (KEY_L | KEY_R | KEY_START)
 #define BUTTON_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)
-enum { MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_ITEMS };
+enum { MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_MAP, MENU_ITEMS };
 static int menu_item, menu_quiet;
 
 int port_3ds_modal_begin(int eyes); /* screens_3ds.c */
@@ -411,7 +412,7 @@ static u32 keys_of(unsigned buttons);
 
 static void menu_draw(void)
 {
-    static const char *const labels[MENU_ITEMS] = {"Resolution", "Font", "Picture width", "FPS counter"};
+    static const char *const labels[MENU_ITEMS] = {"Resolution", "Font", "Picture width", "FPS counter", "Bottom map"};
     char width[24], note[48];
     const char *values[MENU_ITEMS];
     int w = gfx_pica_picture_width_now();
@@ -420,6 +421,7 @@ static void menu_draw(void)
     values[MENU_RESOLUTION] = gfx_pica_wide_now() ? "800x240" : "400x240";
     values[MENU_FONT] = port_font_on() ? "3DS" : "original";
     values[MENU_WIDTH] = width;
+    values[MENU_MAP] = port_bottom_enabled() ? "on" : "off";
     values[MENU_FPS] = port_3ds_fps > 0 ? "on" : "off";
     if (port_3ds_remote_where()) snprintf(note, sizeof note, "remote %s", port_3ds_remote_where());
     port_3ds_modal_draw("Debug menu", labels, values, MENU_ITEMS, menu_item, "D-pad: choose  A: change  B: close",
@@ -439,6 +441,8 @@ static void menu_change(int step)
         if (width > 400) width = 320; /* A goes round */
         gfx_pica_picture_width(width);
         port_log("debug menu: the picture %d pixels wide", gfx_pica_picture_width_now());
+    } else if (menu_item == MENU_MAP) {
+        port_bottom_enable(!port_bottom_enabled());
     } else if (menu_item == MENU_FPS) {
         port_3ds_fps = port_3ds_fps <= 0;
         port_log("debug menu: the frames a second %s", port_3ds_fps ? "shown" : "hidden");
@@ -456,6 +460,7 @@ static void menu_run(u32 last)
         port_log("debug menu: no memory for it, or the top screen is not BGR8");
         return;
     }
+    port_bottom_suspend();
     if (sound_on) ndspChnSetPaused(0, true);
     port_log("debug menu: open at retrace %u, the game waiting", port_frame);
     menu_draw();
@@ -466,9 +471,13 @@ static void menu_run(u32 last)
 
         gspWaitForVBlank();
         port_3ds_remote_pause();
-        if (!aptMainLoop()) exit(4);
+        if (!aptMainLoop()) {
+            port_3ds_bottom_stop();
+            exit(4);
+        }
         if (port_3ds_remote_wants_restart()) {
             port_log("restarting, as the PC asked (remote.py), from the debug menu");
+            port_3ds_bottom_stop();
             exit(5);
         }
         hidScanInput();
@@ -479,6 +488,7 @@ static void menu_run(u32 last)
         last = keys;
         if ((keys & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
             port_log("stopped by SELECT and START in the debug menu");
+            port_3ds_bottom_stop();
             exit(4);
         }
         if (((keys & MENU_KEYS) == MENU_KEYS && (down & MENU_KEYS)) || (down & KEY_B)) break;
@@ -541,6 +551,12 @@ void port_live_pad(PortPad *pad)
     down = keys & ~last;
     last = keys;
     if (menu_keys(keys, down)) return;
+    if (keys & KEY_TOUCH) {
+        touchPosition point;
+        hidTouchRead(&point);
+        port_bottom_touch(point.px, point.py);
+        keys &= ~(u32)KEY_TOUCH;
+    }
     if ((keys & (KEY_L | KEY_R)) == (KEY_L | KEY_R)) keys &= ~(u32)KEY_START; /* the menu's, not the game's */
     if (keys & KEY_START) pad->buttons |= 0x1000;
     if (keys & KEY_A) pad->buttons |= 0x0100;

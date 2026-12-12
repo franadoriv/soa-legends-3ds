@@ -23,6 +23,9 @@
 #include <string.h>
 
 #include "port_host.h"
+#ifdef __3DS__
+#include "bottom_map.h"
+#endif
 
 /* DVDCommandBlock and DVDFileInfo (dolphin/dvd.h), by offset. */
 #define CB_COMMAND 0x08
@@ -106,13 +109,68 @@ static void make_read(const Read *r)
 static uint32_t stat_reads, stat_bytes, stat_small, stat_waits, stat_wait_us, stat_loops, stat_frame;
 static uint32_t reader_us, logged_reader_us;
 
+#ifdef __3DS__
+/* The map worker is the only producer. Give the reader one file operation
+ * at a time, outside the game's command ring, simulated clock and cache.
+ * Every queued game read goes first. */
+enum { IDLE_FREE, IDLE_QUEUED, IDLE_RUNNING };
+static int idle_state;
+static void (*idle_step)(void);
+
+int port_dvd_idle_busy(void)
+{
+    return __atomic_load_n(&idle_state, __ATOMIC_ACQUIRE) != IDLE_FREE;
+}
+
+int port_dvd_idle_step(void (*step)(void))
+{
+    if (port_3ds_bottom_stopping()) return 0;
+    if (__atomic_load_n(&reader, __ATOMIC_ACQUIRE) <= 0) {
+        /* SOAL_IO_THREAD=0: still do this on the map worker. */
+        step();
+        return 1;
+    }
+    idle_step = step;
+    __atomic_store_n(&idle_state, IDLE_QUEUED, __ATOMIC_RELEASE);
+    port_sys_io_wake();
+    double limit = port_sys_seconds() + 5;
+    while (port_dvd_idle_busy()) {
+        if (port_3ds_bottom_stopping() || port_sys_seconds() >= limit) {
+            int queued = IDLE_QUEUED;
+            /* If already running, the reader keeps its static buffer until
+             * it publishes IDLE_FREE. No more requests can use it meanwhile. */
+            __atomic_compare_exchange_n(&idle_state, &queued, IDLE_FREE, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            return 0;
+        }
+        port_sys_pause();
+    }
+    return 1;
+}
+
+static int read_idle_step(void)
+{
+    int queued = IDLE_QUEUED;
+    if (!__atomic_compare_exchange_n(&idle_state, &queued, IDLE_RUNNING, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
+    idle_step();
+    __atomic_store_n(&idle_state, IDLE_FREE, __ATOMIC_RELEASE);
+    return 1;
+}
+#endif
+
 static void reader_main(void)
 {
     uint32_t made = 0;
 
     for (;;) {
         double start;
-        while (made == __atomic_load_n(&reads_queued, __ATOMIC_ACQUIRE)) port_sys_io_sleep();
+        while (made == __atomic_load_n(&reads_queued, __ATOMIC_ACQUIRE)) {
+#ifdef __3DS__
+            if (read_idle_step()) continue;
+#endif
+            port_sys_io_sleep();
+        }
         start = port_sys_seconds();
         make_read(&reads[made % 64]);
         reads[made % 64].made_us = (uint32_t)((port_sys_seconds() - start) * 1e6);
@@ -451,7 +509,7 @@ int DVDReadAsyncPrio(void *file_info, void *address, int32_t length, int32_t off
         port_dvd_pump();
     }
     if (pending_count == 64) port_fatal("DVD: 64 reads waiting for the drive");
-    if (reader < 0) reader = port_sys_io_thread(reader_main);
+    if (reader < 0) __atomic_store_n(&reader, port_sys_io_thread(reader_main), __ATOMIC_RELEASE);
     r = &reads[reads_queued % 64]; /* free: fewer than 64 commands wait, each for one read */
     r->path = entries[entry].path;
     r->address = address;

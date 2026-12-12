@@ -88,8 +88,9 @@ Also there:
 - letters of the port's own, drawn for the top screen's grid, so that the game's text reads sharp at 400x240;
 - the top screen's 800x240 mode, with the game's own letters or the port's;
 - a debug menu over the top screen (L, R and START together) that holds the game while it is open: the
-  resolution, the letters, the picture's width and a counter of the frames a second shown in the corner;
-- a picture of the port's own on the bottom screen, and pictures of the port's own laid over game textures or put
+  resolution, the letters, the picture's width, a frame counter and the bottom map setting;
+- a live world map during flight, with a compass and a magnifier you can drag with the stylus on the bottom screen;
+- parchment on the bottom screen elsewhere, and pictures of the port's own laid over game textures or put
   in their place (`port/3ds/textures/`, `tools/3ds/texture.py`; those made from the game's art stay out of the
   repository).
 
@@ -156,7 +157,7 @@ Steps:
 The HOME Menu icon, animated 3D banner and tune come from your disc.
 The console also needs `sdmc:/3ds/dspfirm.cdc` for sound (DSP1 writes it). Saves go to
 `sdmc:/3ds/soal/play.raw`; the 3D slider turns stereo on; L+R+START opens the port's own menu (the resolution,
-the letters, the picture's width, a frame counter).
+the letters, the picture's width, a frame counter and the bottom map).
 
 ## Running from the PC
 For development the program runs as a 3dsx, started over the network. The console needs the Homebrew

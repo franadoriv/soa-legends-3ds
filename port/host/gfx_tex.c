@@ -413,7 +413,7 @@ static void decode_tile(const GfxTexture *t, const uint8_t *p, unsigned n, uint3
     }
 }
 
-static void decode(GfxTexture *t, const uint8_t *source)
+void gfx_decode_texture(GfxTexture *t, const uint8_t *source)
 {
     unsigned tw, th, bytes, tx, ty, x, y, w = t->width, h = t->height;
     uint32_t tile[64];
@@ -590,7 +590,7 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
             free(t->pixels); /* stale: decoded again when the back end asks */
             t->pixels = NULL;
         } else {
-            decode(t, source);
+            gfx_decode_texture(t, source);
         }
         t->sum = sum;
         t->version++;
@@ -611,7 +611,7 @@ const uint32_t *gfx_texture_pixels(GfxTexture *t)
         t->pixels = malloc((size_t)t->width * t->height * sizeof *t->pixels);
         while (!t->pixels && give_up_oldest(t)) t->pixels = malloc((size_t)t->width * t->height * sizeof *t->pixels);
         if (!t->pixels) return NULL;
-        decode(t, source);
+        gfx_decode_texture(t, source);
     }
     return t->pixels;
 }

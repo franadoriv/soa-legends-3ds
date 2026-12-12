@@ -1,5 +1,5 @@
 /* What the port shows of its own on the console's screens:
- * - the bottom screen: one picture and nothing else (port_bottom_picture, made by build_arm.py from
+ * - the bottom screen: the flight chart or parchment (port_bottom_picture, made by build.py from
  *   build/art/bottom.png or port/3ds/bottom.png). A run that ends by itself (SOAL_FRAMES) shows its text there instead
  *   (port_3ds_text_screen).
  * - over the game's picture on the top screen: the frames shown a second, in its top left corner (port_3ds_fps, the
@@ -18,14 +18,13 @@
 #include <string.h>
 
 #include "port_host.h"
+#include "bottom_map.h"
 
 #define TICKS_PER_SECOND 268111856ull
 #define COLUMN 240                 /* pixels in a column of a screen's buffer */
 #define TOP_BYTES (400 * COLUMN * 3) /* in the 400-pixel mode; twice that in the 800-pixel one */
 
 static int across = 1; /* the buffer's columns to a pixel drawn: 2 in the 800-pixel mode */
-
-extern const uint8_t port_bottom_picture[320 * 240 * 3]; /* build_arm.py */
 
 int port_3ds_fps = -1; /* the frames a second shown: 1, 0, or -1 before SOAL_FPS is read */
 
@@ -36,22 +35,182 @@ typedef struct Colour {
 /* -- the bottom screen ------------------------------------------------------------------------------- */
 
 static int text_screen;
+static Thread chart_thread;
+static Handle chart_handle, chart_event;
+static int stopping, joined;
+
+/* Producer and consumer each own a slot. Exchange with the spare to publish
+ * or take the newest snapshot without waiting for the other thread. */
+enum { PENDING = 4 };
+static struct {
+    BottomMap state;
+    int show;
+} slots[3];
+static unsigned spare = 2;
+static int wanted = -1;
+
+int port_3ds_bottom_stopping(void)
+{
+    return __atomic_load_n(&stopping, __ATOMIC_ACQUIRE);
+}
+
+/* Each back buffer can be several updates behind. Remember damage even
+ * across skipped presentations. A bit covers eight contiguous BGR pixels. */
+typedef struct {
+    uint8_t *buffer;
+    const uint8_t *picture;
+    BottomDamage pending;
+} BottomBuffer;
+static BottomBuffer buffers[2];
+
+static void remember_damage(void)
+{
+    const BottomDamage *d = port_bottom_damage();
+    for (int x = 0; x < 320; x++) {
+        uint32_t mask = d->columns[x];
+        if (!mask) continue;
+        buffers[0].pending.columns[x] |= mask;
+        buffers[1].pending.columns[x] |= mask;
+    }
+}
+
+static int update_bottom(uint8_t *buffer, const uint8_t *picture)
+{
+    BottomBuffer *b = buffers;
+    if (b->buffer && b->buffer != buffer) b++;
+    if (b->buffer != buffer || b->picture != picture) {
+        /* First use, or a change between parchment and chart. */
+        memcpy(buffer, picture, sizeof port_bottom_picture);
+        GSPGPU_FlushDataCache(buffer, sizeof port_bottom_picture);
+        b->buffer = buffer;
+        b->picture = picture;
+        memset(&b->pending, 0, sizeof b->pending);
+        return 1;
+    }
+    /* The display is column-major, bottom up. Copy only runs of dirty
+     * pixels. Batch consecutive columns into one cache service call. */
+    int first = -1, end = 0;
+    for (int x = 0; x <= 320; x++) {
+        unsigned bits = x < 320 ? b->pending.columns[x] : 0;
+        if (!bits) {
+            if (first >= 0) GSPGPU_FlushDataCache(buffer + first, end - first);
+            first = -1;
+            continue;
+        }
+        b->pending.columns[x] = 0;
+        do {
+            int bottom = 32 - __builtin_clz(bits);
+            int top = bottom - __builtin_clz(~(bits << (32 - bottom)));
+            int start = (x * COLUMN + COLUMN - bottom * 8) * 3;
+            int size = (bottom - top) * 8 * 3;
+            memcpy(buffer + start, picture + start, size);
+            if (first < 0) first = start;
+            end = start + size;
+            bits &= (1u << top) - 1;
+        } while (bits);
+    }
+    return end != 0;
+}
+
+static void present_bottom(const uint8_t *picture)
+{
+    u16 columns, rows;
+    /* The previous front buffer cannot be written until the swap has taken effect. */
+    for (int i = 0; gspIsPresentPending(GFX_BOTTOM); i++) {
+        if (i == 200 || port_3ds_bottom_stopping()) return; /* do not hold up shutdown if the display stopped */
+        svcSleepThread(500000);
+    }
+    u8 *buffer = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &columns, &rows);
+    if (buffer && columns == COLUMN && rows == 320 && update_bottom(buffer, picture))
+        gfxScreenSwapBuffers(GFX_BOTTOM, false);
+}
 
 void port_3ds_bottom_show(void)
 {
-    u16 columns = 0, rows = 0;
-    u8 *buffer;
-
+    memset(buffers, 0, sizeof buffers);
     text_screen = 0;
     gfxSetScreenFormat(GFX_BOTTOM, GSP_BGR8_OES);
-    gfxSetDoubleBuffering(GFX_BOTTOM, false);
-    gfxScreenSwapBuffers(GFX_BOTTOM, false);
+    gfxSetDoubleBuffering(GFX_BOTTOM, true);
+    present_bottom(port_bottom_picture);
     gspWaitForVBlank();
-    buffer = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &columns, &rows);
-    if (buffer && columns == COLUMN && rows == 320) {
-        memcpy(buffer, port_bottom_picture, sizeof port_bottom_picture);
-        GSPGPU_FlushDataCache(buffer, sizeof port_bottom_picture);
+}
+
+static void chart_main(void *unused)
+{
+    unsigned front = 0;
+    (void)unused;
+    port_3ds_bottom_timer();
+    while (!port_3ds_bottom_stopping()) {
+        /* The timeout also covers a producer stopped before signalling. */
+        svcWaitSynchronization(chart_event, 50000000);
+        if (port_3ds_bottom_stopping()) break;
+        if (!(__atomic_load_n(&spare, __ATOMIC_ACQUIRE) & PENDING)) continue;
+        front = __atomic_exchange_n(&spare, front, __ATOMIC_ACQ_REL) & ~PENDING;
+        port_time_push(PORT_TIME_BOTTOM_WORK);
+        const BottomMap *state = slots[front].show ? &slots[front].state : NULL;
+        const uint8_t *picture = state ? port_bottom_compose(state) : port_bottom_picture;
+        if (picture != port_bottom_picture) remember_damage();
+        int variant = state ? (int)state->variant : -1;
+        if (!port_3ds_bottom_stopping() && variant == __atomic_load_n(&wanted, __ATOMIC_ACQUIRE))
+            present_bottom(picture);
+        port_time_pop();
     }
+}
+
+/* Before the remote server starts. No assets are loaded until free flight. */
+void port_3ds_bottom_start(void)
+{
+    if (!svcCreateEvent(&chart_event, RESET_ONESHOT)) {
+        chart_thread = threadCreate(chart_main, NULL, 0x8000, 0x3F, 2, false);
+        if (chart_thread) {
+            chart_handle = threadGetHandle(chart_thread);
+            return;
+        }
+        svcCloseHandle(chart_event);
+    }
+    port_log("bottom map: could not start the drawing worker");
+    port_bottom_enable(0);
+}
+
+void port_3ds_bottom_submit(const BottomMap *flight)
+{
+    static unsigned back = 1;
+    if (!chart_thread || text_screen || port_3ds_bottom_stopping()) return;
+    slots[back].show = flight != NULL;
+    if (flight) slots[back].state = *flight;
+    __atomic_store_n(&wanted, flight ? (int)flight->variant : -1, __ATOMIC_RELEASE);
+    back = __atomic_exchange_n(&spare, back | PENDING, __ATOMIC_ACQ_REL) & ~PENDING;
+    svcSignalEvent(chart_event);
+}
+
+/* Also called by the remote thread if the game is stuck. Join by the saved
+ * kernel handle: libctru sets its finished flag before svcExitThread and
+ * threadJoin can already return success in that interval. Only the normal
+ * path releases resources. A timeout must never enter heap teardown. */
+void port_3ds_bottom_join(void)
+{
+    if (!chart_handle || __atomic_load_n(&joined, __ATOMIC_ACQUIRE)) return;
+    __atomic_store_n(&stopping, 1, __ATOMIC_RELEASE);
+    if (svcWaitSynchronization(chart_handle, 2000000000LL) != 0 &&
+        !__atomic_load_n(&joined, __ATOMIC_ACQUIRE))
+        port_3ds_end_without_cleanup();
+    /* A cancelled SD transfer might already be in the file service. */
+    for (int i = 0; port_dvd_idle_busy(); i++) {
+        if (i == 500) port_3ds_end_without_cleanup();
+        svcSleepThread(1000000);
+    }
+    __atomic_store_n(&joined, 1, __ATOMIC_RELEASE);
+}
+
+void port_3ds_bottom_stop(void)
+{
+    if (!chart_thread) return;
+    port_time_push(PORT_TIME_BOTTOM_WAIT);
+    port_3ds_bottom_join();
+    port_time_pop();
+    threadFree(chart_thread);
+    svcCloseHandle(chart_event);
+    chart_thread = NULL;
 }
 
 /* The text console on the bottom screen in the picture's place, from then on (printf writes there). */
@@ -59,6 +218,7 @@ void port_3ds_text_screen(void)
 {
     if (text_screen) return;
     text_screen = 1;
+    gfxSetDoubleBuffering(GFX_BOTTOM, false);
     consoleInit(GFX_BOTTOM, NULL);
 }
 
@@ -198,7 +358,7 @@ void port_3ds_modal_draw(const char *title, const char *const *labels, const cha
 {
     static const Colour panel = {16, 24, 44}, edge = {196, 152, 64}, gold = {244, 204, 96}, plain = {226, 226, 226},
                         dim = {150, 156, 170}, bar = {44, 74, 132}, bright = {255, 236, 120}, black = {0, 0, 0};
-    const int left = 48, top = 44, width = 304, height = 152;
+    const int left = 48, top = 35, width = 304, height = 170;
     int e, i, pass;
 
     /* Into both buffers of the screen, one after the other: the one not shown holds the menu too (remote.py's shot

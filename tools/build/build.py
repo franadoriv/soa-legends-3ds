@@ -192,6 +192,29 @@ def write_if_changed(path, text):
         path.write_text(text, encoding="utf-8")
 
 
+def bottom_picture():
+    # The bottom screen's picture: build/art/bottom.png when there is one (made from the game's own
+    # art, so never in the repository), else port/3ds/bottom.png (the parchment alone). 320x240, as the screen's buffer
+    # holds it: BGR8, column by column from the left, each column from the bottom up.
+    import png
+
+    source = ROOT / "build" / "art" / "bottom.png"
+    if not source.is_file():
+        source = ROOT / "port" / "3ds" / "bottom.png"
+    width, height, pixels = png.read(source)
+    assert (width, height) == (320, 240), "%s is %dx%d, not 320x240" % (source, width, height)
+    data = bytearray()
+    for x in range(320):
+        for y in range(239, -1, -1):
+            at = (y * 320 + x) * 4
+            data += bytes((pixels[at + 2], pixels[at + 1], pixels[at]))
+    rows = ",\n".join(",".join("%d" % byte for byte in data[i:i + 48]) for i in range(0, len(data), 48))
+    text = ("/* %s for the bottom screen, made by build.py */\n#include <stdint.h>\n\n"
+            "const uint8_t port_bottom_picture[320 * 240 * 3] __attribute__((aligned(4))) = {\n%s\n};\n"
+            % (source.relative_to(ROOT).as_posix(), rows))
+    write_if_changed(GEN / "bottom_picture.c", text)
+
+
 # -- function addresses stored in data ------------------------------------------------------------------
 
 
@@ -489,7 +512,9 @@ def main():
     for group, (patterns, flags) in GROUPS.items():
         for pattern in patterns:
             jobs += [(group, source, flags, stamp) for source in sorted(ROOT.glob(pattern))]
-    jobs.append(("host", GEN / "funcptrs.c", GROUPS["host"][1], stamp))
+    bottom_picture()
+    for source in ("funcptrs.c", "bottom_picture.c"):
+        jobs.append(("host", GEN / source, GROUPS["host"][1], stamp))
     remove_orphans(jobs)
     failed, built = [], 0
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:

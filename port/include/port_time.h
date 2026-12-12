@@ -19,6 +19,7 @@ enum { PORT_TIME_GAME, PORT_TIME_DRAW, PORT_TIME_SOUND, PORT_TIME_STATE, PORT_TI
        PORT_TIME_DECODE,
        /* the game's thread: looking up a disc file on the SD card (dvd.c), which waits for the file service */
        PORT_TIME_FILES,
+       PORT_TIME_BOTTOM_HOOK, PORT_TIME_BOTTOM_WAIT, PORT_TIME_BOTTOM_WORK,
        PORT_TIME_KINDS };
 
 void port_time_guest_push(int kind);
