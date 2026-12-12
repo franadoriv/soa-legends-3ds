@@ -1336,12 +1336,37 @@ static void sides_draw(unsigned primitive, const Layout *layout, const uint8_t *
 
 static float anchor_left, anchor_right; /* the "anchor" trace's */
 
+#ifdef __3DS__
+/* 1 when map 0 holds a copy of the frame that covers only part of the texture (gfx_gl_copy_texels) and every vertex's
+ * first coordinate falls outside the copied texels: the draw reads the game's pictures beside the copy. Coordinates
+ * direct only, taken as the texture's (the menus' tiles). */
+static int copy_outside_of(const Layout *layout, unsigned count, const uint8_t *data)
+{
+    uint32_t image = gfx.bp[0x88], address = (gfx.bp[0x94] & 0xFFFFFF) << 5;
+    unsigned across, down, width = (image & 0x3FF) + 1, height = (image >> 10 & 0x3FF) + 1, i;
+    float s = 1.0e30f, t = 1.0e30f;
+    Raw raw;
+
+    if (given || layout->tex[0] != DIRECT || !gfx_gl_copy_texels(address, &across, &down)) return 0;
+    if (across >= width && down >= height) return 0;
+    for (i = 0; i < count; i++) {
+        data = decode(data, layout, &raw);
+        if (raw.tex[0][0] < s) s = raw.tex[0][0];
+        if (raw.tex[0][1] < t) t = raw.tex[0][1];
+    }
+    return s * (float)width >= (float)across - 0.5f || t * (float)height >= (float)down - 0.5f;
+}
+#endif
+
 static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count,
                         const uint8_t *data)
 {
     GfxVertex ring[4], *r[4] = {&ring[0], &ring[1], &ring[2], &ring[3]}, *spare;
     Raw raw;
     unsigned i, gpu;
+#ifdef __3DS__
+    int copy_outside;
+#endif
 
     gfx.draws++;
     { /* A measuring aid (SOAL_SPAN_CENSUS=1, above) */
@@ -1356,6 +1381,40 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
         if (probe) return;
     }
 #ifdef __3DS__
+    {   /* SOAL_PICA_ONLY=ADDRESS (hex, a measuring aid): only the draws whose map 0 is the texture there, and where
+         * each goes (logged every 60 draws of it). Pictures wrong while on. */
+        static long only = -1;
+        static unsigned seen;
+        if (only < 0) only = strtol(port_setting("SOAL_PICA_ONLY", "0"), NULL, 16);
+        if (only) {
+            uint32_t address = (gfx.bp[0x94] & 0xFFFFFF) << 5;
+            if (address != ((uint32_t)only & 0x3FFFFFFFu)) return;
+            if (seen++ % 60 == 0) {
+                const uint8_t *q = data;
+                const uint32_t *m = &gfx.xf_memory[(gfx.matrix_index_a & 63) * 4], *pr = &gfx.xf_register[0x1A];
+                Raw raw;
+                port_log("only %08lX: draw %u of %u vertices (%u seen), primitive %u, spans %d, gl %d, pica draw %d",
+                         (unsigned long)address, gfx.draws, count, seen, primitive, gfx_pica_spans != NULL, gfx.gl,
+                         gfx_pica_draw != NULL);
+                port_log("only: matrix %g %g %g %g / %g %g %g %g / %g %g %g %g; viewport %g %g %g %g %g %g; projection %g %g "
+                         "%g %g %g %g type %u; scissor %06X %06X offset %06X", gfx_float(m[0]), gfx_float(m[1]),
+                         gfx_float(m[2]), gfx_float(m[3]), gfx_float(m[4]), gfx_float(m[5]), gfx_float(m[6]),
+                         gfx_float(m[7]), gfx_float(m[8]), gfx_float(m[9]), gfx_float(m[10]), gfx_float(m[11]),
+                         gfx_float(pr[0]), gfx_float(pr[1]), gfx_float(pr[2]), gfx_float(pr[3]), gfx_float(pr[4]),
+                         gfx_float(pr[5]), gfx_float(pr[6]), gfx_float(pr[7]), gfx_float(pr[8]), gfx_float(pr[9]),
+                         gfx_float(pr[10]), gfx_float(pr[11]), (unsigned)pr[12], (unsigned)gfx.bp[0x20],
+                         (unsigned)gfx.bp[0x21], (unsigned)gfx.bp[0x59]);
+                for (i = 0; i < count && i < 4; i++) {
+                    q = decode(q, layout, &raw);
+                    port_log("only: vertex %u: position %g %g %g, colour %g %g %g %g, tex %g %g", i, raw.pos[0], raw.pos[1],
+                             raw.pos[2], raw.col[0][0], raw.col[0][1], raw.col[0][2], raw.col[0][3], raw.tex[0][0],
+                             raw.tex[0][1]);
+                }
+            }
+        }
+    }
+    copy_outside = gfx.gl && copy_outside_of(layout, count, data);
+    if (copy_outside) gfx_gl_copy_outside(1);
     if (gfx_pica_spans && gfx.gl) {
         Span span;
         spans_width(primitive, layout, count, data, &span);
@@ -1370,6 +1429,7 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
             edge_draw(primitive, all, &span);
             reference_mode = FROM_MEMORY;
             given = NULL;
+            if (copy_outside) gfx_gl_copy_outside(0);
             return;
         }
         if (count == 4 && !span.kind) sides_draw(primitive, layout, data);
@@ -1378,6 +1438,13 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     if (gpu && gfx_pica_draw && !gfx_check_vertex && !port_trace("draw") && !port_trace("caller") &&
         gfx_pica_draw(primitive, count, layout, data, given)) {
         given = NULL;
+        if (copy_outside) gfx_gl_copy_outside(0);
+        {   /* SOAL_PICA_ONLY (above): the PICA's state after one draw in 60 */
+            static long only = -1;
+            static unsigned logged;
+            if (only < 0) only = strtol(port_setting("SOAL_PICA_ONLY", "0"), NULL, 16);
+            if (only && logged++ % 60 == 0) gfx_gl_log_state();
+        }
         return;
     }
     prepare_lighting();
@@ -1498,4 +1565,7 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     if (port_trace("draw")) gfx_trace_pixels();
     reference_mode = FROM_MEMORY;
     given = NULL;
+#ifdef __3DS__
+    if (copy_outside) gfx_gl_copy_outside(0);
+#endif
 }

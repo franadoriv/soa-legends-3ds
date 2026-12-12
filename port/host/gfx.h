@@ -154,6 +154,11 @@ void gfx_gl_triangle(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c)
  * of tiles of one texture (SIDE_SUM: the parchment of the battle results and the menus). gfx_gl_sides(sum): nonzero when
  * there is one for that texture; gfx_gl_sides_on(1) binds it for the band triangles that follow, 0 the draw's own. */
 int gfx_gl_sides(uint32_t sum);
+/* A copy of the frame in the texture at `address` (gfx_pica.c): the texels it wrote from the texture's first; and
+ * whether the next draws' coordinates all fall outside them (they sample the game's texture then). */
+int gfx_gl_copy_texels(uint32_t address, unsigned *across, unsigned *down);
+void gfx_gl_copy_outside(int outside);
+void gfx_gl_log_state(void); /* a measuring aid */
 void gfx_gl_sides_on(int on);
 #endif
 void gfx_gl_line(const GfxVertex *a, const GfxVertex *b);

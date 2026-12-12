@@ -877,10 +877,58 @@ def rewrite(text, externs=frozenset(), replaced=frozenset(), signatures=None, re
     if LOW_MEMORY:
         text = CONSTANT_POINTER.sub(low_pointer, text)
     module = Module(text, externs, replaced, signatures)
-    out = module.run()
+    out, declared = match_declarations(module.run(), module.signatures)
     if report is not None:
-        report.extend([module.adapted, module.missing, module.lost])
+        report.extend([module.adapted, module.missing, module.lost, declared])
     return out
+
+
+DECLARE = re.compile(r'declare ([^@]*)(@(?:"[^"]*"|[-\w.$]+))\(')
+
+
+def match_declarations(text, signatures):
+    """Each declaration of a function the program defines, given its definition's types, as Module.call gives
+    every direct call. Left as the caller's source declared it (an extra or missing parameter, an int for a
+    float), the optimizer would make the adapted calls fit the declaration again, casting the arguments by
+    their place: what the console passes in a float register would then go in an integer one. Returns the
+    text and how many declarations changed."""
+    lines, changed = text.split("\n"), 0
+    for number, line in enumerate(lines):
+        match = DECLARE.match(line)
+        if not match:
+            continue
+        signature = signatures.get(match.group(2)[1:].strip('"'))
+        if not signature or signature[2]:
+            continue
+        wanted, parameters, _ = signature
+        if any("." in parameter and parameter.split(".")[1][:1] in ("v", "r") for parameter in parameters):
+            continue
+        end = balanced_end(line, match.end() - 1)
+        parts = split_top(line[match.end():end - 1])
+        if "..." in parts:
+            continue
+        head = match.group(1).split()
+        if not head or not SCALARS.match(head[-1]):
+            continue
+        bases = [parameter.split(".")[0] for parameter in parameters]
+        declared = [type_text(parse_type(part, 0)[0]) for part in parts]
+        # Only what Module.call adapts: another count, another kind of register, float for double (or the
+        # reverse), another return the call fixes. Integers of other widths in the same places it leaves
+        # alone, so their declaration must stay as the calls are.
+        if len(declared) == len(bases) and all(
+                had == base or (REGISTER.get(had) == REGISTER.get(base) and FLOATING.isdisjoint((had, base)))
+                for had, base in zip(declared, bases)) and (
+                head[-1] == wanted or not (head[-1] in FLOATING or wanted in FLOATING or "void" in (head[-1], wanted))):
+            continue
+        typed = []
+        for parameter in parameters:
+            base, _, extension = parameter.partition(".")
+            typed.append(base + (" signext" if extension == "s" else " zeroext" if extension == "z" else ""))
+        if head[-1] != wanted:
+            head = [word for word in head[:-1] if word not in ("signext", "zeroext", "noundef")] + [wanted]
+        lines[number] = "declare %s %s(%s)%s" % (" ".join(head), match.group(2), ", ".join(typed), line[end:])
+        changed += 1
+    return "\n".join(lines), changed
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -943,6 +991,8 @@ def main(argv):
         sys.exit("becc: %s: %s" % (source or plain, error))
     if report[0]:
         print("becc: %d calls adapted to their callee's types" % report[0])
+    if report[3]:
+        print("becc: %d declarations given their definition's types" % report[3])
     if report[1]:
         print("becc: %d arguments missing in calls (tools/build/check_calls.py lists them)" % report[1])
     if report[2]:  # a declaration that says int for a float (or the reverse), whose value the caller uses

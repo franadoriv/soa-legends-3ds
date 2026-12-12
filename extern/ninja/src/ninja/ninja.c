@@ -176,6 +176,8 @@ static inline void VtxChunksR1a(u32* v, u8* base) {
  * transformed, but their effects on Ninja's globals are the same. */
 extern s32 port_nm_model(u32* vlist, s16* plist, f32* matrix, void* base, f32* scale, u32 type);
 extern void port_nm_model_end(void);
+extern s32 port_nm_model_hidden(void);
+extern s32 port_nm_walk_hidden(s16* p, s32 n, s32 mode);
 /* fn_802954EC's work in host code (port/host/nj_motion.c, SOAL_NJ_MOTION): 1 when done there. */
 extern s32 port_nj_motion_node(NjObj* obj);
 /* A measuring aid (ninja_native.c, SOAL_NJ_PROBE): parts of the model drawing left out. */
@@ -302,6 +304,12 @@ s32 fn_802873BC(NjModel* m) {
 #endif
     if (p) {
         fn_8029C8A0();
+#ifdef PORT_GUEST
+        /* nothing of it on the screen (ninja_native.c): only what its list leaves for the models after it */
+        if (native && port_nm_model_hidden() && port_nm_walk_hidden(p, aramSize, lbl_80346A50)) p = 0;
+#endif
+    }
+    if (p) {
         switch (lbl_80346A50) {
         case 1:
             lbl_80347E20 = 0;

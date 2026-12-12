@@ -1607,6 +1607,39 @@ static PicaTexture *texture_failed(const GfxTexture *t, const char *why)
     return NULL;
 }
 
+/* SOAL_TEX_PROBE=ADDRESS (hex, a measuring aid): the PICA's storage of the texture there, logged at its uploads and
+ * every 60 frames: where it is and a sum of its bytes (linear memory only: the CPU cannot read VRAM). */
+static void texture_probe(const GfxTexture *t, const PicaTexture *p, const char *what)
+{
+    static long probe = -1;
+    uint32_t sum = 0, i, size;
+    if (probe < 0) probe = strtol(port_setting("SOAL_TEX_PROBE", "0"), NULL, 16);
+    if (!probe || t->address != (uint32_t)probe) return;
+    size = p->ready ? texture_bytes(&p->tex) : 0;
+    {   /* its storage and the game's bytes written once to the SD card */
+        static int dumped;
+        const uint8_t *source = texture_source(t, 1);
+        FILE *f;
+        if (!dumped && what[0] == 'd' && p->ready && !in_vram(p->tex.data) && source) {
+            dumped = 1;
+            if ((f = fopen("sdmc:/3ds/soal/probe-pica.bin", "wb"))) fwrite(p->tex.data, 1, size, f), fclose(f);
+            if ((f = fopen("sdmc:/3ds/soal/probe-source.bin", "wb")))
+                fwrite(source, 1, source_bytes(t, 1), f), fclose(f);
+            port_log("PICA probe: written, %ux%u format %d, param %08lX, lod %08lX, levels %u-%u", (unsigned)p->tex.width,
+                     (unsigned)p->tex.height, (int)p->tex.fmt, (unsigned long)p->tex.param,
+                     (unsigned long)p->tex.lodParam, (unsigned)p->tex.minLevel, (unsigned)p->tex.maxLevel);
+        }
+    }
+    if (what[0] == 'd' && frames % 60) return;
+    if (p->ready && !in_vram(p->tex.data)) {
+        for (i = 0; i + 4 <= size; i += 4) sum = sum * 31 + *(const uint32_t *)((const uint8_t *)p->tex.data + i);
+    }
+    port_log("PICA probe: frame %lu %s: %08lX version %lu/%lu, slot %d, storage %p (%s) %u bytes, format %d, levels %u, "
+             "sum %08lX", (unsigned long)frames, what, (unsigned long)t->address, (unsigned long)p->version,
+             (unsigned long)t->version, (int)(p - textures), p->tex.data, in_vram(p->tex.data) ? "VRAM" : "linear",
+             (unsigned)size, (int)p->tex.fmt, (unsigned)p->levels, (unsigned long)sum);
+}
+
 static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
 {
     PicaTexture *p = NULL;
@@ -1647,6 +1680,7 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
             vram_copy_room()) {
             vram_move(p);
         }
+        texture_probe(t, p, "drawn");
         p->frame = frames;
         return p;
     }
@@ -1699,6 +1733,7 @@ static PicaTexture *texture_for(GfxTexture *t, unsigned levels)
         }
         p->version = t->version;
         p->upload = ++texture_upload;
+        texture_probe(t, p, "uploaded");
     }
     p->frame = frames;
     return p;
@@ -1830,6 +1865,9 @@ static void set_blend(GPU_BLENDEQUATION equation, GPU_BLENDFACTOR source, GPU_BL
 
 static void set_alpha(int test, int reference)
 {
+    static int alpha_tests = -1; /* SOAL_PICA_ALPHA_TEST=0 (a measuring aid): no alpha test */
+    if (alpha_tests < 0) alpha_tests = port_setting_number("SOAL_PICA_ALPHA_TEST", 1) != 0;
+    if (!alpha_tests) test = 7;
     if (test == 7 || (grouped && test == 0)) reference = 0;
     if (pixel_changed(PIXEL_ALPHA, (unsigned)(test << 8 | reference)))
         C3D_AlphaTest(test != 7, compare[test], reference);
@@ -2178,8 +2216,26 @@ typedef struct ScreenCopy {
     uint32_t address, serial, frame;
     int left, top, step; /* the console's pixels copied: from left, top, every step-th */
     int wide;            /* made in the 800-pixel mode: drawn only in that mode */
+    unsigned across, down; /* the texels the copy wrote, from the texture's first */
 } ScreenCopy;
 static ScreenCopy screen_copy;
+/* A texture may hold a copy in one corner and pictures of the game's beside it: the pause menus copy the screen into the
+ * first 640x480 texels of the 1024x512 atlas their own pieces are in. gfx_draw.c says before each draw of the copy's
+ * texture whether all of its coordinates fall outside the copied texels (gfx_gl_copy_outside): such a draw samples the
+ * game's texture. */
+static int copy_outside, copy_outside_used;
+
+int gfx_gl_copy_texels(uint32_t address, unsigned *across, unsigned *down)
+{
+    if (!screen_copy.serial || address != screen_copy.address || frames - screen_copy.frame > 600) return 0;
+    *across = screen_copy.across, *down = screen_copy.down;
+    return 1;
+}
+
+void gfx_gl_copy_outside(int outside)
+{
+    copy_outside = outside;
+}
 
 static int copy_at(uint32_t address)
 {
@@ -2251,6 +2307,7 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
     unit_count = 0;
     unit_coords = 0;
     unit_retry = 0;
+    copy_outside_used = copy_outside;
     units_flat = 1;
     units_repeat = 1;
     span_units = 0;
@@ -2278,7 +2335,7 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
             unit_count++;
             continue;
         }
-        copy = screen_copy_of(binding->texture);
+        copy = copy_outside ? NULL : screen_copy_of(binding->texture);
         p = copy ? &screen_texture
                  : order != SWAP_IDENTITY ? swapped_texture(binding->texture, order)
                                           : texture_for(binding->texture, wanted_levels(binding));
@@ -2322,6 +2379,30 @@ static C3D_Tex unit_texture[UNITS];
 static uint32_t unit_upload[UNITS];
 static unsigned unit_known;
 
+/* A measuring aid (gfx_draw.c's SOAL_PICA_ONLY): the PICA's state as the last draw left it. */
+void gfx_gl_log_state(void)
+{
+    int u, k;
+    port_log("PICA state: units %d (coords %X, flat %d), pixels: blend %04X alpha %04X depth %04X cull %X stencil %X, "
+             "known %X; stencil mode %d", unit_count, unit_coords, units_flat, pixel_values[PIXEL_BLEND],
+             pixel_values[PIXEL_ALPHA], pixel_values[PIXEL_DEPTH], pixel_values[PIXEL_CULL], pixel_values[PIXEL_STENCIL],
+             pixel_known, stencil_mode);
+    for (u = 0; u < unit_count; u++) {
+        port_log("PICA state: unit %d: map %d coord %d, st %g %g %g / %g %g %g; bound %p %ux%u fmt %d param %08lX lod %08lX "
+                 "levels %u-%u, upload %lu", u, units[u].map, units[u].coord, units[u].st[0][0], units[u].st[0][1],
+                 units[u].st[0][2], units[u].st[1][0], units[u].st[1][1], units[u].st[1][2], unit_texture[u].data,
+                 (unsigned)unit_texture[u].width, (unsigned)unit_texture[u].height, (int)unit_texture[u].fmt,
+                 (unsigned long)unit_texture[u].param, (unsigned long)unit_texture[u].lodParam,
+                 (unsigned)unit_texture[u].minLevel, (unsigned)unit_texture[u].maxLevel, (unsigned long)unit_upload[u]);
+    }
+    for (k = 0; k < 3; k++) {
+        const C3D_TexEnv *e = C3D_GetTexEnv(k);
+        port_log("PICA state: combiner %d: sources %04X/%04X operands %08lX funcs %X/%X colour %08lX scale %X/%X", k,
+                 (unsigned)e->srcRgb, (unsigned)e->srcAlpha, (unsigned long)e->opAll, (unsigned)e->funcRgb,
+                 (unsigned)e->funcAlpha, (unsigned long)e->color, (unsigned)e->scaleRgb, (unsigned)e->scaleAlpha);
+    }
+}
+
 static void bind_units(const UnitBinding bound[UNITS], unsigned used)
 {
     static const GPU_TEXTURE_WRAP_PARAM wrap[4] = {GPU_CLAMP_TO_EDGE, GPU_REPEAT, GPU_MIRRORED_REPEAT, GPU_REPEAT};
@@ -2360,7 +2441,15 @@ static void bind_units(const UnitBinding bound[UNITS], unsigned used)
         } else if (mips_on > 0) {
             /* The console's minifying filter, and its levels when the texture has them: the range (whole levels) and
              * the bias. The PICA picks its level from its own pixels, which are half the console's across. */
-            C3D_TexSetFilter(&tex, filter, binding->min_linear ? GPU_LINEAR : GPU_NEAREST);
+            /* A flat draw (an orthographic projection) sampled without levels gets a linear minifying filter
+             * (SOAL_PICA_FLAT_MIN, default 1): pictures the console draws 1:1 are shrunk here (400 pixels for its
+             * 640), and lines one texel wide (the world map's grid) fell between nearest samples. Magnified
+             * pictures (the letters) keep the console's filter: the PICA minifies only where a texel is smaller. */
+            static int flat_min = -1;
+            int min_linear = binding->min_linear;
+            if (flat_min < 0) flat_min = port_setting_number("SOAL_PICA_FLAT_MIN", 1) != 0;
+            if (flat_min && (gfx.xf_register[0x26] & 1) && !(tex.maxLevel && binding->mip)) min_linear = 1;
+            C3D_TexSetFilter(&tex, filter, min_linear ? GPU_LINEAR : GPU_NEAREST);
             if (tex.maxLevel && binding->mip) {
                 unsigned top = binding->max_lod / 16u, bottom = binding->min_lod / 16u;
                 C3D_TexSetFilterMipmap(&tex, binding->mip == 2 ? GPU_LINEAR : GPU_NEAREST);
@@ -2815,7 +2904,8 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
     GPU_BLENDFACTOR source = GPU_ONE, dest = GPU_ZERO;
     GPU_BLENDEQUATION equation = GPU_BLEND_ADD;
 
-    if (planned || !tev_slots[slot].count || unit_retry || env_committed != slot || span_units)
+    if (planned || !tev_slots[slot].count || unit_retry || env_committed != slot || span_units ||
+        copy_outside != copy_outside_used)
         environment(state, tev, slot);
     /* after the environment, which says whether the draw reads a texture (unit_count) */
     stretch = span_draw && (!unit_count || units_flat || span_extend || stencil_mode == NM_STENCIL_CLEAR ||
@@ -2847,6 +2937,11 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
     if (state->alpha_write && state->frame_has_alpha) mask |= GPU_WRITE_ALPHA;
     if (state->depth_test && state->depth_write) mask |= GPU_WRITE_DEPTH;
     depth = state->depth_test ? compare[state->depth_function & 7] : GPU_ALWAYS;
+    {   /* SOAL_PICA_FLAT_DEPTH=0 (a measuring aid): flat draws (an orthographic projection) pass the depth test */
+        static int flat_depth = -1;
+        if (flat_depth < 0) flat_depth = port_setting_number("SOAL_PICA_FLAT_DEPTH", 1) != 0;
+        if (!flat_depth && (gfx.xf_register[0x26] & 1)) depth = GPU_ALWAYS;
+    }
     if (stencil_mode == NM_STENCIL_CLEAR || stencil_mode == NM_STENCIL_VOLUMES) {
         GPU_STENCILOP op = GPU_STENCIL_KEEP;
         mask &= ~(unsigned)GPU_WRITE_COLOR;
@@ -3417,7 +3512,8 @@ static void prepare_pica(void)
 
     if (!in_frame) begin_frame();
     batch_type_now();
-    changed = gfx.state_changed || prepared_bp != gfx.bp_clock || gfx_state.epoch != gfx.texture_epoch || pica_native;
+    changed = gfx.state_changed || prepared_bp != gfx.bp_clock || gfx_state.epoch != gfx.texture_epoch || pica_native ||
+              copy_outside != copy_outside_used;
     light_stamp = gfx.xf_light_stamp > gfx.xf_floor ? gfx.xf_light_stamp : gfx.xf_floor;
     if (!changed && !(gpu_ok && light_stamp != lights_checked && light_mask(lighting_control))) return;
 
@@ -4775,7 +4871,6 @@ int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsi
     u32 line = TARGET_HEIGHT * 32u, gap = (w - TARGET_HEIGHT) * 32u, *color;
     uint8_t *at;
 
-    (void)width, (void)height;
     if (copies_on < 0) copies_on = port_setting_number("SOAL_PICA_COPIES", 1) != 0;
     if (!copies_on || from_depth || intensity || format < 4 || format > 6) return 0; /* 565, 5A3, RGBA8 */
     if (copy_check_on < 0) copy_check_on = (int)port_setting_number("SOAL_PICA_COPY_CHECK", 0);
@@ -4833,6 +4928,7 @@ int gfx_gl_copy(uint32_t address, int left, int top, int width, int height, unsi
     screen_copy.serial++;
     screen_copy.frame = frames;
     screen_copy.left = left, screen_copy.top = top, screen_copy.step = halved ? 2 : 1;
+    screen_copy.across = (unsigned)width / (unsigned)screen_copy.step, screen_copy.down = (unsigned)height / (unsigned)screen_copy.step;
     screen_copy.wide = wide;
     at = gfx_ram(address, 32);
     if (at) copy_stamp(screen_copy.serial, at);

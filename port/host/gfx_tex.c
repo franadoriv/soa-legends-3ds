@@ -534,6 +534,17 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
         return &cache[i];
     }
     sum = sum_of(source, size, 0);
+    {   /* SOAL_TEX_PROBE=ADDRESS (hex, a measuring aid): each full sum of the texture there logged */
+        static long probe = -1;
+        if (probe < 0) probe = strtol(port_setting("SOAL_TEX_PROBE", "0"), NULL, 16);
+        if (probe && (uint32_t)probe == address) {
+            uint32_t w[4];
+            memcpy(w, source, 16);
+            port_log("texture probe: epoch %u, %08X %ux%u format %u: sum %08X, first words %08X %08X %08X %08X",
+                     (unsigned)gfx.texture_epoch, (unsigned)address, width, height, format, (unsigned)sum,
+                     (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3]);
+        }
+    }
     if (indexed) {
         sum = palette_sum(format, tlut_offset, sum);
     } else if (replacement_count && replace((uint8_t *)source, size, width, height, format, sum)) {

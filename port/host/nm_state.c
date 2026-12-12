@@ -520,7 +520,7 @@ static struct {
     uint32_t since, lists, faithful, recording, textures, textures_ninja, textures_kept, materials, materials_kept, writes_kept,
         materials_ninja, lights, blends,
         colours_ninja, strips, strips_ninja, not_applied, kept, untextured, why[4], tree_lists, tree_faithful,
-        tree_strips, tree_strips_ninja;
+        tree_strips, tree_strips_ninja, hidden_lists;
 } walk;
 
 static void nat_log(void);
@@ -540,6 +540,7 @@ static void walk_log(void)
         port_log("Ninja walk, kept by their inputs: textures %u taken, %u made; materials %u taken, %u made", chunk_counts[0],
                  chunk_counts[1], chunk_counts[2], chunk_counts[3]);
     memset(chunk_counts, 0, sizeof chunk_counts);
+    if (walk.hidden_lists) port_log("Ninja walk: lists of models the screen shows nothing of, only their last texture and blend: %u", walk.hidden_lists);
     if (walk.tree_lists || walk.tree_faithful)
         port_log("Ninja walk, fn_80287C14's lists: %u walked, %u not walkable after the model began; strips %u from meshes,"
                  " %u by Ninja", walk.tree_lists, walk.tree_faithful, walk.tree_strips, walk.tree_strips_ninja);
@@ -938,13 +939,12 @@ static __attribute__((noinline)) void colours_constant(unsigned flags, uint32_t 
 
 /* fn_8029D698: the chunk's colours (the diffuse one under Ninja's constant material: replaced by it, or added to
  * it), then set_blend. */
-static void walk_colours(int c, const uint8_t *p, uint8_t *dif, uint8_t *amb, uint8_t *spc)
+static void colours_of(int c, const uint8_t *p, uint8_t *dif, uint8_t *amb, uint8_t *spc)
 {
     unsigned flags = ((unsigned)c & 0xFF) - 0x10, i;
     uint32_t control = be32(_nj_control_3d_flag_);
     uint8_t *to[3] = {dif, amb, spc};
 
-    if (nj_probe() == 24 && nat_ready()) return; /* a measuring aid: colours and blend not computed */
     if (control & 0x30) {
         colours_constant(flags, control, p, to);
     } else {
@@ -959,6 +959,12 @@ static void walk_colours(int c, const uint8_t *p, uint8_t *dif, uint8_t *amb, ui
             }
         }
     }
+}
+
+static void walk_colours(int c, const uint8_t *p, uint8_t *dif, uint8_t *amb, uint8_t *spc)
+{
+    if (nj_probe() == 24 && nat_ready()) return; /* a measuring aid: colours and blend not computed */
+    colours_of(c, p, dif, amb, spc);
     walk_blend((uint32_t)c);
 }
 
@@ -1577,6 +1583,91 @@ int port_nm_walk(int16_t *list, int32_t n, void *data)
             p += 2 * (size - 1);
         }
     }
+    return 1;
+}
+
+/* draw_model's lists of a model the screen shows nothing of (ninja_native.c port_nm_model_hidden), for draw mode
+ * `mode` (lbl_80346A50, which says the walks and their passes: 1 pass 0, 2 pass 1, 3 pass 2, 4 passes 3 then 4, 5 pass
+ * 3, 6 pass 4): only what those walks would leave for what comes after, the strips not drawn. That is the last blend
+ * (of a chunk 1 or of colours), the last texture chunk, the material and culling of the last strip a pass draws (a
+ * strip's material goes to the GX library's registers when it is not textured, and the walk's state takes the rest
+ * from them), the pass, lbl_80347EA0 (the last strip chunk's flag 0x20) and fn_802A8F40(1) when some strip is drawn
+ * (a display list being recorded that draws nothing is dropped, its state writes with it). 1 when done so; 0, nothing
+ * changed, for the whole walk: a list port_nm_walk would decline or walk faithfully, kept lists (chunks 4 and 5),
+ * untextured strips (Ninja's own calls) or strips whose two sides are culled otherwise (their culling follows the
+ * draw). */
+void port_gx_vertex_kept(void); /* GXGeometry.c */
+
+int port_nm_walk_hidden(int16_t *list, int32_t n, int32_t mode)
+{
+    static const uint8_t first[7] = {0, 0, 1, 2, 3, 3, 4}, last[7] = {0, 0, 1, 2, 4, 3, 4};
+    const uint8_t *texture = NULL;
+    uint8_t dif[4], amb[4], spc[4], mdif[4], mamb[4];
+    uint32_t blend = 0, flag = 0, pass, front = 0;
+    unsigned type = (unsigned)n & 0xFF;
+    int blended = 0, strips = 0, drawn = 0, material = 0, mkind = 0, mtex = 0, malpha = 0;
+    uint32_t mambf = 0;
+
+    if (walking <= 0) return 0;
+    if (mode < 1 || mode > 6) return 1; /* no walk at all */
+    if (!port_gx_registers_ready() && !port_gx_recording()) return 0;
+    {
+        uint32_t *note = port_nm_walk_note((const uint8_t *)list);
+        if (!note || !(*note >> 31) || (*note >> 8 & 0xFF) != type || (*note & 0xFF)) return 0;
+    }
+    for (pass = first[mode]; pass <= last[mode]; pass++) {
+        const uint8_t *p = (const uint8_t *)list;
+        memset(dif, 0xFF, 4), memset(amb, 0, 4), memset(spc, 0, 4);
+        for (;;) {
+            int c = (int16_t)be16(p);
+            unsigned kind = (unsigned)c & 0xFF;
+            if (c == 0xFF) break;
+            if (kind < 8) {
+                if (kind == 1) blend = (uint32_t)c, blended = 1;
+                if (kind == 4 || kind == 5) return 0;
+                p += 2;
+            } else if (kind < 0x10) {
+                texture = p;
+                p += 4;
+                if (be16(p) & 0x18) p += 16;
+            } else if (kind < 0x40) { /* colours, then set_blend with the chunk's word (walk_colours) */
+                colours_of(c, p + 4, dif, amb, spc);
+                blend = (uint32_t)c, blended = 1;
+                p += 4 + 2 * (unsigned)(int16_t)be16(p + 2);
+            } else {
+                int fl;
+                if (be32(_nj_control_3d_flag_) & 0x800) {
+                    c = (int16_t)(((uint32_t)c & be32(_nj_constant_attr_and_)) | be32(_nj_constant_attr_or_));
+                }
+                fl = (c >> 8) & 0x2A;
+                flag = (uint32_t)(fl & 0x20);
+                strips = 1;
+                p += 4 + 2 * (unsigned)be16(p + 2);
+                if (fl & 8 ? pass == 1 : pass == 2 || pass == 3 || pass == 4) continue;
+                drawn = 1;
+                if (kind == 0x40 && (type == 0x29 || type == 0x2A)) return 0;
+                if ((kind == 0x41 || kind == 0x42) && type == 0x29) {
+                    uint32_t f = be32(lbl_803008C0 + 4 * (5 + pass)), b = be32(lbl_80300898 + 4 * (5 + pass));
+                    if (f != b || !port_ninja_strips() || !port_nm_active()) return 0;
+                    material = 1, mkind = (int)kind, mtex = fl & 2, malpha = (fl & 8) != 0;
+                    mambf = fl & 4 ? 0x300 : 0;
+                    memcpy(mdif, dif, 4), memcpy(mamb, amb, 4);
+                    front = f;
+                }
+            }
+        }
+    }
+    walk.hidden_lists++;
+    if (blended) walk_blend(blend);
+    if (texture) walk_texture((int16_t)be16(texture), (int16_t)be16(texture + 2));
+    if (material) {
+        walk_material(mkind, (unsigned)n, mtex, malpha, mambf, mamb, mdif);
+        walk_cull(front);
+        port_gx_vertex_kept(); /* as port_nm_strips does for a batch it does not draw */
+    }
+    put_be32(lbl_80347E20, last[mode]);
+    if (strips) put_be32(lbl_80347EA0, flag);
+    if (drawn) put_be32(lbl_80347FB4, 1);
     return 1;
 }
 

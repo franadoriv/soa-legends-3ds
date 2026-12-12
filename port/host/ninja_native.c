@@ -153,6 +153,7 @@ typedef struct NmEntry {
     uint32_t changes, used;
     uint32_t bytes;          /* its memory but the batches' and its own */
     uint32_t walk_note;      /* nm_state.c's answer about its poly list (port_nm_walk_note), 0 none yet */
+    uint8_t whole_scan;      /* port_nm_model_hidden: 1 its poly list keeps no list for later (chunks 4 and 5), 2 it does */
 } NmEntry;
 
 typedef struct Retired {
@@ -196,7 +197,7 @@ static struct {
         list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], made_records, again;
     /* batches the screen shows nothing of, not drawn (cull): into the pipe, into a list, in a called list; their
      * vertices; boxed batches not tested because the view was not known; NM_LIST_VIEW written */
-    uint32_t hidden[3], hidden_vertices, unboxed, view_unknown, view_marks;
+    uint32_t hidden[3], hidden_vertices, unboxed, view_unknown, view_marks, models_hidden;
     uint32_t since;
 } stats;
 static uint32_t stale_handles; /* lists' batches given up before the list was called (port_nm_batch) */
@@ -606,6 +607,7 @@ int port_gx_view_shadow(uint32_t *words);    /* ... the library's last values, f
 int port_gx_view_shadow_epoch(uint32_t *epoch);
 uint32_t port_gx_native_context(void);       /* gfx_fifo.c: the stream a command goes into */
 static int cull = -1;
+static int model_cull = -1; /* SOAL_NM_MODEL_CULL (port_nm_model_hidden) */
 static int cull_at_call;       /* a list's guess was wrong once (port_nm_view_differs): lists' batches tested at the call */
 static uint32_t view_differed; /* how often */
 
@@ -1602,6 +1604,8 @@ static void log_stats(void)
                  "without a box, %u with the view not known; lists called with another view %u",
                  stats.since, port_frame, stats.hidden[0], stats.hidden[1], stats.view_marks, stats.hidden[2],
                  stats.hidden_vertices, stats.unboxed, stats.view_unknown, view_differed);
+    if (model_cull > 0) port_log("Ninja native, retraces %u-%u: whole models not walked %u", stats.since, port_frame,
+                                 stats.models_hidden);
     port_log("Ninja native: meshes made %u own, %u shared (vertices %u, %u blended: 2 terms %u, 3 %u, 4 %u, more %u; "
              "bones 1: %u, 2-7: %u, 8+: %u, most %u); not made%s; slots made another way %u, given up %u; models "
              "converted %u, changed %u, evicted %u (longest lookup %u, compared whole after a store %u of %u stores, drawn again in "
@@ -1987,6 +1991,76 @@ after:
         }
         return q;
     }
+}
+
+/* Whole models (SOAL_NM_MODEL_CULL, default 0): fn_802873BC, after fn_8029C8A0, asks whether the screen shows nothing
+ * of the whole native model, every batch of its strips beyond an edge (the test of port_nm_strips). Its poly list is
+ * then not walked: nm_state.c port_nm_walk_hidden leaves only what the walk would leave for what comes after (the last
+ * blend, texture, strip material and culling, Ninja's pass and flags), or declines and the list is walked. Exact (x86
+ * frames byte-identical), but no faster on the console: in the story scenes most models are off the screen (about 600
+ * of 940 a game frame in 9782-10382), yet the test of every strip and the last texture and material cost what the walk
+ * did. Leaving their state out entirely was 2.4 ms a retrace faster and changed pictures (a later model drew with the
+ * state the hidden one would have left). Lists that keep their rest for a later chunk 5 are always walked. */
+
+static int list_keeps(const uint8_t *p)
+{
+    for (;;) {
+        int c = (int16_t)be16(p);
+        unsigned kind = (unsigned)c & 0xFF;
+        p += 2;
+        if (c == 0xFF) return 0;
+        if (kind < 8) {
+            if (kind == 4 || kind == 5) return 1;
+        } else if (kind < 0x10) {
+            p += 2;
+            if (be16(p) & 0x18) p += 16;
+        } else if (kind < 0x40) {
+            p += 2 + 2 * (unsigned)(int16_t)be16(p);
+        } else {
+            p += 2 + 2 * (unsigned)be16(p);
+        }
+    }
+}
+
+int port_nm_model_hidden(void)
+{
+    NmEntry *e = current;
+    const NmView *v;
+    unsigned i, k;
+    int listed;
+
+    if (model_cull < 0) {
+        model_cull = port_setting_number("SOAL_NM_MODEL_CULL", 0) != 0;
+        if (model_cull) port_log("Ninja native: whole models the screen shows nothing of not walked (SOAL_NM_MODEL_CULL)");
+    }
+    if (!model_cull || cull <= 0 || !e || !e->strip_count || !e->plist) return 0;
+    if (!e->whole_scan) e->whole_scan = list_keeps(e->plist) ? 2 : 1;
+    if (e->whole_scan != 1 || !port_gx_view_identity()) return 0;
+    listed = !port_gx_native_ready_now();
+    if (listed && (!in_lists || !port_gx_list_natives() || cull_at_call)) return 0;
+    v = view_now(listed);
+    if (!v || !v->usable) return 0;
+    for (i = 0; i < e->strip_count; i++) {
+        const NmStrips *s = &e->strips[i];
+        float m[12 * NM_BONES];
+        if (s->faithful || !s->batch || !s->batch->boxes) return 0;
+        if (!s->batch->index_count) continue;
+        if (s->dependent) {
+            uint32_t sum = 0;
+            for (k = 0; k < s->slot_count; k++) sum += slot_hash[s->slots[k]];
+            if (sum != s->expected) return 0;
+        }
+        for (k = 0; k < s->bone_count; k++) {
+            const NmEvent *ev = bone_event(&s->bones[k], s->records);
+            unsigned j;
+            if (!ev) return 0;
+            for (j = 0; j < 12; j++) m[12 * k + j] = be_float(ev->matrix + 4 * j);
+        }
+        if (!view_hides(v, s->batch, m, s->bone_count)) return 0;
+    }
+    if (listed) view_mark(v);
+    stats.models_hidden++;
+    return 1;
 }
 
 /* A measuring aid (SOAL_NJ_PROBE, default 0): parts of Ninja's model drawing left out (ninja.c), to measure on
