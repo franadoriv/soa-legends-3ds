@@ -1175,50 +1175,112 @@ void fn_80288FC8(NjObj* obj) {
     }
 }
 
+#ifdef PORT_GUEST
+/* fn_802890A4's models drawn from meshes the port keeps (port/host/ninja_native.c port_nm_third_model, SOAL_NM_THIRD):
+ * their vertex chunks (types 0x29 and 0x2C only) are not transformed, but their effects on Ninja's globals are
+ * fn_80289228's. */
+extern s32 port_nm_third_model(u32* vlist, s16* plist, f32* matrix, void* base, f32* scale, u32 type);
+extern void port_nj_census_r1(u32* vlist, s16* plist, s32 pass);
+extern s32 port_nj_third_same(s32 kind, s32 mode, s32 tex, s32 alpha, u8* spc, u8* dif);
+extern void port_nj_third_set(void);
+/* fn_80289390's lists walked in host code (port/host/nm_state.c port_nm_walk_third), else the faithful way. */
+extern s32 port_nm_walk_third(s16* p, s32 n, void* data);
+#define THIRD_WALK(p, n, base) (port_nm_walk_third((p), (n), (base)) ? (void)0 : fn_80289390((p), (n), (base)))
+static inline s32 ThirdVtxChunksSkipped(u32* v, u8* base) {
+    u32 w;
+    u32 h;
+    u32 cnt;
+    u32 flags = 0;
+    NjEnvState* env = &lbl_80300760;
+
+    while (((w = *v) & 0xff) != 0xff) {
+        h = v[1];
+        v += 2;
+        cnt = h >> 16;
+        env->n = cnt;
+        env->data = v;
+        lbl_80347EF4 += cnt;
+        lbl_80347EF8 += cnt;
+        flags = w & 0x7fff;
+        env->dst = (NjPosNrm*)base + (h & 0xffff);
+        if ((w & 0xff) == 0x2c) flags = 0x29;
+        v += (w >> 16) - 1;
+    }
+    return flags;
+}
+#endif
+#ifndef PORT_GUEST
+#define THIRD_WALK(p, n, base) fn_80289390((p), (n), (base))
+#endif
 s32 fn_802890A4(NjModel* m) {
     s16* p;
     void* base;
+#ifdef PORT_GUEST
+    s32 native;
+#endif
     if ((_nj_control_3d_flag_ & 0x100) && m->r > 0.0f) {
         if (fn_80288C68(m)) {
             return -1;
         }
     }
+#ifdef PORT_GUEST
+    /* measuring aids (SOAL_NJ_PROBE): 26 the model left out, 27 only its poly list */
+    if (NJ_PROBE(26)) return 0;
+    port_nj_census_r1(m->vlist, m->plist, lbl_80346A50);
+#endif
     base = lbl_80347EFC;
+#ifdef PORT_GUEST
+    native = (m->vlist || m->plist) &&
+             port_nm_third_model(m->vlist, m->plist, lbl_80347EB4, base, &lbl_80347ED8, lbl_80347E24);
+#endif
     if (m->vlist) {
-        lbl_80347E24 = fn_80289228(m->vlist, base);
+#ifdef PORT_GUEST
+        if (native) {
+            lbl_80347E24 = ThirdVtxChunksSkipped(m->vlist, base);
+        } else
+#endif
+        {
+            lbl_80347E24 = fn_80289228(m->vlist, base);
+        }
     }
     p = m->plist;
+#ifdef PORT_GUEST
+    if (NJ_PROBE(27)) p = 0;
+#endif
     if (p) {
         fn_8029C8A0();
         switch (lbl_80346A50) {
     case 1:
         lbl_80347E20 = 0;
-        fn_80289390(p, lbl_80347E24, base);
+        THIRD_WALK(p, lbl_80347E24, base);
         break;
     case 2:
         lbl_80347E20 = 1;
-        fn_80289390(p, lbl_80347E24, base);
+        THIRD_WALK(p, lbl_80347E24, base);
         break;
     case 3:
         lbl_80347E20 = 2;
-        fn_80289390(p, lbl_80347E24, base);
+        THIRD_WALK(p, lbl_80347E24, base);
         break;
     case 4:
         lbl_80347E20 = 3;
-        fn_80289390(p, lbl_80347E24, base);
+        THIRD_WALK(p, lbl_80347E24, base);
         lbl_80347E20 = 4;
-        fn_80289390(p, lbl_80347E24, base);
+        THIRD_WALK(p, lbl_80347E24, base);
         break;
     case 5:
         lbl_80347E20 = 3;
-        fn_80289390(p, lbl_80347E24, base);
+        THIRD_WALK(p, lbl_80347E24, base);
         break;
     case 6:
         lbl_80347E20 = 4;
-        fn_80289390(p, lbl_80347E24, base);
+        THIRD_WALK(p, lbl_80347E24, base);
         break;
         }
     }
+#ifdef PORT_GUEST
+    if (m->vlist || m->plist) port_nm_model_end(); /* native or not: what port_nm_third_model set up ends with the model */
+#endif
     return 0;
 }
 
@@ -1298,6 +1360,13 @@ void fn_80289390(s16* p, s32 n, void* data) {
             switch (kind) {
             case 0x41:
             case 0x42:
+#ifdef PORT_GUEST
+                /* the material's calls skipped when it is the one set last (ninja_native.c, SOAL_NJ_THIRD_MEMO) */
+                if (type == 0x29 && port_nj_third_same(kind, mode, tex, alpha, spc, dif)) {
+                    fn_802A49F4(p, data, cnt, 1, kind);
+                    break;
+                }
+#endif
                 GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 0x3c, 0, 0x7d);
                 GXSetNumTexGens(1);
                 switch (type) {
@@ -1309,6 +1378,9 @@ void fn_80289390(s16* p, s32 n, void* data) {
                         fn_8029AE38(alpha);
                     }
                     fn_802A1B54(0x1002, 0, 0, spc, dif);
+#ifdef PORT_GUEST
+                    port_nj_third_set();
+#endif
                     fn_802A49F4(p, data, cnt, 1, kind);
                     break;
                 case 0x2b:

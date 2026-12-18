@@ -299,6 +299,9 @@ void GXLoadLightObjImm(GXLightObj *lt_obj, GXLightID light) {
     }
   }
 #endif
+#ifdef PORT_GX_HOST
+  port_gx_light_loads++; /* Ninja's third drawer's material memo (port/host/ninja_native.c) */
+#endif
   GX_WRITE_U8(16);
   GX_WRITE_U32(addr | (XF_LIGHT_SIZE - 1) << 16);
   PushLight(obj, (void *)GX_FIFO_ADDR);

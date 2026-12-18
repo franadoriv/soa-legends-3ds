@@ -719,6 +719,8 @@ uint8_t typed_bytes[TYPED_BYTES];
 static int direct = -1; /* SOAL_GX_DIRECT */
 static int drop_same = -1; /* SOAL_GX_SAME (below) */
 int typed_open;  /* the quick way leads into typed_bytes */
+#define list_way_ok port_gx_list_way_ok /* (seen by ninja_native.h port_gx_native_way_now) */
+int list_way_ok; /* threaded, direct, started and linked_once: once all are so, they stay so (gfx_fifo_stop) */
 static int threaded;    /* SOAL_GX_THREAD: another thread executes the commands */
 static uint32_t frame_command(const uint8_t *p, uint32_t available, uint32_t *need);
 static void note_framed(const uint8_t *p);
@@ -962,7 +964,9 @@ static struct { uint32_t value; } __attribute__((aligned(32))) shared_line[2];
 #define ring_read (shared_line[1].value)
 static uint32_t drawing_stop, drawing_stopped;
 static GfxCp framer;                      /* the command processor's registers, as the framing thread knows them */
-static uint32_t framer_bp[256], framer_mask = 0xFFFFFF;
+#define framer_mask port_gx_framer_mask /* (seen by ninja_native.h port_gx_native_way_now) */
+static uint32_t framer_bp[256];
+uint32_t framer_mask = 0xFFFFFF;
 
 /* Writes that leave a register as it was are dropped here, before the ring (SOAL_GX_SAME=0 keeps them):
  * the game sets most of the state again before every draw (Ninja its whole material before every strip),
@@ -1046,13 +1050,32 @@ int port_gx_xf_same(uint32_t address, const void *words, uint32_t count)
 /* The same for words in the program's byte order (an object of the GX library's own: a light, GXLight.c). */
 int port_gx_xf_same_words(uint32_t address, const uint32_t *words, uint32_t count)
 {
-    uint32_t i;
+    uint32_t i, at;
 
     if (!typed_open || !port_wg_quick.typed || port_wg_quick.at != typed_bytes || drop_same <= 0) return 0;
+    /* memory, or the registers (0x1000 on, at 0x800 in the framer's copy, as xf_same keeps them) */
+    if (address < 0x800 && address + count <= 0x800) at = address;
+    else if (address >= 0x1000 && address + count <= 0x1080) at = 0x800 + address - 0x1000;
+    else return 0;
     /* (port_gx_xf_same of no words: whether SOAL_GX_XF_EARLY allows it) */
-    if (address >= 0x800 || address + count > 0x800 || !port_gx_xf_same(address, NULL, 0)) return 0;
+    if (!port_gx_xf_same(0, NULL, 0)) return 0;
     for (i = 0; i < count; i++)
-        if (!framer_xf_known[address + i] || framer_xf[address + i] != words[i]) return 0;
+        if (!framer_xf_known[at + i] || framer_xf[at + i] != words[i]) return 0;
+    return 1;
+}
+
+/* Whether raster writes `words` (the register in the top byte, the value below, no mask) would all change nothing:
+ * while the typed way is open and empty the framer has seen everything, and bp_same would drop each. Then the caller
+ * need not write them (GXSetFog: the field's fog set again before most draws, 114 times a game frame in the ship's
+ * rooms). */
+int port_gx_ras_same_words(const uint32_t *words, uint32_t count)
+{
+    uint32_t i;
+
+    if (!port_gx_xf_same(0, NULL, 0)) return 0; /* the typed way open and empty, SOAL_GX_XF_EARLY */
+    for (i = 0; i < count; i++)
+        if (!bp_same(words[i] >> 24, words[i] & 0xFFFFFF)) return 0;
+    port_wg_quick.dropped += count;
     return 1;
 }
 
@@ -1924,6 +1947,19 @@ int port_gx_list_natives(void)
     return threaded && direct > 0 && port_gx_recording();
 }
 
+/* Host code's question before writing commands of its own, in one call (the walk asks it some thousands of times a
+ * frame): 1 when it may write the ring itself now (port_gx_native_ready), else 2 when a display list is recorded whose
+ * commands of its own are framed when it is called (port_gx_list_natives), else 0. */
+int port_gx_native_way(void)
+{
+    unsigned control = be16(CP_CONTROL);
+    if (!typed_open && (control & 0x10)) typed_reopen(); /* (it does nothing while a list is recorded) */
+    if (typed_open && port_wg_quick.typed && port_wg_quick.at == typed_bytes) return 1;
+    if ((control & 0x10) || framer_mask != 0xFFFFFF) return 0;
+    if (!list_way_ok) list_way_ok = threaded && direct > 0 && started && linked_once;
+    return list_way_ok ? 2 : 0;
+}
+
 void port_gx_registers_list(const PortGxRegister *r, unsigned count)
 {
     uint8_t bytes[9 * 200], *to = bytes, *start = bytes;
@@ -1955,6 +1991,19 @@ void port_gx_registers_list(const PortGxRegister *r, unsigned count)
     } else if (to != bytes) {
         port_wg_write(bytes, (int)(to - bytes));
     }
+}
+
+/* Bytes of host code's own for the display list being recorded (ninja_native.h: NM_LIST_DRAW, NM_STATE): straight in
+ * through the quick way when it leads there with room, as port_gx_registers_list writes, else as the pipe's bytes. */
+void port_gx_list_write(const uint8_t *bytes, uint32_t count)
+{
+    if (quick_list && !typed_open && port_wg_quick.room >= count) {
+        memcpy(port_wg_quick.at, bytes, count);
+        port_wg_quick.at += count;
+        port_wg_quick.room -= count;
+        return;
+    }
+    port_wg_write(bytes, (int)count);
 }
 
 static void wait_until_read(uint32_t count)
@@ -2007,6 +2056,7 @@ void gfx_fifo_stop(void)
     store_release(&drawing_stop, 1);
     while (!load_acquire(&drawing_stopped)) port_sys_pause();
     threaded = 0;
+    list_way_ok = 0;
 }
 
 /* -- the SDK functions that wait for the processor or read it back ---------------------------------- */

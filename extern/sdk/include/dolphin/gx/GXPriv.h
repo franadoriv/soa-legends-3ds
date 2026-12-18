@@ -40,6 +40,8 @@ volatile PPCWGPipe __GXWGFifo AT_ADDRESS(GX_FIFO_ADDR);
 /* Counted in every setter of a register a Ninja strip material sets, and of the vertex descriptor and formats
  * (ninja_native.c, the material and vertex format memos). */
 extern unsigned int port_gx_material_writes;
+extern unsigned int port_gx_light_loads; /* lights loaded (GXLoadLightObjImm), for host code's memos */
+int port_gx_ras_same_words(const unsigned int *words, unsigned int count); /* gfx_fifo.c */
 extern unsigned int port_gx_vertex_writes;
 extern unsigned int port_gx_texture_loads; /* GXLoadTexObjPreLoaded, GXLoadTlut (nm_state.c, the walk's texture memo) */
 /* Ninja's strip state the host walk kept to itself (ninja_native.h, NM_STATE): given to the library before anything

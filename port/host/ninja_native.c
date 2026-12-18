@@ -181,6 +181,7 @@ static uint32_t record_last[RECORDS], record_made[RECORDS];
 static uint32_t records_from = RECORDS, records_to; /* the entries of those that may not be zero: [from, to) */
 static int record_marks; /* some record has a link */
 static int trees = -1;   /* SOAL_NM_TREE */
+static int third = -1;   /* SOAL_NM_THIRD */
 int port_nm_marks; /* some slot has a chain (ninja_fast.c looks before calling port_nm_written) */
 static int replaying;
 static NmEntry *current;
@@ -194,7 +195,7 @@ static struct {
     uint32_t models[WHY_COUNT], model_vertices[WHY_COUNT], not_ready[2], not_ready_vertices[2], skinned_models, batches, vertices, blended, bones, strip_fallbacks,
         made_slots, lost, builds, changed, evicted, fails[FAIL_COUNT], built[2], built_vertices, built_blended,
         terms[4], bone_sizes[3], max_bones, mismatches, given_up, links, walk, dirty, dirty_since, list_batches,
-        list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], made_records, again;
+        list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], third_models[2], made_records, again;
     /* batches the screen shows nothing of, not drawn (cull): into the pipe, into a list, in a called list; their
      * vertices; boxed batches not tested because the view was not known; NM_LIST_VIEW written */
     uint32_t hidden[3], hidden_vertices, unboxed, view_unknown, view_marks, models_hidden;
@@ -1568,7 +1569,7 @@ static NmEntry *entry_for(const uint8_t *vlist, const uint8_t *plist, int tree)
 
 /* -- for Ninja's code (extern/ninja) ------------------------------------------------------------------- */
 
-static void log_stats(void)
+static __attribute__((noinline, cold)) void log_stats(void)
 {
     unsigned i;
     char line[512], fails[256];
@@ -1594,6 +1595,9 @@ static void log_stats(void)
         port_log("Ninja native, retraces %u-%u: models of fn_80287C14 %u native, %u the faithful way, %u not walkable then; "
                  "records made %u", stats.since, port_frame, stats.tree_models[0], stats.tree_models[1],
                  stats.tree_models[2], stats.made_records);
+    if (stats.third_models[0] || stats.third_models[1])
+        port_log("Ninja native, retraces %u-%u: models of fn_802890A4 %u native, %u the faithful way", stats.since, port_frame,
+                 stats.third_models[0], stats.third_models[1]);
     if (stats.kept_native || stats.kept_faithful)
         port_log("Ninja native, retraces %u-%u: kept lists drawn by native models %u, of them the faithful way %u", stats.since,
                  port_frame, stats.kept_native + stats.kept_faithful, stats.kept_faithful);
@@ -1660,12 +1664,49 @@ int port_nm_tree_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t
     return native;
 }
 
+/* fn_802890A4, Ninja's third drawer (fn_80288FC8's object trees and single models), before its vertex chunks
+ * (SOAL_NM_THIRD, on on the 3DS; it needs SOAL_NINJA_NATIVE): 1 when the model is drawn natively, its vertex chunks then
+ * met and not transformed (fn_80289228's effects on Ninja's globals kept by the caller) and its strips drawn from
+ * meshes. fn_80289228 transforms more vertex types than fn_802873BC's chunks: a model with any but 0x29 and 0x2C goes
+ * the faithful way (its strips' slots made by port_nm_make). `type` is the vertex type the model before left
+ * (lbl_80347E24). */
+int port_nm_third_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
+                        const uint8_t *scale, uint32_t type)
+{
+    const uint8_t *v;
+
+    current = NULL;
+    externals_made = 0;
+    if (third < 0) {
+        third = port_setting_number("SOAL_NM_THIRD", NATIVE_DEFAULT) != 0;
+        if (third) port_log("Ninja's third drawer's models (fn_802890A4) drawn from meshes (SOAL_NM_THIRD)");
+    }
+    if (!third) return 0;
+    port_sound_poll();
+    for (v = vlist; v;) {
+        uint32_t w = be32(v), t = w & 0xFF;
+        if (t == 0xFF) break;
+        if (t != 0x29 && t != 0x2C) {
+            stats.third_models[1]++;
+            return 0;
+        }
+        v += 4 * (1 + (w >> 16));
+    }
+    if (model_begin(vlist, plist, matrix, base, scale, type, 0, 1)) {
+        stats.third_models[0]++;
+        return 1;
+    }
+    stats.third_models[1]++;
+    return 0;
+}
+
 static int model_begin(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
                        const uint8_t *scale, uint32_t type, int tree, int allowed)
 {
     NmEntry *e;
     unsigned i, s;
     float weight_scale = 0.0f;
+    int way;
 
     current = NULL;
     externals_made = 0;
@@ -1694,7 +1735,7 @@ static int model_begin(const uint8_t *vlist, const uint8_t *plist, const uint8_t
         stats.models[WHY_TYPE]++;
         stats.model_vertices[WHY_TYPE] += e->strip_vertices;
     } else if (e->why == WHY_NATIVE &&
-               (!allowed || (!port_gx_native_ready_now() && !(in_lists && port_gx_list_natives())))) {
+               (!allowed || (way = port_gx_native_way_now()) == 0 || (way == 2 && !in_lists))) {
         stats.not_ready[e->skinned]++;
         stats.not_ready_vertices[e->skinned] += e->strip_vertices;
     } else {
@@ -1874,7 +1915,7 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
     unsigned i, k;
     uint8_t *to, command[NM_DRAW_BYTES(NM_BONES)];
     uint32_t bytes;
-    int listed;
+    int listed, way;
 
     if (!e) return NULL;
     for (i = 0; i < e->strip_count; i++) {
@@ -1921,8 +1962,9 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
             for (k = 0; k < 12; k++) m[12 * i + k] = be_float(ev->matrix + 4 * k);
         }
         bytes = NM_DRAW_BYTES(s->bone_count);
-        listed = !port_gx_native_ready_now();
-        if (listed && (!in_lists || !port_gx_list_natives() || s->batch->handle == NM_NO_HANDLE)) {
+        way = port_gx_native_way_now();
+        listed = way != 1;
+        if (listed && (!in_lists || way != 2 || s->batch->handle == NM_NO_HANDLE)) {
             stats.strip_fallbacks++;
             return NULL;
         }
@@ -1967,7 +2009,7 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
             memcpy(to + 4, &pointer, 4);
         }
         if (listed) {
-            port_wg_write(command, (int)bytes);
+            port_gx_list_write(command, bytes);
             stats.list_batches++;
             stats.list_vertices += s->batch->vertex_count;
         } else {
@@ -2027,7 +2069,7 @@ int port_nm_model_hidden(void)
     NmEntry *e = current;
     const NmView *v;
     unsigned i, k;
-    int listed;
+    int listed, way;
 
     if (model_cull < 0) {
         model_cull = port_setting_number("SOAL_NM_MODEL_CULL", 0) != 0;
@@ -2036,8 +2078,9 @@ int port_nm_model_hidden(void)
     if (!model_cull || cull <= 0 || !e || !e->strip_count || !e->plist) return 0;
     if (!e->whole_scan) e->whole_scan = list_keeps(e->plist) ? 2 : 1;
     if (e->whole_scan != 1 || !port_gx_view_identity()) return 0;
-    listed = !port_gx_native_ready_now();
-    if (listed && (!in_lists || !port_gx_list_natives() || cull_at_call)) return 0;
+    way = port_gx_native_way_now();
+    listed = way != 1;
+    if (listed && (!in_lists || way != 2 || cull_at_call)) return 0;
     v = view_now(listed);
     if (!v || !v->usable) return 0;
     for (i = 0; i < e->strip_count; i++) {
@@ -2381,6 +2424,98 @@ void port_nj_material_set(void)
 }
 
 
+/* The third drawer's material memo (SOAL_NJ_THIRD_MEMO, default 1). fn_80289390 (fn_802890A4's poly walk) sets before
+ * every textured strip chunk of type 0x29 a coordinate generation, the channels (fn_8029DA24), the combiners and alpha
+ * compare (fn_8029AE38 or fn_8029A4EC) and the colours and both lights (fn_802A1B54): some thirty GX calls, most of them
+ * the same as the chunk's before. They are skipped when their inputs equal those of the last such material set (the
+ * chunk's kind, mode, alpha, specular colour and diffuse alpha, the drawer's environment colours, Ninja's render mode and
+ * alpha compare settings, the two light objects as that material left them), when no GX setter of those registers and
+ * no apply of host code's writes (port_gx_material_writes), no load of a light (port_gx_light_loads) and no display list
+ * recorded or called (port_gx_memo_epoch) came since. The walk's state kept from the GX library is given to it first, as
+ * the first of those calls would. A skip leaves the flush primitive's flag as the last call (GXLoadLightObjImm) would;
+ * state left dirty (the coordinate scales after a texture load) is written at the draw as after the calls, and genMode,
+ * which the calls would mark dirty, holds their value already. */
+unsigned int port_gx_light_loads; /* GXLight.c: lights loaded into the transform unit (a load that changes nothing apart) */
+extern uint8_t lbl_80300760[], lbl_803457A8[];
+extern unsigned int port_gx_native_pending;
+void port_gx_native_sync(void);
+uint32_t port_gx_memo_epoch(void);
+void port_gx_bp_sent_set(int sent);
+#define THIRD_KEY 9
+/* fn_802A210C's writes of the two light objects (Ninja's light place and specular direction; ninja_802A20DC.c), the only
+ * writer of them besides fn_802A1B54, whose writes follow from its inputs. */
+unsigned int port_nj_light_writes;
+
+static struct {
+    int on, valid, pending;
+    uint32_t key[THIRD_KEY];
+    uint32_t writes, loads, light_writes, epoch;
+    uint32_t total, skipped, since;
+} third_memo = {-1};
+
+int port_nj_third_same(int32_t kind, int32_t mode, int32_t tex, int32_t alpha, const uint8_t *spc, const uint8_t *dif)
+{
+    uint32_t key[THIRD_KEY], d = 0, epoch;
+    unsigned i;
+
+    if (third_memo.on < 0) {
+        third_memo.on = port_setting_number("SOAL_NJ_THIRD_MEMO", 1) != 0 && port_gx_setters_counted;
+        third_memo.since = port_frame;
+        port_log("Ninja's third drawer's material memo %s (SOAL_NJ_THIRD_MEMO)", third_memo.on ? "on" : "off");
+    }
+    if (!third_memo.on) return 0;
+    if (port_frame - third_memo.since >= LOG_RETRACES) {
+        port_log("Ninja's third drawer's material memo, retraces %u-%u: strip materials %u, skipped %u", third_memo.since,
+                 port_frame, third_memo.total, third_memo.skipped);
+        third_memo.since = port_frame, third_memo.total = third_memo.skipped = 0;
+    }
+    third_memo.total++;
+    if (port_gx_native_pending) { /* as the first of the calls would (GX_NATIVE_SYNC) */
+        unsigned pending = port_gx_native_pending;
+        uint32_t before = port_gx_material_writes;
+        port_gx_native_sync();
+        /* the walk's texture, blend or culling given to the library write none of the material's registers */
+        if (!(pending & 2 /* NAT_MATERIAL */) && third_memo.writes == before) third_memo.writes = port_gx_material_writes;
+    }
+    key[0] = (uint32_t)(kind & 0xFFFF) | (uint32_t)(mode & 0xF) << 16 | (uint32_t)(tex != 0) << 20 |
+             (uint32_t)(alpha != 0) << 21 | (uint32_t)(be16(lbl_803457A8 + 0x2A) == 1) << 22;
+    memcpy(&key[1], spc, 4);
+    key[2] = dif[3];
+    for (i = 0; i < 5; i++) memcpy(&key[3 + i], lbl_80300760 + 0x0C + 4 * i, 4); /* f0c, f10, f14, f18[0..1] */
+    memcpy(&key[7], lbl_80300760 + 0x20, 4);                                     /* f18[2] */
+    key[8] = port_nj_alpha_epoch;
+    epoch = port_gx_memo_epoch();
+    if (third_memo.valid && epoch != ~0u && epoch == third_memo.epoch && third_memo.writes == port_gx_material_writes &&
+        third_memo.loads == port_gx_light_loads && third_memo.light_writes == port_nj_light_writes) {
+        for (i = 0; i < THIRD_KEY; i++) d |= key[i] ^ third_memo.key[i];
+        if (d == 0) {
+            port_gx_bp_sent_set(1); /* as GXLoadLightObjImm leaves it */
+            third_memo.skipped++;
+            return 1;
+        }
+    }
+    third_memo.valid = 0, third_memo.pending = 1;
+    memcpy(third_memo.key, key, sizeof key);
+    return 0;
+}
+
+/* After such a material was set by Ninja's calls: remembered with the light objects as they left them. */
+void port_nj_third_set(void)
+{
+    uint32_t epoch = port_gx_memo_epoch();
+
+    if (!third_memo.pending || epoch == ~0u) {
+        third_memo.valid = third_memo.pending = 0;
+        return;
+    }
+    third_memo.pending = 0;
+    third_memo.light_writes = port_nj_light_writes;
+    third_memo.writes = port_gx_material_writes;
+    third_memo.loads = port_gx_light_loads;
+    third_memo.epoch = epoch;
+    third_memo.valid = 1;
+}
+
 /* The strip vertex format memo (SOAL_NJ_VERTEX_MEMO, default 1). fn_802A49F4 sets at every strip chunk the same vertex
  * descriptor (position and normal direct, texture coordinate indexed) and the attribute formats of GX_VTXFMT2 or
  * GX_VTXFMT3 (each always the same): seven GX calls and, at the draw, the registers written again. Skipped when that
@@ -2496,4 +2631,87 @@ int port_nj_shadow(int mode)
 int port_nj_shadow_round(void)
 {
     return shadow.round;
+}
+
+/* A census of renderer 1's models (fn_802890A4: fn_80288FC8's object trees and the game's single models; SOAL_NJ_CENSUS=3,
+ * a measuring aid): per 600 retraces, the models, their vertex chunks by format and vertices, and the poly chunks they
+ * would walk by the type (the last vertex chunk's format) and kind, with the strips and their vertices, the texture,
+ * colour and kept-list chunks, and the passes (lbl_80346A50). */
+void port_nj_census_r1(const uint32_t *vlist, const int16_t *plist, int32_t pass)
+{
+    static int on = -1;
+    static uint32_t since, models, no_vlist, no_plist, vchunks[8], vverts[8], passes[8];
+    static uint32_t poly[8][4], polystrips[8][4], polyverts[8][4], textures, colours, kept, called, other, flags[64];
+    static const uint32_t formats[8] = {0x29, 0x2A, 0x2B, 0x2C, 0x22, 0x23, 0x24, 0};
+    const uint8_t *v = (const uint8_t *)vlist, *p = (const uint8_t *)plist;
+    unsigned type = 0, i, t, k;
+
+    if (on < 0) on = port_setting_number("SOAL_NJ_CENSUS", 0) == 3, since = port_frame;
+    if (!on) return;
+    models++;
+    passes[pass & 7]++;
+    if (!v) no_vlist++;
+    if (!p) no_plist++;
+    while (v && (be32(v) & 0xFF) != 0xFF) {
+        uint32_t w = be32(v), h = be32(v + 4);
+        for (i = 0; i < 7 && formats[i] != (w & 0xFF); i++) {}
+        vchunks[i]++, vverts[i] += h >> 16;
+        type = w & 0xFF;
+        if (type == 0x2C) type = 0x29;
+        v += 4 * (w >> 16) + 4;
+    }
+    for (t = 0; t < 7 && formats[t] != type; t++) {}
+    while (p) {
+        int c = (int16_t)be16(p), kind = c & 0xFF;
+        p += 2;
+        if (c == 0xFF) break;
+        if (kind < 8) {
+            if (kind == 4) { kept++; break; }
+            if (kind == 5) called++;
+        } else if (kind < 0x10) {
+            textures++;
+            p += 2;
+            if (be16(p) & 0x18) p += 16;
+        } else if (kind < 0x40) {
+            int len = (int16_t)be16(p);
+            colours++;
+            p += 2 + 2 * len;
+        } else {
+            unsigned size = be16(p), cnt = be16(p + 2), n = cnt & 0x3FFF, s, verts = 0;
+            const uint8_t *q = p + 4;
+            k = kind == 0x40 ? 0 : kind == 0x41 ? 1 : kind == 0x42 ? 2 : 3;
+            poly[t][k]++;
+            flags[(c >> 8) & 0x3F]++;
+            if (k == 1 || k == 2) {
+                for (s = 0; s < n; s++) { /* a strip: its length (negative: the other side), then index + uv pairs */
+                    int len = (int16_t)be16(q);
+                    len = len < 0 ? -len : len;
+                    verts += len;
+                    q += 2 + len * 2 * (3 + (cnt >> 14));
+                }
+            }
+            polystrips[t][k] += n, polyverts[t][k] += verts;
+            p += 2 * (size + 1);
+        }
+    }
+    if (port_frame - since >= 600) {
+        char line[900];
+        size_t used = 0;
+        used += snprintf(line + used, sizeof line - used, "renderer 1, retraces %u-%u: %u models (no vlist %u, no plist %u), passes",
+                         since, port_frame, models, no_vlist, no_plist);
+        for (i = 0; i < 8; i++) if (passes[i]) used += snprintf(line + used, sizeof line - used, " %u:%u", i, passes[i]);
+        used += snprintf(line + used, sizeof line - used, "; vertex chunks");
+        for (i = 0; i < 8; i++) if (vchunks[i]) used += snprintf(line + used, sizeof line - used, " %02X:%u/%u", formats[i], vchunks[i], vverts[i]);
+        used += snprintf(line + used, sizeof line - used, "; poly chunks (type kind: chunks/strips/vertices)");
+        for (t = 0; t < 8; t++) for (k = 0; k < 4; k++) if (poly[t][k])
+            used += snprintf(line + used, sizeof line - used, " %02X %s:%u/%u/%u", formats[t], k == 0 ? "40" : k == 1 ? "41" : k == 2 ? "42" : "4x",
+                             poly[t][k], polystrips[t][k], polyverts[t][k]);
+        used += snprintf(line + used, sizeof line - used, "; textures %u, colours %u, kept %u, called %u; flags", textures, colours, kept, called);
+        for (i = 0; i < 64 && used < sizeof line - 16; i++) if (flags[i]) used += snprintf(line + used, sizeof line - used, " %02X:%u", i, flags[i]);
+        port_log("%s", line);
+        since = port_frame, models = no_vlist = no_plist = textures = colours = kept = called = other = 0;
+        memset(vchunks, 0, sizeof vchunks), memset(vverts, 0, sizeof vverts), memset(passes, 0, sizeof passes);
+        memset(poly, 0, sizeof poly), memset(polystrips, 0, sizeof polystrips), memset(polyverts, 0, sizeof polyverts);
+        memset(flags, 0, sizeof flags);
+    }
 }

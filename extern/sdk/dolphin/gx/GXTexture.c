@@ -531,10 +531,18 @@ void GXInvalidateTexAll(void) {
   __GXFlushTextureState();
 }
 
+#ifdef PORT_GX_HOST
+int port_gx_default_regions(void); /* GXInit.c */
+int port_gx_regions_default; /* port_gx_default_regions' answer, kept here for host code that asks it often */
+#endif
+
 GXTexRegionCallback GXSetTexRegionCallback(GXTexRegionCallback f) {
   GXTexRegionCallback oldcb = __GXData->texRegionCallback;
 
   __GXData->texRegionCallback = f;
+#ifdef PORT_GX_HOST
+  port_gx_regions_default = port_gx_default_regions();
+#endif
   return oldcb;
 }
 
@@ -770,5 +778,30 @@ unsigned port_gx_tlut_registers(unsigned id, unsigned name, PortGxRegister *out,
   SET_REG_FIELD(r->tlutObj.tlut, 8, 24, GXTexTlutIds[id & 7]);
   out[n].unit = 0x61, out[n++].value = r->tlutObj.tlut;
   return n;
+}
+
+/* GXInitTlutObj and GXLoadTlut for host code that keeps texture state of its own from the library (nm_state.c): the
+ * library left as GXLoadTlut leaves it (the region's object, the loads counted, the flush flag), but the state kept
+ * from it is not given to it first (no GX_NATIVE_SYNC: the caller sees to what that state needs). The four register
+ * writes GXLoadTlut makes go into `out` as the pipe's bytes, 20 of them, for the caller to write where they belong. */
+void port_gx_tlut_load(unsigned char *out, void *lut, unsigned fmt, unsigned entries, unsigned name) {
+  GXTlutObj obj;
+  __GXTlutObjInt *t = (__GXTlutObjInt *)&obj;
+  __GXTlutRegionInt *r;
+  u32 words[4];
+  int i;
+
+  GXInitTlutObj(&obj, lut, (GXTlutFmt)fmt, (u16)entries);
+  port_gx_texture_loads++;
+  r = (__GXTlutRegionInt *)__GXData->tlutRegionCallback(name);
+  words[0] = __GXData->bpMask, words[1] = t->loadTlut0, words[2] = r->loadTlut1, words[3] = __GXData->bpMask;
+  __GXData->bpSentNot = 0;
+  SET_REG_FIELD(t->tlut, 10, 0, r->loadTlut1 & 0x3FF);
+  r->tlutObj = *t;
+  for (i = 0; i < 4; i++, out += 5) {
+    out[0] = 0x61;
+    out[1] = (unsigned char)(words[i] >> 24), out[2] = (unsigned char)(words[i] >> 16);
+    out[3] = (unsigned char)(words[i] >> 8), out[4] = (unsigned char)words[i];
+  }
 }
 #endif

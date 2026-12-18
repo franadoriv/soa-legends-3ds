@@ -52,6 +52,7 @@ void GXProject(f32 x, f32 y, f32 z, const Mtx mtx, const f32* pm, const f32* vp,
  * (0x1020 to 0x1026), the viewport (0x101A to 0x101F), the scissor box offset (raster register 0x59) and the clip
  * mode (0x1005). While a display list is recorded they are a guess of what the registers will hold when the list is
  * called: the list's own NM_LIST_VIEW has the framer compare them then (ninja_native.h). */
+int port_gx_xf_same_words(u32 address, const u32* words, u32 count); /* gfx_fifo.c */
 #define VIEW_WORDS 15
 static u32 view_shadow[VIEW_WORDS];
 static u32 view_known;
@@ -108,6 +109,21 @@ void GXSetProjection(const Mtx44 mtx, GXProjectionType type) {
         gx->projMtx[3] = GX_GUEST_F32(mtx[1][2]);
     }
     VIEW_PROJECTION();
+#ifdef PORT_GX_HOST
+    /* A projection the transform unit already holds is not written again (gfx_fifo.c port_gx_xf_same_words): Ninja's
+     * fn_8029C8A0 sets the same one before many models. */
+    {
+        u32 words[7];
+        int i;
+        for (i = 0; i < 6; i++) words[i] = view_bits(gx->projMtx[i]);
+        words[6] = gx->projType;
+        if (port_gx_xf_same_words(0x1020, words, 7)) {
+            port_wg_quick.dropped++;
+            gx->bpSentNot = 1;
+            return;
+        }
+    }
+#endif
 
     GX_WRITE_U8(0x10);
     GX_WRITE_U32(0x00061020);
@@ -339,6 +355,7 @@ int port_gx_matrix_index_same(u32 value);
 static struct {
     int on;
     u32 loads, id, tex_id;
+    int identity; /* view_identity_of(pos) */
     u32 pos[12], tex[12];
 } list_matrices = {-1, ~0u};
 
@@ -350,6 +367,7 @@ static struct {
 static struct {
     int on;
     u32 loads, id, tex_id, index;
+    int identity; /* view_identity_of(pos) */
     u32 pos[12], tex[12];
 } pipe_matrices = {-1, ~0u};
 
@@ -363,7 +381,10 @@ static int matrices_equal(const u32* kept_pos, const f32 pos[3][4], const u32* k
     return !differ;
 }
 
+static int view_identity_of(const f32 pos[3][4]);
+
 static void pipe_matrices_set(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 tex_id) {
+    pipe_matrices.identity = view_identity_of(pos);
     pipe_matrices.loads = port_gx_matrix_loads;
     pipe_matrices.id = id, pipe_matrices.tex_id = tex_id;
     pipe_matrices.index = gx->matIdxA;
@@ -379,15 +400,23 @@ static struct {
     int identity;
 } view_matrices = {~0u, 0, 0};
 
-static void view_matrices_set(const f32 pos[3][4], u32 id) {
+static int view_identity_of(const f32 pos[3][4]) {
     static const u8 one_bytes[4] = {0x3F, 0x80, 0, 0}; /* 1.0f as the console stores it */
     const MtxWord* w = (const MtxWord*)(const void*)pos;
     u32 one;
     memcpy(&one, one_bytes, 4);
+    return w[0] == one && w[5] == one && w[10] == one && !(w[1] | w[2] | w[3] | w[4] | w[6] | w[7] | w[8] | w[9] | w[11]);
+}
+
+/* (identity: view_identity_of(pos), known already where the matrices were found to be kept ones) */
+static void view_matrices_note(u32 id, int identity) {
     view_matrices.loads = port_gx_view_loads;
     view_matrices.id = id;
-    view_matrices.identity = w[0] == one && w[5] == one && w[10] == one &&
-                             !(w[1] | w[2] | w[3] | w[4] | w[6] | w[7] | w[8] | w[9] | w[11]);
+    view_matrices.identity = identity;
+}
+
+static void view_matrices_set(const f32 pos[3][4], u32 id) {
+    view_matrices_note(id, view_identity_of(pos));
 }
 
 /* Whether the next draw's position matrix is known to be the identity (the matrix fn_8029C8A0 loads, in the stream
@@ -414,7 +443,7 @@ int port_gx_matrices_kept(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 
         }
         gx->bpSentNot = 1; /* __GXSetMatrixIndex's */
         port_wg_quick.dropped += 5;
-        view_matrices_set(pos, id);
+        view_matrices_note(id, list_matrices.identity);
         return 1;
     }
     if ((gx->matIdxA & 0x3F) != id) return 0;
@@ -431,7 +460,7 @@ int port_gx_matrices_kept(const f32 pos[3][4], u32 id, const f32 tex[3][4], u32 
     }
     gx->bpSentNot = 1; /* __GXSetMatrixIndex's */
     port_wg_quick.dropped += 5;
-    view_matrices_set(pos, id);
+    view_matrices_note(id, pipe_matrices.identity);
     return 1;
 }
 
@@ -442,6 +471,7 @@ void port_gx_matrices_loaded(const f32 pos[3][4], u32 id, const f32 tex[3][4], u
         pipe_matrices_set(pos, id, tex, tex_id);
         return;
     }
+    list_matrices.identity = view_matrices.identity;
     list_matrices.loads = port_gx_matrix_loads;
     list_matrices.id = id, list_matrices.tex_id = tex_id;
     memcpy(list_matrices.pos, pos, 48);

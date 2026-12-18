@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/iosupport.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -235,6 +236,157 @@ void port_3ds_time_spent(int thread, uint64_t out[PORT_TIME_KINDS])
     int i, depth = __atomic_load_n(&k->depth, __ATOMIC_RELAXED);
     for (i = 0; i < PORT_TIME_KINDS; i++) out[i] = k->spent[i];
     if (mark && now > mark && depth >= 0) out[time_kind(k, depth)] += now - mark;
+}
+
+/* -- the log -------------------------------------------------------------------------------------------- */
+
+/* stderr goes to sdmc:/3ds/soal/log.txt through a ring in memory that a thread of its own writes out (device
+ * "soallog:"). A write to the SD card takes milliseconds: written line by line from the thread that logged, the lines
+ * of every 600 retraces (some ten at once) held the game's thread about 100 ms each time, and the sound ran dry
+ * (2026-12-18). The writer runs on the game's core below the game's thread, so it writes while the game waits; a full
+ * ring makes the one who logs wait for room. The end of the run (finish), a fault and a forced end empty the ring. */
+#define LOG_RING (128 * 1024)
+static struct {
+    FILE *file;
+    char ring[LOG_RING];
+    size_t head, tail; /* bytes put and taken: head - tail in the ring */
+    LightLock lock, out;
+    LightEvent wake;
+    Thread thread;
+    volatile int quit, closed;
+} logw;
+
+/* Takes what the ring holds into the file (the caller holds logw.out). */
+static void log_out(void)
+{
+    for (;;) {
+        size_t tail, used, at, piece;
+        LightLock_Lock(&logw.lock);
+        tail = logw.tail;
+        used = logw.head - tail;
+        LightLock_Unlock(&logw.lock);
+        if (!used) break;
+        at = tail % LOG_RING;
+        piece = LOG_RING - at < used ? LOG_RING - at : used;
+        if (logw.file) fwrite(logw.ring + at, 1, piece, logw.file);
+        LightLock_Lock(&logw.lock);
+        logw.tail = tail + piece;
+        LightLock_Unlock(&logw.lock);
+    }
+    if (logw.file) fflush(logw.file);
+}
+
+static void log_main(void *unused)
+{
+    (void)unused;
+    while (!logw.quit) {
+        LightEvent_Wait(&logw.wake);
+        LightLock_Lock(&logw.out);
+        log_out();
+        LightLock_Unlock(&logw.out);
+    }
+}
+
+static int log_open(struct _reent *r, void *file, const char *path, int flags, int mode)
+{
+    (void)r, (void)file, (void)path, (void)flags, (void)mode;
+    return 0;
+}
+
+static int log_close(struct _reent *r, void *file)
+{
+    (void)r, (void)file;
+    return 0;
+}
+
+static ssize_t log_write(struct _reent *r, void *file, const char *data, size_t length)
+{
+    size_t done = 0;
+    (void)r, (void)file;
+    if (logw.closed) return (ssize_t)length;
+    while (done < length) {
+        size_t room, n, at, piece, i;
+        LightLock_Lock(&logw.lock);
+        room = LOG_RING - (logw.head - logw.tail);
+        n = length - done < room ? length - done : room;
+        for (i = 0; i < n; i += piece) {
+            at = (logw.head + i) % LOG_RING;
+            piece = LOG_RING - at < n - i ? LOG_RING - at : n - i;
+            memcpy(logw.ring + at, data + done + i, piece);
+        }
+        logw.head += n;
+        LightLock_Unlock(&logw.lock);
+        done += n;
+        if (!logw.thread || threadGetCurrent() == logw.thread) { /* no writer, or the writer itself: written now */
+            LightLock_Lock(&logw.out);
+            log_out();
+            LightLock_Unlock(&logw.out);
+        } else {
+            LightEvent_Signal(&logw.wake);
+            if (done < length) svcSleepThread(1000000LL); /* full: the writer makes room */
+        }
+    }
+    return (ssize_t)length;
+}
+
+static const devoptab_t log_device = {
+    .name = "soallog",
+    .structSize = sizeof(int),
+    .open_r = log_open,
+    .close_r = log_close,
+    .write_r = log_write,
+};
+
+/* stderr to the log file (its writer on the game's core, below the game's thread). 0 when the file cannot be made. */
+static int log_begin(void)
+{
+    s32 priority = 0x30;
+    logw.file = fopen(LOG_PATH, "w");
+    if (!logw.file) return 0;
+    setvbuf(logw.file, NULL, _IOFBF, 16 * 1024);
+    LightLock_Init(&logw.lock);
+    LightLock_Init(&logw.out);
+    LightEvent_Init(&logw.wake, RESET_ONESHOT);
+    if (AddDevice(&log_device) < 0 || !freopen("soallog:", "w", stderr)) {
+        if (!freopen(LOG_PATH, "a", stderr)) return 0; /* the old way */
+        fclose(logw.file);
+        logw.file = NULL;
+        return 1;
+    }
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    logw.thread = threadCreate(log_main, NULL, 0x4000, priority < 0x3F ? priority + 1 : priority, 0, false);
+    return 1;
+}
+
+/* The ring written out and the file closed: the writer stopped first (waited for 2 s at most: a fault may have
+ * stopped it). `wait_only`: from another thread than a stuck game thread (port_3ds_end_forced), whose locks are not
+ * taken: the writer is asked to write what it holds and given 500 ms. */
+static void log_end(int wait_only)
+{
+    if (logw.closed || !logw.file) return;
+    if (wait_only) {
+        int i;
+        LightEvent_Signal(&logw.wake);
+        for (i = 0; i < 50 && logw.head != logw.tail; i++) svcSleepThread(10000000LL);
+        return;
+    }
+    fflush(stderr);
+    if (logw.thread && threadGetCurrent() != logw.thread) {
+        logw.quit = 1;
+        LightEvent_Signal(&logw.wake);
+        if (R_SUCCEEDED(threadJoin(logw.thread, 2000000000LL))) {
+            threadFree(logw.thread);
+            logw.thread = NULL;
+        }
+    }
+    if (!logw.thread) {
+        LightLock_Lock(&logw.out);
+        log_out();
+        LightLock_Unlock(&logw.out);
+    }
+    logw.closed = 1;
+    fclose(logw.file);
+    logw.file = NULL;
 }
 
 /* The drawing thread (gfx_fifo.c, SOAL_GX_THREAD) on the New 3DS's third core, at the game's priority;
@@ -497,7 +649,8 @@ static void serve(void)
 void port_3ds_end_forced(void)
 {
     port_3ds_bottom_join();
-    /* stderr is line buffered. Never take a stuck thread's stdio locks. */
+    /* stderr is line buffered. Never take a stuck thread's stdio locks: the log's writer is only given time. */
+    log_end(1);
     socExit();
     port_3ds_end_without_cleanup();
 }
@@ -537,7 +690,7 @@ static void finish(void)
                  (unsigned long)heap.fordblks / 1024, (unsigned long)heap.ordblks);
     }
     port_3ds_live_close();
-    fflush(stderr);
+    log_end(0);
     fclose(stderr);
     if (port_3ds_remote_wants_restart()) { /* no report: the loader starts the program again */
         port_3ds_remote_close();
@@ -1116,11 +1269,11 @@ int main(int argc, char **argv)
     mkdir(FOLDER, 0777);
     remove(FOLDER "/log-before.txt"); /* the log of the run before: what it said last, if it took the console down */
     rename(LOG_PATH, FOLDER "/log-before.txt");
-    if (!freopen(LOG_PATH, "w", stderr)) {
+    if (!log_begin()) {
         port_3ds_text_screen();
         printf("cannot write %s\n", LOG_PATH);
     }
-    setvbuf(stderr, NULL, _IOLBF, 1024); /* line by line: the log keeps what came before a hang */
+    setvbuf(stderr, NULL, _IOLBF, 1024); /* line by line into the ring: its writer keeps the file up to date */
     {
         /* The program is built to load words from any address (tools/build/clang_arm.py, -munaligned-access): a
          * word read at an odd address must give the four bytes there. */

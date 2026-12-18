@@ -5054,8 +5054,18 @@ void gfx_gl_present(int left, int top, int width, int height)
     __atomic_store_n(&gfx_pica_frames_shown, gfx_pica_frames_shown + 1, __ATOMIC_RELAXED);
     {
         static u64 last;
+        static long trace_from = -1, trace_to;
         u64 now = svcGetSystemTick(), ms = (now - last) / (SYSCLOCK_ARM11 / 1000);
         if (last) __atomic_add_fetch(&gfx_pica_gaps[ms <= 35 ? 0 : ms <= 51 ? 1 : ms <= 68 ? 2 : 3], 1, __ATOMIC_RELAXED);
+        if (trace_from < 0) { /* SOAL_FRAME_TRACE=FROM-TO (a measuring aid): a line a frame made in those retraces */
+            const char *t = port_setting("SOAL_FRAME_TRACE", NULL);
+            trace_from = 0, trace_to = -1;
+            if (t && sscanf(t, "%ld-%ld", &trace_from, &trace_to) != 2) trace_from = 0, trace_to = -1;
+        }
+        if ((long)shown_at[frames % 4] >= trace_from && (long)shown_at[frames % 4] <= trace_to) {
+            port_log("frame: made at retrace %lu, ended %.1f ms after the last (game thread's retrace %u)",
+                     (unsigned long)shown_at[frames % 4], (double)(now - last) / (SYSCLOCK_ARM11 / 1000.0), port_frame);
+        }
         last = now;
     }
     gfx.state_changed = 1;

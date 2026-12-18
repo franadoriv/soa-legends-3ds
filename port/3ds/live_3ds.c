@@ -45,6 +45,63 @@ static unsigned sound_frames = 320; /* SOAL_SOUND_FRAMES */
 static int16_t *sound;
 static u64 due;
 
+/* The game's retraces kept on the top screen's own (SOAL_PACE_VBLANK, default 0). Counted by the system tick, a retrace
+ * is a 59.94th of a second and the game's frames begin at any moment of the screen's refresh (59.83 a second, drifting
+ * against it). With this setting each retrace waits for the screen's next VBlank, counted by a thread of its own that
+ * waits for GSP's event (a callback set by gspSetEventCallback was never called), so a frame begins just after one.
+ * Tried for the frames 35 to 50 ms apart while the camera turned in the ship's first room (2026-12-18): no change, the
+ * game thread was late there. Not shown to help; kept as a setting. A VBlank that does not come within three refreshes
+ * of its time is not waited for. */
+#define TICKS_PER_VBLANK (TICKS_PER_SECOND * 10000 / 598261) /* the top screen's refresh, 59.8261 a second */
+static int pace_vblank;
+static volatile u32 vblanks;
+static volatile u64 vblank_at; /* the system tick at the last */
+static u32 due_vblank;
+
+static void vblank_main(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        gspWaitForVBlank0();
+        vblank_at = svcGetSystemTick();
+        __atomic_store_n(&vblanks, vblanks + 1, __ATOMIC_RELEASE);
+    }
+}
+
+/* No retraces to catch up on (the start, after a pause). */
+static void pace_reset(void)
+{
+    due = svcGetSystemTick();
+    due_vblank = __atomic_load_n(&vblanks, __ATOMIC_ACQUIRE);
+}
+
+/* Until the VBlank of this retrace; far behind (a quarter of a second), its count moves on. The sound's interrupts are
+ * delivered meanwhile as in port_live_frame's other way. */
+static void pace_wait_vblank(void)
+{
+    u32 seen = __atomic_load_n(&vblanks, __ATOMIC_ACQUIRE);
+
+    due_vblank++;
+    if ((s32)(seen - due_vblank) > 15) due_vblank = seen - 15;
+    while ((s32)(seen - due_vblank) < 0) {
+        u64 now, expect = vblank_at + (u64)(due_vblank - seen) * TICKS_PER_VBLANK, ns = 250000;
+        if (port_sound_ready) port_sound_deliver();
+        now = svcGetSystemTick();
+        seen = __atomic_load_n(&vblanks, __ATOMIC_ACQUIRE);
+        if ((s32)(seen - due_vblank) >= 0) break;
+        if (now > expect + 3 * TICKS_PER_VBLANK) { /* none comes (the screens off?): the tick's way for this one */
+            due_vblank = seen;
+            break;
+        }
+        if (expect > now + TICKS_PER_SECOND / 2000) ns = (expect - now) * 1000000000ull / TICKS_PER_SECOND;
+        if (ns > 20000000) ns = 20000000;
+        port_time_push(PORT_TIME_PACE);
+        port_sys_sound_mixed_wait(ns);
+        port_time_pop();
+        seen = __atomic_load_n(&vblanks, __ATOMIC_ACQUIRE);
+    }
+}
+
 /* The sound's way out, counted for the status (remote_3ds.c) and the log (every 600 retraces), by the game's thread:
  * the buffers given to the DSP; of them, those given when it had nothing left to play (it had run dry: the speakers
  * silent from the moment the last one ended) and that silence in all, in microseconds; the frames dropped because
@@ -239,7 +296,18 @@ int port_live_open(void)
     live = wanted != 0;
     if (!live) return 0;
     open_sound();
-    due = svcGetSystemTick();
+    pace_vblank = port_setting_number("SOAL_PACE_VBLANK", 0) != 0;
+    if (pace_vblank) {
+        vblank_at = svcGetSystemTick();
+        /* on the game's core, above every thread of the program: it only takes the tick */
+        if (threadCreate(vblank_main, NULL, 0x1000, 0x19, 0, true)) {
+            port_log("the game's retraces on the top screen's (SOAL_PACE_VBLANK)");
+        } else {
+            pace_vblank = 0;
+            port_log("no thread for the top screen's VBlank: the retraces by the system tick");
+        }
+    }
+    pace_reset();
     port_3ds_fps = port_setting_number("SOAL_FPS", 0) != 0;
     port_log("running live on the top screen");
     return 1;
@@ -313,6 +381,14 @@ void port_live_frame(const uint8_t *rgb)
     long_retrace(now);
     if (port_fast) {
         due = now;
+        return;
+    }
+    if (pace_vblank) {
+        pace_wait_vblank();
+        if (port_frame % 600 == 0) {
+            if (sound_on) sound_log();
+            pace_log();
+        }
         return;
     }
     due += TICKS_PER_RETRACE;
@@ -572,7 +648,7 @@ static void menu_run(u32 last)
     }
     port_3ds_modal_end();
     if (sound_on) ndspChnSetPaused(0, false);
-    due = svcGetSystemTick(); /* no retraces to catch up on */
+    pace_reset(); /* no retraces to catch up on */
     menu_quiet = 1;
     port_log("debug menu: closed, the game goes on");
 }

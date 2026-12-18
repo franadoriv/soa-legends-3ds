@@ -216,6 +216,39 @@ static inline int port_gx_native_ready_now(void)
     if (port_gx_typed_open) return port_wg_quick.typed && port_wg_quick.at == port_gx_typed_bytes;
     return port_gx_native_ready();
 }
+/* port_gx_native_ready_now() ? 1 : port_gx_list_natives() ? 2 : 0 (gfx_fifo.c port_gx_native_way), with the open typed
+ * way's answer inline */
+int port_gx_native_way(void);
+/* bytes of host code's own into the display list being recorded (gfx_fifo.c) */
+void port_gx_list_write(const uint8_t *bytes, uint32_t count);
+extern int port_gx_list_way_ok;
+extern uint32_t port_gx_framer_mask;
+static inline int port_gx_native_way_now(void)
+{
+    if (port_gx_typed_open) {
+        if (port_wg_quick.typed && port_wg_quick.at == port_gx_typed_bytes) return 1;
+    } else if (port_gx_list_way_ok && port_gx_framer_mask == 0xFFFFFF &&
+               !(((const uint8_t *)GUEST_PTR(0xCC000002u))[1] & 0x10)) {
+        return 2; /* a display list recorded (the command processor's link off): as port_gx_native_way */
+    }
+    return port_gx_native_way();
+}
+/* gfx_fifo.c's port_gx_registers_ready and port_gx_recording, inline for their usual answers (the walks ask them for
+ * every list) */
+int port_gx_registers_ready(void);
+int port_gx_recording(void);
+static inline int port_gx_registers_ready_now(void)
+{
+    if (port_gx_typed_open)
+        return port_wg_quick.typed && port_wg_quick.at == port_gx_typed_bytes && port_gx_framer_mask == 0xFFFFFF;
+    return port_gx_registers_ready();
+}
+static inline int port_gx_recording_now(void)
+{
+    if (port_gx_list_way_ok) /* (started and linked once with it) */
+        return port_gx_framer_mask == 0xFFFFFF && !(((const uint8_t *)GUEST_PTR(0xCC000002u))[1] & 0x10);
+    return port_gx_recording();
+}
 #endif
 
 /* Ninja's slot buffer was written for real from `dst`, `bytes` long (port_ninja_pairs and the others). */

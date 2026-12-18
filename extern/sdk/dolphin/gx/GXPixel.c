@@ -80,6 +80,16 @@ void GXSetFog(GXFogType type, f32 startz, f32 endz, f32 nearz, f32 farz, GXColor
   SET_REG_FIELD(fogclr, 8, 16, color.r);
   SET_REG_FIELD(fogclr, 8, 24, 0xF2);
 
+#ifdef PORT_GX_HOST
+  {
+    u32 words[5];
+    words[0] = fog0, words[1] = fog1, words[2] = fog2, words[3] = fog3, words[4] = fogclr;
+    if (port_gx_ras_same_words(words, 5)) { /* gfx_fifo.c: all five would change nothing */
+      __GXData->bpSentNot = 0;
+      return;
+    }
+  }
+#endif
   GX_WRITE_RAS_REG(fog0);
   GX_WRITE_RAS_REG(fog1);
   GX_WRITE_RAS_REG(fog2);

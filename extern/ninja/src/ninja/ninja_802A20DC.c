@@ -14,8 +14,15 @@ void fn_802A20F4(f32 a, f32 b) {
     lbl_80300760.f10 = b;
 }
 
+#ifdef PORT_GUEST
+extern unsigned int port_nj_light_writes; /* port/host/ninja_native.c: the light objects' writes, for its memos */
+#endif
+
 void fn_802A210C(f32 x, f32 y, f32 z) {
     f64 dx = x, dy = y, dz = z;
+#ifdef PORT_GUEST
+    port_nj_light_writes++;
+#endif
     lbl_80300760.dir[0] = x;
     lbl_80300760.dir[1] = y;
     lbl_80300760.dir[2] = z;

@@ -41,6 +41,12 @@ fldEnvState fldEnvActive;
 static inline f64 root(f64 magnitude)
 {
     f64 result = 0.0;
+#ifdef PORT_GUEST
+    /* fogApplyCurrentSettings asks the same root many times a frame (90 in the ship's rooms), and each is four fused
+     * steps done in software on the 3DS (ppc.c): the last answer kept, for the same bits */
+    static f64 last_magnitude = -1.0, last_result;
+    if (magnitude > result && magnitude == last_magnitude) return last_result;
+#endif
     if (magnitude > result) {
         f64 estimate = __frsqrte(magnitude);
         estimate = (0.5 * estimate) * __fnmsub(magnitude, estimate * estimate, 3.0);
@@ -48,6 +54,9 @@ static inline f64 root(f64 magnitude)
         estimate = (0.5 * estimate) * __fnmsub(magnitude, estimate * estimate, 3.0);
         estimate = (0.5 * estimate) * __fnmsub(magnitude, estimate * estimate, 3.0);
         result = magnitude * estimate;
+#ifdef PORT_GUEST
+        last_magnitude = magnitude, last_result = result;
+#endif
         return result;
     } else if (result == magnitude) return result;
     else if (magnitude != result) return __float_nan[0];
