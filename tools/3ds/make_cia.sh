@@ -78,6 +78,8 @@ else
 fi
 
 step "4/5 the program (the first time takes a while)"
+# Some ZIP extractors drop the executable bit. The build runs this compiler wrapper directly.
+chmod u+x tools/build/clang_arm.py
 python3 tools/build/build_arm.py --3ds
 [ -f build/arm-probe/3ds/soal ] || fail "the program was not built"
 
