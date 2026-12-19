@@ -114,6 +114,7 @@ static u64 start_tick, last_tick;
 
 void port_3ds_bottom_show(void); /* screens_3ds.c */
 void port_3ds_text_screen(void);
+void port_3ds_poll_apt(void);
 
 /* Once per retrace, from the copy of port/host/vi.c the build patches. */
 void port_console_retrace(uint32_t count)
@@ -142,8 +143,9 @@ void port_console_retrace(uint32_t count)
         }
     }
     if (retraces % 60 == 0) {
+        port_3ds_poll_apt();
         hidScanInput();
-        if (!aptMainLoop() || (hidKeysHeld() & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
+        if ((hidKeysHeld() & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
             port_log("stopped by SELECT and START at retrace %lu", (unsigned long)retraces);
             port_3ds_bottom_stop();
             exit(4);
@@ -620,7 +622,8 @@ static void serve(void)
     }
     fcntl(server, F_SETFL, fcntl(server, F_GETFL, 0) | O_NONBLOCK);
     printf("report on %s:%d; START quits\n", inet_ntoa(address.sin_addr), PORT);
-    while (aptMainLoop()) {
+    for (;;) {
+        port_3ds_poll_apt();
         hidScanInput();
         if (hidKeysDown() & KEY_START) break;
         if (port_3ds_remote_wants_restart()) break; /* a new build sent after the end (remote.py send) */
@@ -641,24 +644,31 @@ static void serve(void)
     close(server);
 }
 
-/* Ends the program from another thread than the game's, which is stuck (remote_3ds.c). Not through exit(): libctru's
- * exit gives the heaps back to the system before it ends the process, and a thread still running then faults. On the
- * console the drawing thread did: the process never ended (svcExitProcess waited for that thread), it kept the GPU,
- * and the next program, already started, waited for it in gspInit. Join the independent map worker first.
- * Never run the normal cleanup if a kernel wait failed or other threads may still be using the heaps. */
+/* HOME can take the GPU away with the drawing thread still busy. A remote restart can also find the game stuck.
+ * In either case leave the heaps mapped until the process ends. Freeing them under a running thread can fault it
+ * and leave svcExitProcess waiting for it forever. Only the map and log workers get a bounded wait. */
 void port_3ds_end_forced(void)
 {
     port_3ds_bottom_join();
-    /* stderr is line buffered. Never take a stuck thread's stdio locks: the log's writer is only given time. */
     log_end(1);
-    socExit();
+    if (!aptShouldClose()) socExit(); /* only the remote server shuts down its own sockets here */
     port_3ds_end_without_cleanup();
+}
+
+/* On Close, unlike Resume, HOME keeps the GPU. Do not run finish(): it can wait for a frame that will never
+ * complete, then try to put the report on screen. */
+void port_3ds_poll_apt(void)
+{
+    if (!aptMainLoop()) port_3ds_end_forced();
 }
 
 void port_3ds_end_without_cleanup(void)
 {
-    GSPGPU_ReleaseRight();
+    bool closing = aptShouldClose();
+    if (gspHasGpuRight()) GSPGPU_ReleaseRight();
     aptExit();
+    /* aptExit defers the last message to libctru's exit callback, which svcExitProcess bypasses. */
+    if (closing) APT_CloseApplication(NULL, 0, 0);
     svcExitProcess();
     for (;;) svcSleepThread(100000000LL);
 }
@@ -1243,7 +1253,8 @@ static int mount_disc(void)
     }
     printf("\nInstall soal-data.cia from this\nrelease and start the game again.\n"
            "Required format " SOAL_DATA_VERSION " (" SOAL_DISC_ID ")\n\nPress START to exit.\n");
-    while (aptMainLoop()) {
+    for (;;) {
+        port_3ds_poll_apt();
         hidScanInput();
         if (hidKeysDown() & KEY_START) break;
         gspWaitForVBlank();

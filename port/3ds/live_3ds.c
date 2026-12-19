@@ -490,6 +490,7 @@ void port_3ds_remote_pause(void);
 const char *port_3ds_remote_where(void);
 int port_3ds_remote_wants_restart(void);
 int port_3ds_restart_self(void);
+void port_3ds_poll_apt(void); /* sys_3ds.c */
 int port_3ds_keep_choice(const char *name, const char *value); /* sys_3ds.c */
 
 static u32 keys_of(unsigned buttons);
@@ -612,10 +613,7 @@ static void menu_run(u32 last)
 
         gspWaitForVBlank();
         port_3ds_remote_pause();
-        if (!aptMainLoop()) {
-            port_3ds_bottom_stop();
-            exit(4);
-        }
+        port_3ds_poll_apt();
         if (port_3ds_remote_wants_restart()) {
             port_log("restarting, as the PC asked (remote.py), from the debug menu");
             port_3ds_bottom_stop();
