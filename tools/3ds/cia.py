@@ -411,6 +411,29 @@ def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None, single=False, l
     print("RomFS: %d disc files (%.1f MB), settings, the card, %d pictures" % (count, total / 1048576, len(own)))
 
 
+def has_launch_logo(path):
+    """Check makerom's -exefslogo output. HOME can report a removed SD card when the logo is missing."""
+    with path.open("rb") as f:
+        header = f.read(32)
+        if len(header) != 32:
+            return False
+        size, _, _, cert, ticket, tmd, _, content = struct.unpack("<IHHIIIIQ", header)
+        start = sum((n + 63) & ~63 for n in (size, cert, ticket, tmd))
+        f.seek(start)
+        ncch = f.read(0x200)
+        if len(ncch) != 0x200 or ncch[0x100:0x104] != b"NCCH":
+            return False
+        # The program's ExeFS uses 512-byte blocks and has ten file entries.
+        offset, blocks = struct.unpack_from("<II", ncch, 0x1A0)
+        if not offset or not blocks or (offset + blocks) * 512 > content or start + content > path.stat().st_size:
+            return False
+        f.seek(start + offset * 512)
+        entries = f.read(10 * 16)
+        return len(entries) == 10 * 16 and any(
+            name.rstrip(b"\0") == b"logo" and 0 < length <= (blocks - 1) * 512 - at
+            for name, at, length in struct.iter_unpack("<8sII", entries))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--disc", default=str(ROOT / "build" / "disc-extract"),
@@ -480,11 +503,15 @@ def main():
         rsf.write_text(RSF.read_text().replace("# - CategoryFileSystemTool", "- CategoryFileSystemTool"))
     defines = {"APP_TITLE": TITLE, "APP_PRODUCT_CODE": PRODUCT_CODE, "APP_UNIQUE_ID": UNIQUE_ID,
                "APP_ROMFS": linux_path(romfs)}
+    part = out.with_name(out.name + ".part")
     in_linux("%s -f cia -o %s -rsf %s -target t -exefslogo -elf %s -icon %s -banner %s %s" % (
-        shlex.quote(linux_path(makerom)), shlex.quote(linux_path(out)), shlex.quote(linux_path(rsf)),
+        shlex.quote(linux_path(makerom)), shlex.quote(linux_path(part)), shlex.quote(linux_path(rsf)),
         shlex.quote(linux_path(elf)), shlex.quote(linux_path(art / "icon.smdh")),
         shlex.quote(linux_path(art / "banner.bnr")),
         " ".join("-D%s=%s" % (name, shlex.quote(value)) for name, value in defines.items())))
+    if not has_launch_logo(part):
+        sys.exit("%s: missing launch logo. Check BasicInfo/Logo in cia.rsf." % part)
+    part.replace(out)
     print("%s: %.1f MB" % (out, out.stat().st_size / 1048576))
     if split:
         print("Install soal-data.cia once, then %s. For updates install only %s unless the game asks for data."
