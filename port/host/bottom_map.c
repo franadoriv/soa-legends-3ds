@@ -244,6 +244,7 @@ void port_bottom_frame(void)
 {
     static BottomMap last;
     BottomMap now;
+    memset(&now, 0, sizeof now);
 #ifdef __3DS__
     port_time_push(PORT_TIME_BOTTOM_HOOK);
     /* the sky map's field only (game mode 6): its battles (mode 7) keep the sky flag and area 99, and their HUD's
@@ -251,6 +252,8 @@ void port_bottom_frame(void)
     __atomic_store_n(&sky_frame, sky_map() && word(0x803475CC) == 6, __ATOMIC_RELAXED);
 #endif
     int show = sample(&now);
+    /* else a field's minimap (bottom_minimap.c) */
+    int field = !show && port_minimap_sample(&now);
 #ifndef __3DS__
     if (show) scripted_touch();
 #endif
@@ -261,7 +264,9 @@ void port_bottom_frame(void)
 #ifndef __3DS__
     capture = dump && !(port_frame % every);
 #endif
-    int changed = show != visible || (show && schedule(&now, &last, capture));
+    int changed = field ? !visible || last.variant != BOTTOM_MINIMAP || port_minimap_due(&now, &last)
+                        : show != visible || (show && schedule(&now, &last, capture));
+    show |= field;
     if (changed) {
         visible = show;
         if (show) {
@@ -442,7 +447,10 @@ typedef struct {
 
 static Chart *chart;
 
-const BottomDamage *port_bottom_damage(void) { return &chart->damage; }
+static BottomDamage minimap_damage;
+static const BottomDamage *damage_now = &minimap_damage; /* of the last picture composed */
+
+const BottomDamage *port_bottom_damage(void) { return damage_now; }
 
 static void changed(int x, int top, int bottom)
 {
@@ -1245,6 +1253,10 @@ static int near_dial(const View *v)
 
 const uint8_t *port_bottom_compose(const BottomMap *s)
 {
+    if (s->variant == BOTTOM_MINIMAP) {
+        damage_now = &minimap_damage;
+        return port_minimap_compose(s, &minimap_damage);
+    }
     static BottomMap last;
     static View previous;
     static int ready, failures;
@@ -1287,6 +1299,7 @@ const uint8_t *port_bottom_compose(const BottomMap *s)
     }
     view = project(s, &step, reset);
     memset(&chart->damage, 0, sizeof chart->damage);
+    damage_now = &chart->damage;
     update_paper(s, &last, &previous, reload);
     int dial = reload || s->heading != last.heading || near_dial(&view) || near_dial(&previous) ||
                ((chart->dirty[5] | chart->dirty[6] | chart->dirty[7]) & 0x380);

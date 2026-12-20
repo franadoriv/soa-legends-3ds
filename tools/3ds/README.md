@@ -117,8 +117,13 @@ reach the wider picture's edges too (layers larger than the screen: clouds) are 
 are the copies of the frame that scene changes draw across the console's width (the copy holds the wider picture). A
 picture of the console's width whose first and last columns are plain (one colour, or colours that change only down the
 screen, for 16 of the console's pixels inward; the emblem of the new game's opening) gets bands of those columns out to
-the screen's edges. Other flat draws are cut at the 4:3 edges, as on the console (menus park panels and icons just
-outside it). `SOAL_SPAN_EXTEND=0` (default 1) leaves layers, copies and plain pictures at 4:3 too, for comparisons.
+the screen's edges; one that goes on a little past the console's width (the spyglass's mask) is drawn whole, its bands
+starting from its own edges. A rectangle of the console's width whose picture repeats both ways and shows one whole
+repeat across it at least (a pattern that scrolls over the screen: Bleigock's bile in battle) is stretched across at
+its scale, showing more of the pattern. Other flat draws are cut at the 4:3 edges, as on the console (menus park panels
+and icons just outside it). `SOAL_SPAN_EXTEND=0` (default 1) leaves layers, copies and plain pictures at 4:3 too, for
+comparisons; `SOAL_SPAN_MORE=0` (default 1) only the repeated patterns and the draws a little wider than the console's.
+The log names the first pictures these two rules take.
 `SOAL_SPAN_CENSUS=1` (a measuring aid) logs each texture larger than 16x16 that a flat draw of the console's width
 reads, once, with its size, format, blend and the draw's extent, and every 600 retraces how many such draws there
 were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha there as PNG files.
@@ -168,6 +173,17 @@ the ship and shows the name of a nearby discovered place. Drag the magnifier wit
 the chart. It returns to the ship about two seconds after the last touch. The compass turns with the ship
 on the bottom screen. The altitude meter on the top screen sits nine pixels in from the left and bottom
 edges of the sky picture. The chart uses the disc's files and the current game's exploration flags. Menus, battles and other scenes show parchment.
+
+On foot, in the scenes that have one (towns and dungeons: some 87 of them), the game's own minimap goes to the bottom
+screen instead of the top screen's bottom right corner: the square scaled 7/4 on the parchment, its translucent blue
+fill drawn opaque there, the paths found so far (only those: the game writes the cells the party has seen into its
+texture), the party's arrow, the marker the scripts may set and the trail's dots (`port/host/bottom_minimap.c`; the
+game's `kmap` in `src/game/field/minimap.c` tells it what it would have drawn and draws none of it). It stays while a
+dialogue or an event hides the game's map, and goes when the scene does. START hides and shows it, as the game's
+toggle does. The same **Bottom map** item turns it off with the chart; `SOAL_BOTTOM_MINIMAP=0` (default 1 on the 3DS)
+keeps the minimap on the top screen alone. On the PC, `SOAL_BOTTOM_MINIMAP=1` with `SOAL_BOTTOM_DUMP` writes it into the
+dumps (the top screen then without it). `SOAL_MINIMAP_LOG=N` (a measuring aid) logs the minimap's parameters, textures
+and the party's place every N retraces.
 
 While the bottom map is on, the sky pause menu omits Map and the Y shortcut is disabled. Save and the bridge
 option remain available as usual. Choose **Bottom map** in the debug menu to switch it off or on for this run.

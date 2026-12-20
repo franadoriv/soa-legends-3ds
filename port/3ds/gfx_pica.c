@@ -258,8 +258,11 @@ static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
  * larger than the screen: clouds, smoke) keep their scale and get the picture's scissor, so they show across it. A draw
  * of the console's whole width that reads a copy of the frame (scene changes) is stretched too, its coordinates
  * scaled back about the middle column (span_extend), so that it shows the whole copy at its own scale: the copy holds
- * the wider picture. A draw of the console's width whose pictures are plain at its edges gets bands of its edge columns
- * beyond them (gfx_gl_span, gfx_draw.c edge_draw). A mesh of the console's width (more than 8 vertices) whose pictures
+ * the wider picture. So is one whose pictures repeat both ways and show one whole repeat across it at least (a pattern
+ * that scrolls over the screen: Bleigock's bile in battle): what the wider picture adds is more of the same pattern.
+ * A draw of the console's width whose pictures are plain at its edges gets bands of its edge columns beyond them
+ * (gfx_gl_span, gfx_draw.c edge_draw); one that goes on a little past the console's width (GfxSpan.beyond: the
+ * spyglass's mask) is drawn whole, with the picture's scissor, and its bands start from its own edges. A mesh of the console's width (more than 8 vertices) whose pictures
  * all repeat both ways is stretched across: the sky map's haze, a grid of triangles over the screen. The other flat draws keep the console's scissor, the 4:3 middle: menus
  * park their panels and icons just outside the console's picture, where the wider one would show them. */
 static volatile int picture_width_wanted = 400;
@@ -270,6 +273,20 @@ static GfxSpan span;                /* gfx_gl_span: the draw's coordinates squar
 static int span_units;              /* the span changed: the units' coordinates are made again (find_units) */
 static int span_extend;             /* find_units: the draw shows more of its pictures at their scale (see above) */
 static int span_edges;              /* gfx_gl_span: the draw's pictures are plain at the console's edges (see below) */
+static int span_whole;              /* gfx_gl_span: such a draw goes on past the console's width: drawn whole */
+/* The log names the first few pictures each rule above takes (a texture once, sixteen in all). */
+static void span_note(const char *what, uint32_t address)
+{
+    static uint32_t named[16];
+    static unsigned count;
+    unsigned i;
+    for (i = 0; i < count; i++)
+        if (named[i] == address) return;
+    if (count == 16) return;
+    named[count++] = address;
+    port_log("PICA: %s %08lX at retrace %lu", what, (unsigned long)address, (unsigned long)gfx_frame_made_at());
+}
+
 int gfx_pica_spans;                 /* gfx.h: span_stretch is not 1, gfx_draw.c asks about each flat draw */
 float gfx_pica_span_reach = 320.0f; /* gfx.h: the console's pixels from the middle column to the picture's edge */
 static int scissor_side;            /* the columns left out for the draws now: picture_side, or FRAME_LEFT (flat ones) */
@@ -619,7 +636,7 @@ static int edges_plain(const GfxTexture *t, const GfxSpan *s, unsigned k)
 {
     static EdgeAnswer kept[EDGE_KEPT];
     static unsigned next;
-    float w = (float)t->width, h = (float)t->height, step = (s->s_right[k] - s->s_left[k]) * w / 639.0f;
+    float w = (float)t->width, h = (float)t->height, step = (s->s_right[k] - s->s_left[k]) * w / (s->x_right - s->x_left);
     float top_t = s->t_top[k] < s->t_bottom[k] ? s->t_top[k] : s->t_bottom[k];
     float bottom_t = s->t_top[k] < s->t_bottom[k] ? s->t_bottom[k] : s->t_top[k];
     EdgeAnswer a;
@@ -763,6 +780,8 @@ int gfx_gl_span(const GfxSpan *given)
     }
     edges = with_textures && plain_edges(s);
     if (edges != span_edges) span_edges = edges, gfx.state_changed = 1;
+    if ((edges && s->beyond) != span_whole) span_whole = edges && s->beyond, gfx.state_changed = 1;
+    if (span_whole) span_note("a draw past the console's width drawn whole, its pictures plain at its edges: draw", 0);
     if (s->kind == span_draw &&
         (!s->kind || (s->square == span.square && s->mesh == span.mesh &&
                       !memcmp(s->s_middle, span.s_middle, sizeof span.s_middle))))
@@ -2394,13 +2413,33 @@ static void span_compose(Unit *n, float k, float s)
     }
 }
 
+/* Whether a unit's picture (not a copy of the frame) repeats both ways, as the GPU's does too (no padding to a power of
+ * two), and a rectangle of the console's width with its coordinates square to the screen (span) shows one whole repeat
+ * of it across at least: then more of it on either side is more of the same pattern (Bleigock's bile: a 32x32 texture
+ * scrolled across the screen). A part of an atlas (the menus' noise: 64 texels of 1024) is not stretched so. */
+int gfx_pica_span_more(void)
+{
+    static int on = -1;
+    if (on < 0) on = port_setting_number("SOAL_SPAN_MORE", 1) != 0;
+    return on;
+}
+
+static int repeat_shown(const Unit *n, const GfxBinding *binding, const PicaTexture *p)
+{
+    float across;
+    if (!gfx_pica_span_more() || !span.rect || span.beyond || !binding->wrap_s || !binding->wrap_t) return 0;
+    if (p->width != binding->texture->width || p->height != binding->texture->height) return 0;
+    across = (span.s_right[n->coord] - span.s_left[n->coord]) * 640.0f / (span.x_right - span.x_left) * n->st[0][0];
+    return across >= 0.999f || across <= -0.999f;
+}
+
 /* The textures the stages read, on up to three units, in the order the stages first read them. */
 static void find_units(const GfxState *state, UnitBinding bound[UNITS])
 {
     const ScreenCopy *copy;
     const float *scale;
     unsigned i;
-    int u, copies = 0, pictures = 0;
+    int u, extended = 0, pictures = 0;
     uint8_t extend[UNITS];
 
     unit_count = 0;
@@ -2462,13 +2501,20 @@ static void find_units(const GfxState *state, UnitBinding bound[UNITS])
             units_flat = 0;
             pictures++;
             if (copy || !binding->wrap_s || !binding->wrap_t) units_repeat = 0;
-            if (copy && (span.square >> (stage->tex_coord & 7) & 1)) extend[unit_count] = 1, copies++;
+            if (span.square >> (stage->tex_coord & 7) & 1) {
+                if (copy) extend[unit_count] = 1, extended++;
+                else if (repeat_shown(&units[unit_count], binding, p)) {
+                    extend[unit_count] = 1, extended++;
+                    span_note("a pattern stretched across the picture: texture", binding->texture->address);
+                }
+            }
         }
         unit_coords |= 1u << units[unit_count].coord;
         unit_count++;
     }
-    /* A draw of the console's width whose pictures are all copies of the frame (the copy holds the wider picture). */
-    span_extend = span_draw == 1 && pictures && copies == pictures;
+    /* A draw of the console's width whose pictures are all copies of the frame (the copy holds the wider picture) or
+     * patterns shown whole across it (repeat_shown). */
+    span_extend = span_draw == 1 && pictures && extended == pictures;
     for (u = 0; span_extend && u < unit_count; u++) {
         if (extend[u]) span_compose(&units[u], span_stretch, span.s_middle[units[u].coord]);
     }
@@ -3018,7 +3064,8 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
     set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]),
                    gfx_float(viewport[3]) - (float)state->offset_x + shift, gfx_float(viewport[4]) - (float)state->offset_y,
                    gfx_float(viewport[2]), gfx_float(viewport[5]), stretch);
-    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !anchored && !sides_on
+    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !span_whole &&
+                        !anchored && !sides_on
                     ? FRAME_LEFT
                     : picture_side);
     set_transform();

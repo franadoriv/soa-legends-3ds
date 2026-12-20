@@ -38,6 +38,16 @@ extern void fn_802911CC(mapMinimapTexturedRect *, f32);
 extern void fn_80291424(void);
 extern void drawStatePop(void *);
 
+#ifdef PORT_GUEST
+/* The port shows the minimap on the 3DS's bottom screen instead (port/host/bottom_minimap.c): the game tells it what
+ * it would draw and draws nothing of it on the top screen. */
+extern s32 port_minimap_below(void);
+extern void port_minimap_shown(mapMinimapWork *work, f32 arrowX, f32 arrowY, s32 arrowAngle, f32 markerX, f32 markerY);
+extern void port_minimap_held(void);
+extern void port_minimap_dot(f32 x, f32 y, u32 color);
+static void minimapArrowPlace(mapMinimapWork *work, f32 *outX, f32 *outY, s32 *outAngle);
+#endif
+
 const char mapMinimapRegistryFullMessage[] = "kmap is too many !!";
 const char mapMinimapRegistryMissingMessage[] = "kmap is not found !!";
 const char mapMinimapSelectionErrorMessage[] = "Chgkmap Error %d";
@@ -177,21 +187,42 @@ void kmap(UnkTask *task)
         if (lbl_80347450 != 0 && !(lbl_80310B3C[0x22] & 0x40) && msgWindowIsActive() != 1 &&
             mapMinimapSelection.mapId == work->objectId) {
             f32 layer;
+#ifdef PORT_GUEST
+            s32 below = port_minimap_below();
+#else
+            const s32 below = 0;
+#endif
             for (layer = 0.0f; layer < 2.0f; layer += 1.0f) {
                 if (layer == 1.0f && work->sourcePixels != 0 && work->revealedPixels != 0 && mapRevealMinimapNearPlayer(work) == 1)
                     upload_map(work);
-                if (lbl_803473A4 == 0) mapDrawMinimapLayer(work, (s32)layer, layer / 100.0f);
+                if (lbl_803473A4 == 0 && !below) mapDrawMinimapLayer(work, (s32)layer, layer / 100.0f);
             }
             mapMinimapActiveTask = task;
             if (lbl_803473A4 == 0) {
                 f32 x, y;
-                mapDrawMinimapPlayerArrow(work, 0.02f);
+                if (!below) mapDrawMinimapPlayerArrow(work, 0.02f);
                 mapProjectWorldToMapPos(parameter(work, 13), mapMinimapActiveTask->unk24, &x, &y,
                     mapMinimapMarker.position.x, mapMinimapMarker.position.y, mapMinimapMarker.position.z);
+#ifdef PORT_GUEST
+                if (below) {
+                    f32 arrowX, arrowY;
+                    s32 arrowAngle;
+                    minimapArrowPlace(work, &arrowX, &arrowY, &arrowAngle);
+                    port_minimap_shown(work, arrowX, arrowY, arrowAngle, x, y);
+                } else
+#endif
                 drawSolidColorRect2D(mapMinimapMarkerColor, (s32)(x - 2.0f), (s32)(y - 2.0f),
                     (s32)(2.0f + x), (s32)(2.0f + y), 0.55f);
             }
-        } else if (mapMinimapActiveTask == task) mapMinimapActiveTask = 0;
+        } else {
+#ifdef PORT_GUEST
+            /* while a dialogue or an event hides the map, the bottom screen keeps it */
+            if (lbl_80347450 != 0 && mapMinimapSelection.mapId == work->objectId && lbl_803473A4 == 0 &&
+                port_minimap_below())
+                port_minimap_held();
+#endif
+            if (mapMinimapActiveTask == task) mapMinimapActiveTask = 0;
+        }
         break;
     case 255:
         if (work->resource->textures != 0) texListRelease(work->resource->textures, 0);
@@ -257,6 +288,10 @@ void kmodel(UnkTask *task)
                 actorDrawMotion(work);
                 mapProjectWorldToMapPos(parameter(work, 13), mapMinimapActiveTask->unk24, &x, &y,
                     work->position.x, work->position.y, work->position.z);
+#ifdef PORT_GUEST
+                if (port_minimap_below()) port_minimap_dot(x, y, ((u32)(255.0f * work->trailAlpha) << 24) | 0xFFFFFF);
+                else
+#endif
                 drawSolidColorRect2D(((u32)(255.0f * work->trailAlpha) << 24) | 0xFFFFFF,
                     (s32)(x - 2.0f), (s32)(y - 2.0f), (s32)(2.0f + x), (s32)(2.0f + y), 0.55f);
             }
@@ -303,6 +338,27 @@ void mapDrawMinimapPlayerArrow(mapMinimapWork *work, f32 depth)
     draw.scaleX = 1.0f; draw.scaleY = 1.0f; draw.x = x; draw.y = y;
     spriteDrawTile(&draw, 0, 0x21, priorityToDepth(-1.0799999f + depth));
 }
+
+#ifdef PORT_GUEST
+/* mapDrawMinimapPlayerArrow's place and angle, the same arithmetic, for the port's bottom screen. */
+static void minimapArrowPlace(mapMinimapWork *work, f32 *outX, f32 *outY, s32 *outAngle)
+{
+    mapMinimapMatrix matrix;
+    mapMinimapVector rotated, local;
+    f32 centerX, centerY;
+    s32 angle;
+    PROJECT_POSITION(work, local, rotated, matrix, centerX, centerY);
+    *outX = rotated.x + centerX; *outY = rotated.z + centerY;
+    angle = 0x8000 - (u16)lbl_80347450->yaw;
+    angle -= (s32)(182.04445f * (f32)parameter(work, 14));
+    angle &= 0xFFFF;
+    if (parameter(work, 13) == 1) angle = angle < 0x8000 ? 0x4000 : -0x4000;
+    else if (parameter(work, 13) == 2) angle = angle >= 0x4000 && angle <= 0xC000 ? 0x4000 : -0x4000;
+    else if (parameter(work, 13) == 3) angle = angle < 0x8000 ? -0x4000 : 0x4000;
+    else if (parameter(work, 13) == 4) angle = angle >= 0x4000 && angle <= 0xC000 ? -0x4000 : 0x4000;
+    *outAngle = angle;
+}
+#endif
 
 const f32 mapMinimapLayerExtent[2] = {128.0f, 0.0f};
 void mapDrawMinimapLayer(mapMinimapWork *work, s32 layer, f32 depth)

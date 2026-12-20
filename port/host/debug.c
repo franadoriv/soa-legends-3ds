@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "port_host.h"
+#include "gfx.h"
 
 /* Words of the game's memory in this build (GEAE8P), by the symbols that name them. */
 #define MAIN_MODE 0x803475CCu    /* lbl_803475CC: the main loop's mode; 6 is the field (main.c) */
@@ -264,6 +265,39 @@ static void sky_warp(const char *place)
     port_log("retrace %u: to the sky map at %.0f, %.0f, %.0f (SOAL_SKY_WARP)", port_frame, x, y, z);
 }
 
+/* SOAL_EVENT=LABEL@RETRACE starts a function of the scene's script by its label (an event, a cutscene) from that
+ * retrace, once the field runs (state 8): the main script's cursor is moved to it, as scptStartEventByName
+ * (scpt_overlay_event.c) does for the game's own events. The labels are the script's (scptRuntimeState.labels: each
+ * an offset into the bytecode and a name of 16 bytes). A testing aid, to reach a scene's cutscenes without playing up
+ * to them; nothing of the story they expect is set up. */
+static void start_event(const char *spec)
+{
+    static int done;
+    char name[17];
+    const char *at_text = strchr(spec, '@');
+    size_t length = at_text ? (size_t)(at_text - spec) : strlen(spec);
+    uint32_t labels, count, i;
+
+    if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    if (at_text && (long)port_frame < strtol(at_text + 1, NULL, 10)) return;
+    done = 1;
+    if (length == 0 || length > 16) {
+        port_log("SOAL_EVENT=%s is not LABEL[@RETRACE]", spec);
+        return;
+    }
+    memcpy(name, spec, length);
+    name[length] = 0;
+    labels = word(SCRIPT_STATE + 0x820), count = word(SCRIPT_STATE + 0x824);
+    for (i = 0; i < count && i < 4096; i++) {
+        const uint8_t *entry = port_ram(labels + i * 20, 20);
+        if (!entry || strncmp((const char *)entry + 4, name, 16) != 0) continue;
+        put_be32(port_ram(SCRIPT_STATE + 4, 4), word(SCRIPT_STATE) + (be32(entry) & ~3u));
+        port_log("retrace %u: the script goes to %s, offset %u (SOAL_EVENT)", port_frame, name, be32(entry) & ~3u);
+        return;
+    }
+    port_log("retrace %u: SOAL_EVENT: the script has no label %s (%u labels)", port_frame, name, count);
+}
+
 /* SOAL_NO_ENCOUNTERS=1: battleUpdateFieldEncounter (battle_encounter.c) starts no random encounter, so a test can fly the
  * sky map or walk a dungeon as long as it wants. A testing aid. */
 int port_no_encounters(void)
@@ -428,11 +462,67 @@ static void heap_log(uint32_t every)
     }
 }
 
+
+/* SOAL_MINIMAP_LOG=N (a measuring aid): every N retraces, the field's minimap the game draws (minimap.c kmap): its
+ * parameters, its textures' Ninja records and the player's place. */
+static void minimap_log(uint32_t every)
+{
+    uint32_t task = word(0x80346DBC), work, resource, params, list, entries, count, i, k;
+    if (port_frame % every || !task) return;
+    work = word(task + 0x24);
+    resource = word(work + 0x1C8);
+    params = word(resource + 0x10);
+    list = word(resource + 0x20);
+    entries = word(list), count = word(list + 4);
+    port_log("minimap at %u: task %08X work %08X object %u toggle %u params %u:", port_frame, task, work,
+             be16(GUEST_PTR(work + 0x17A)), word(0x803473A4), word(params));
+    for (k = 0; k < word(params) && k < 16; k++) port_log("  param %u = %d", k, (int)word(params + 4 + 4 * k));
+    for (i = 0; i < count && i < 4; i++) {
+        uint32_t texaddr = word(entries + 12 * i + 8), storage = texaddr ? word(texaddr + 0xC) : 0;
+        port_log("  texture %u: name %08X attr %08X texaddr %08X storage %08X", i, word(entries + 12 * i),
+                 word(entries + 12 * i + 4), texaddr, storage);
+        if (storage)
+            for (k = 0; k < 12; k++) port_log("    +%02X %08X", 4 * k, word(storage + 4 * k));
+    }
+    uint32_t actor = word(0x80347450);
+    if (actor) {
+        float x, y, z;
+        uint32_t b;
+        b = word(actor + 0x38), memcpy(&x, &b, 4);
+        b = word(actor + 0x3C), memcpy(&y, &b, 4);
+        b = word(actor + 0x40), memcpy(&z, &b, 4);
+        port_log("  player %.1f %.1f %.1f yaw %08X; revealed %08X source %08X marker colour %08X set %u", x, y, z,
+                 word(actor + 0x48), word(work + 0x260), word(work + 0x264), word(0x80346DB4), word(0x80346DB8));
+        {
+            uint32_t t1 = word(word(word(entries + 20) + 0xC) + 0x20), rv = word(work + 0x260), sc = word(work + 0x264);
+            const uint8_t *a = port_ram(t1, 0x8000), *b = rv ? port_ram(rv, 0x8000) : NULL, *c = sc ? port_ram(sc, 0x8000) : NULL;
+            port_log("  texture 1's pixels %s the revealed ones, %s the source", a && b && !memcmp(a, b, 0x8000) ? "equal" : "differ from",
+                     a && c && !memcmp(a, c, 0x8000) ? "equal" : "differ from");
+            for (unsigned layer = 0; layer < 2; layer++) {
+                static uint32_t px[128 * 128], seen[8], counts[8];
+                unsigned n = 0, p, q;
+                GfxTexture t;
+                memset(&t, 0, sizeof t);
+                t.width = t.height = 128, t.format = 5, t.pixels = px;
+                t.address = word(word(word(entries + 12 * layer + 8) + 0xC) + 0x20);
+                if (!port_ram(t.address, 0x8000)) continue;
+                gfx_decode_texture(&t, port_ram(t.address, 0x8000));
+                for (p = 0; p < 128 * 128; p++) {
+                    for (q = 0; q < n && seen[q] != px[p]; q++) {}
+                    if (q == n && n < 8) seen[n] = px[p], counts[n++] = 0;
+                    if (q < n) counts[q]++;
+                }
+                for (q = 0; q < n; q++) port_log("  layer %u: %08X (ABGR) x %u", layer, seen[q], counts[q]);
+            }
+        }
+    }
+}
+
 void port_debug_frame(void)
 {
     static int select = -1, rand_trace, mld_trace, command_trace;
-    static long heap_every;
-    static const char *scene, *watched, *warp;
+    static long heap_every, minimap_every;
+    static const char *scene, *watched, *warp, *event;
 
     if (select < 0) rand_trace = port_trace("rand"), mld_trace = port_trace("mld"), command_trace = port_trace("commands"), watched = port_setting("SOAL_WATCH", NULL);
     if (rand_trace) trace_rand();
@@ -443,11 +533,15 @@ void port_debug_frame(void)
         select = port_setting_number("SOAL_SCENE_SELECT", 0) != 0;
         scene = port_setting("SOAL_SCENE", NULL);
         warp = port_setting("SOAL_SKY_WARP", NULL);
+        event = port_setting("SOAL_EVENT", NULL);
         heap_every = port_setting_number("SOAL_HEAP_LOG", 0);
+        minimap_every = port_setting_number("SOAL_MINIMAP_LOG", 0);
         port_fast = scene != NULL;
     }
     if (scene) start_scene(scene);
     if (select) scene_select();
     if (warp) sky_warp(warp);
+    if (event) start_event(event);
     if (heap_every > 0) heap_log((uint32_t)heap_every);
+    if (minimap_every > 0) minimap_log((uint32_t)minimap_every);
 }

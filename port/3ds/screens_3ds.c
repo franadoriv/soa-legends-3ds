@@ -112,6 +112,9 @@ static int update_bottom(uint8_t *buffer, const uint8_t *picture)
     return end != 0;
 }
 
+static uint8_t *bottom_front; /* the buffer last shown */
+const uint8_t *port_3ds_bottom_front(void) { return __atomic_load_n(&bottom_front, __ATOMIC_ACQUIRE); }
+
 static void present_bottom(const uint8_t *picture)
 {
     u16 columns, rows;
@@ -121,8 +124,10 @@ static void present_bottom(const uint8_t *picture)
         svcSleepThread(500000);
     }
     u8 *buffer = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &columns, &rows);
-    if (buffer && columns == COLUMN && rows == 320 && update_bottom(buffer, picture))
+    if (buffer && columns == COLUMN && rows == 320 && update_bottom(buffer, picture)) {
         gfxScreenSwapBuffers(GFX_BOTTOM, false);
+        __atomic_store_n(&bottom_front, buffer, __ATOMIC_RELEASE);
+    }
 }
 
 void port_3ds_bottom_show(void)
@@ -218,6 +223,7 @@ void port_3ds_text_screen(void)
 {
     if (text_screen) return;
     text_screen = 1;
+    __atomic_store_n(&bottom_front, NULL, __ATOMIC_RELEASE);
     gfxSetDoubleBuffering(GFX_BOTTOM, false);
     consoleInit(GFX_BOTTOM, NULL);
 }

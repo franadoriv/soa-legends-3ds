@@ -207,6 +207,12 @@ typedef struct GfxSpan {
     int rect;
     float y_top, y_bottom;
     float s_left[8], s_right[8], t_top[8], t_bottom[8];
+    /* The rectangle goes on past the console's width on a side, but not past the wider picture's edges (the spyglass's
+     * mask, from -32 to 672): s_left and s_right are then at its own first and last columns on that side, where
+     * edge_draw's bands start, and its pictures are tested for plain edges there. x_left and x_right: the columns s_left
+     * and s_right are at, in the console's pixels (0.5 and 639.5 but for that). */
+    int beyond;
+    float x_left, x_right;
     /* A mesh: more than 8 vertices (a layer of haze made of a grid of triangles); only kind is known of it, not square
      * or rect. */
     int mesh;
@@ -228,6 +234,9 @@ extern int gfx_pica_spans;
 extern float gfx_pica_span_reach;
 int gfx_gl_span(const GfxSpan *span);
 void gfx_gl_span_edges(int on);
+/* SOAL_SPAN_MORE (default 1; 0 for comparisons): patterns shown whole across the console's width stretched at their
+ * scale, and draws a little wider than the console's drawn whole (GfxSpan.beyond). */
+int gfx_pica_span_more(void);
 #endif
 
 unsigned gfx_vertex_size(unsigned format);

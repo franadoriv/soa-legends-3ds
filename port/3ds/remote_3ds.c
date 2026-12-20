@@ -311,6 +311,9 @@ static void shot(int client, const char *which, const char *at)
     static const int bytes[] = {4, 3, 2, 2, 2};
     u16 width = 0, height = 0;
     u8 *buffer = gfxGetFramebuffer(screen, GFX_LEFT, &width, &height);
+    /* the bottom screen's buffer shown, not the one its worker writes next */
+    if (screen == GFX_BOTTOM && port_3ds_bottom_front())
+        buffer = (u8 *)port_3ds_bottom_front();
     size_t size = (size_t)width * height * bytes[format < 5 ? format : 1];
     char header[96];
     u8 *copy;

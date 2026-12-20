@@ -935,7 +935,7 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
     int kind, mesh = count > 8; /* a mesh: only its extent across is found (see GfxSpan) */
     Raw raw;
 
-    if (out) out->kind = 0, out->mesh = 0;
+    if (out) out->kind = 0, out->mesh = 0, out->rect = 0, out->beyond = 0;
     if (!(p[6] & 1) || count < 3 || count > SPAN_MESH_MOST || primitive > 4 || layout->pos != DIRECT) return 0;
     if (layout->nrm > DIRECT || layout->col[0] > DIRECT || layout->col[1] > DIRECT) return 0;
     for (i = 0; i < 8; i++) {
@@ -979,8 +979,18 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
         /* the rows of the console's picture the draw covers, their middles */
         float first = (ys[top] > 0.0f ? ys[top] : 0.0f) + 0.5f, last = (ys[bottom] < 480.0f ? ys[bottom] : 480.0f) - 0.5f;
         unsigned corners = 0;
-        out->kind = kind, out->square = 0;
+        float left = 0.5f, right = 639.5f; /* the columns the edges are taken at */
+        out->kind = kind, out->square = 0, out->beyond = 0;
         out->y_top = ys[top], out->y_bottom = ys[bottom];
+#ifdef __3DS__
+        if (kind == 1 && gfx_pica_span_more() && (low < -1.0f || high > 641.0f) && low >= 319.0f - gfx_pica_span_reach &&
+            high <= 321.0f + gfx_pica_span_reach) {
+            out->beyond = 1;
+            if (low < 0.0f) left = low + 0.5f;
+            if (high > 640.0f) right = high - 0.5f;
+        }
+#endif
+        out->x_left = left, out->x_right = right;
         /* a rectangle: four vertices, each at one of its four corners (a quad, or a strip or fan of the four) */
         for (i = 0; count == 4 && primitive != 2 && i < count; i++) {
             int right = fabsf(xs[i] - high) <= 0.5f, below = fabsf(ys[i] - ys[bottom]) <= 0.5f;
@@ -1013,8 +1023,8 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
             if (!square) continue;
             out->square |= 1u << k;
             out->s_middle[k] = st[lo][k][0] + ds * (320.0f - xs[lo]);
-            out->s_left[k] = st[lo][k][0] + ds * (0.5f - xs[lo]);
-            out->s_right[k] = st[lo][k][0] + ds * (639.5f - xs[lo]);
+            out->s_left[k] = st[lo][k][0] + ds * (left - xs[lo]);
+            out->s_right[k] = st[lo][k][0] + ds * (right - xs[lo]);
             out->t_top[k] = st[top][k][1] + dt * (first - ys[top]);
             out->t_bottom[k] = st[top][k][1] + dt * (last - ys[top]);
         }
@@ -1216,10 +1226,11 @@ static void edge_draw(unsigned primitive, const GfxVertex *v, const Span *span)
         if (x < low) low = x;
         if (x > high) high = x;
     }
-    /* a band on each side, from the column where the draw ends within the console's out to the picture's edge, made
-     * of each triangle's values on that column (so the colours follow the draw's own down the column) */
+    /* a band on each side, from the column where the draw ends within the console's (or its own end, when it goes on
+     * past the console's width: span->beyond) out to the picture's edge, made of each triangle's values on that column
+     * (so the colours follow the draw's own down the column) */
     for (side = 0; side < 2; side++) {
-        float at = side ? (high < 640.0f ? high : 640.0f) : (low > 0.0f ? low : 0.0f);
+        float at = side ? (high < 640.0f || span->beyond ? high : 640.0f) : (low > 0.0f || span->beyond ? low : 0.0f);
         float far = side ? 320.0f + gfx_pica_span_reach + 2.0f : 320.0f - gfx_pica_span_reach - 2.0f;
         for (i = 0; i < 2; i++) {
             const GfxVertex *corner[3] = {&v[t[i][0]], &v[t[i][1]], &v[t[i][2]]};
