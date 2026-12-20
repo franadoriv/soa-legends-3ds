@@ -656,17 +656,34 @@ static Result loader_request(Handle loader, u32 header, const void *data, u32 si
     return R_SUCCEEDED(result) ? (Result)command[1] : result;
 }
 
+/* The settings given after a restart's program, one a line in RESTART_SETTINGS (sys_3ds.c reads them once, after
+ * the RomFS's). Gives how many. */
+static int write_restart_settings(const char *arguments)
+{
+    char copy[512], *word, *save = NULL;
+    FILE *settings;
+    int count = 0;
+
+    remove(RESTART_SETTINGS);
+    snprintf(copy, sizeof copy, "%s", arguments ? arguments : "");
+    settings = fopen(RESTART_SETTINGS, "w");
+    for (word = strtok_r(copy, " ", &save); word; word = strtok_r(NULL, " ", &save)) {
+        if (settings) fprintf(settings, "%s\n", word);
+        count++;
+    }
+    if (settings) fclose(settings);
+    return count;
+}
+
 /* The loader's next program: the one put last, or this one's file again, with the settings given after
- * its name, written to RESTART_SETTINGS (sys_3ds.c reads them after the RomFS's). */
+ * its name (write_restart_settings). */
 static int set_next_program(const char *arguments, char *answer, size_t size)
 {
     const char *path = next_path[0] ? next_path : self_path, *loader_path;
     Handle loader;
     u32 *argc = (u32 *)restart_arguments;
-    char copy[512], *word, *save = NULL;
     struct stat info;
-    FILE *settings;
-    int count = 0;
+    int count;
     Result result;
 
     if (!path[0] || stat(path, &info) != 0) {
@@ -677,14 +694,7 @@ static int set_next_program(const char *arguments, char *answer, size_t size)
     memset(restart_arguments, 0, sizeof restart_arguments);
     *argc = 1;
     snprintf(restart_arguments + 4, sizeof restart_arguments - 4, "%s", path); /* argv[0]: libctru opens the RomFS from it */
-    remove(RESTART_SETTINGS);
-    snprintf(copy, sizeof copy, "%s", arguments ? arguments : "");
-    settings = fopen(RESTART_SETTINGS, "w");
-    for (word = strtok_r(copy, " ", &save); word; word = strtok_r(NULL, " ", &save)) {
-        if (settings) fprintf(settings, "%s\n", word);
-        count++;
-    }
-    if (settings) fclose(settings);
+    count = write_restart_settings(arguments);
     result = svcConnectToPort(&loader, "hb:ldr");
     if (R_FAILED(result)) {
         snprintf(answer, size, "error: the loader's port hb:ldr cannot be reached (%08lX)\n", (unsigned long)result);
@@ -799,7 +809,16 @@ static void serve_one(int client)
         if (!bytes) send_text(client, "error: put BYTES [sdmc:/PATH]\n");
         else put(client, strtoul(bytes, NULL, 10), strtok_r(NULL, " ", &save));
     } else if (strcmp(command, "restart") == 0) {
-        if (set_next_program(rest, answer, sizeof answer)) restart_wanted = 1;
+        if (!envIsHomebrew()) {
+            /* an installed title (a CIA built with SOAL_REMOTE=1): the system's jump to this same title, as
+             * port_3ds_restart_self, with the settings given */
+            int count = write_restart_settings(rest);
+            aptSetChainloaderToSelf();
+            restart_wanted = 1;
+            snprintf(answer, sizeof answer, "ok: restarting the installed title with %d setting(s)\n", count);
+        } else if (set_next_program(rest, answer, sizeof answer)) {
+            restart_wanted = 1;
+        }
         send_text(client, answer);
     } else {
         send_text(client, "error: shot, press, status, retrace, log, get, list, put, restart\n");

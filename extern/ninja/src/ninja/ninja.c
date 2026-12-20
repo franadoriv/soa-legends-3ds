@@ -4220,6 +4220,41 @@ void fn_80296F28(void) {
     lbl_80347F70 = 5;
 }
 
+#ifdef PORT_GUEST
+/* drawSubmitPendingRequest, only the static drawers with the same sphere test on both passes.
+ * The first pass would record fog and possibly lights and depth state into a discarded list.
+ * GX restores its context. Keep Ninja's own changes and the second pass's light loads. */
+s32 port_sky_empty_request(u32 op, u32 flags, void* object) {
+    extern s32 port_sky_hidden(void*, u32, f32*, s32, f32*, f32*, f32*);
+    extern void lightSetupTwoPointLights(void);
+    extern s32 lbl_80347884;
+    extern void GXFlush(void);
+    if (op == 0x10) {
+        if (flags != 0x485001) return 0;
+    } else {
+        if ((op != 2 && op != 0x20) || (flags != 0x5000 && flags != 0x3000)) return 0;
+        if (!(_nj_control_3d_flag_ & 0x100)) return 0;
+        if (op == 0x20 && (lbl_80347FD0 || (((NjObj*)object)->evalflags & 0x4000))) return 0;
+    }
+    if (!port_sky_hidden(object, op, lbl_80347EB4, lbl_80347EAC - lbl_80347EA8,
+                         lbl_80347EA4 ? lbl_80345828 : lbl_80345850, lbl_80345850, lbl_80345878)) return 0;
+    GXFlush();
+    lbl_80347FB4 = 0;
+    if (flags & 0x4000) {
+        lbl_803457A8.h00 = 1;
+        lbl_803457A8.h02 = 3;
+        lbl_803457A8.h04 = 1;
+    }
+    if (op == 0x20) lbl_80344DE0.dirty = 1;
+    if (op == 0x10) {
+        lightSetupTwoPointLights();
+        lbl_80347884 = 1;
+        fn_80296F28();
+    }
+    return 1;
+}
+#endif
+
 void fn_80296F48(void) {
     lbl_80347F08 = OSGetTick();
 }

@@ -1354,6 +1354,37 @@ static int copy_outside_of(const Layout *layout, unsigned count, const uint8_t *
 }
 #endif
 
+#ifdef __3DS__
+/* drawTriStripsFixedNormal, with the UV pairs already collected by the framer. Only the first
+ * generator is active and reads UV0. Keep transform's exact lighting and projection arithmetic. */
+static int fixed_lit_strip(unsigned count, const uint8_t *p, const uint8_t *uv)
+{
+    static GfxVertex strip[64];
+    static int enabled = -1;
+    Raw raw;
+    unsigned i, k;
+
+    if (enabled < 0) enabled = port_setting_number("SOAL_PICA_LIT_STRIPS", 1) != 0;
+    if (!enabled || count < 3 || count > 64 || !uv || gfx.vcd_lo != 0x2A00 || gfx.vcd_hi != 3 ||
+        gfx.vat_a[7] != 0x50F77009 || lit.generators != 1 || gfx.xf_register[0x40] != 0x280 ||
+        port_trace("draw") || port_trace("vertex") || port_trace("caller") || port_trace("anchor")) return 0;
+    raw.matrix[0] = gfx.matrix_index_a & 63;
+    raw.matrix[1] = gfx.matrix_index_a >> 6 & 63;
+    for (k = 0; k < 4; k++) raw.col[1][k] = 255.0f;
+    for (i = 0; i < count; i++, p += 30, uv += 4) {
+        for (k = 0; k < 3; k++) {
+            raw.pos[k] = gfx_float(be32(p + 4 * k));
+            raw.nrm[k] = gfx_float(be32(p + 12 + 4 * k));
+        }
+        color(p + 24, 5, raw.col[0]);
+        raw.tex[0][0] = (int16_t)be16(uv) * (1.0f / 256);
+        raw.tex[0][1] = (int16_t)be16(uv + 2) * (1.0f / 256);
+        transform(&raw, &strip[i]);
+    }
+    return gfx_pica_lit_strip(strip, count);
+}
+#endif
+
 static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count,
                         const uint8_t *data)
 {
@@ -1445,6 +1476,11 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
         return;
     }
     prepare_lighting();
+    if (!gpu && gfx.gl && primitive == 3 && format == 7 && fixed_lit_strip(count, data, given)) {
+        given = NULL;
+        if (copy_outside) gfx_gl_copy_outside(0);
+        return;
+    }
 #else
     /* SOAL_PIXEL_CENSUS (gfx_raster.c): the draws of position, normal and colour direct with a coordinate by index
      * (Ninja's fn_802A52C4 and the strip sets made from it) counted apart. */

@@ -19,7 +19,7 @@
  * The picture: the console's 640x480 at the centre of an 800x480 target, the top screen's 400x240 twice
  * over; the display transfer halves it onto the top screen. Like the screen's own buffer the target is
  * turned a quarter, which citro3d's Mtx_OrthoTilt accounts for: the matrix the shader gets is that one,
- * composed with the console's viewport. Depth is the console's, 0 to 1 from 0 to 2^24, nearer smaller.
+ * composed with the console's viewport. Depth is GX depth divided by 2^24, complemented on the sky map.
  *
  * Settings: SOAL_PICA_TEX=0 draws without textures; SOAL_PICA_CULL=0 culls nothing, -1 culls the other
  * side (in case the winding is read the wrong way round); SOAL_PICA_FLIP=1 turns the picture upside down,
@@ -34,6 +34,7 @@
 
 #include "../host/gfx.h"
 #include "../host/ninja_native.h"
+#include "bottom_map.h"
 
 extern const uint8_t port_pica_shader[]; /* pica.v.pica, assembled by the build */
 extern const uint32_t port_pica_shader_size;
@@ -842,6 +843,14 @@ static void wait_frame_done(void)
     }
 }
 
+/* SOAL_PICA_SKY_DEPTH: the cliff and its translucent layer can be less than
+ * 128 GX depth units apart near 1, a single float24 step. Adding w to the GX
+ * clip z before dividing by w loses that separation on the PICA.
+ * Keep distant depths near zero instead. All draws sharing a depth buffer,
+ * including the HUD and GX clears, must agree on which end is near. */
+static int reverse_z, reverse_at, sky_depth;
+static int projection_flip = -1;
+
 static void begin_frame(void)
 {
     if (in_frame) return;
@@ -856,7 +865,13 @@ static void begin_frame(void)
     shot_take();
     copy_check();
     free_retired_textures();
-    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, 0x00FFFFFF);
+    int reverse = sky_depth && port_sky_frame();
+    if (reverse != reverse_z) {
+        reverse_z = reverse;
+        projection_flip = -1;
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER, reverse_at, reverse_z);
+    }
+    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FF, reverse_z ? 0 : 0x00FFFFFF);
     C3D_FrameDrawOn(target);
     picture_begin();
     scissor_side = picture_side;
@@ -941,7 +956,6 @@ static float end_frame(void)
  * 2^24ths), then the tilted orthographic projection over the target (halved with SOAL_PICA_HALF). */
 static uint32_t projection_stamp;
 static float projection_input[8];
-static int projection_flip = -1;
 
 /* `stretch`: the console's columns spread across that many times the width of its 4:3 picture, about the middle. */
 static void set_projection(float sx, float sy, float ox, float oy, float sz, float oz, float stretch)
@@ -962,9 +976,16 @@ static void set_projection(float sx, float sy, float ox, float oy, float sz, flo
         m.r[i].y = row->y * sy * PIXEL_Y;
         m.r[i].w = row->x * (ox * kx + cx) + row->y * oy * PIXEL_Y + row->w;
     }
-    /* The PICA keeps 0 >= z >= -w and takes depth = -z / w (C3D_DepthMap below). */
-    m.r[2].z = -sz / DEPTH_UNITS;
-    m.r[2].w = -oz / DEPTH_UNITS;
+    /* The PICA keeps 0 >= z >= -w and takes depth = -z / w (C3D_DepthMap below), from 24-bit floats (16 bits of
+     * fraction): only depths near 0 keep the console's precision.
+     * For 1 - Z (the sky map's field), subtract w in the matrix so the viewport offset cancels before conversion to
+     * float24. The shader recovers the original z for fog only.
+     * For Z, the positions carry z + w, not the console's clip z (put_in; set_final_projection's rows likewise): a
+     * layer near the near plane has a clip z near -w, which as a 24-bit float lost all but 2^-17 of it, 128 of the
+     * console's depth units. The battle HUD's sprites lie that near and some 17 units apart: the PICA drew them at one
+     * depth, the last drawn on top (the command ring over the weapon's colour selector). Its own z + w keeps them. */
+    m.r[2].z = reverse_z ? sz / DEPTH_UNITS : -sz / DEPTH_UNITS;
+    m.r[2].w = reverse_z ? oz / DEPTH_UNITS - 1.0f : (sz - oz) / DEPTH_UNITS;
     m.r[3].w = 1.0f;
     if (grouped && projection_stamp && !memcmp(&projection, &m, sizeof m)) return;
     change_state();
@@ -3014,7 +3035,9 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
     if (state->color_write) mask |= GPU_WRITE_RED | GPU_WRITE_GREEN | GPU_WRITE_BLUE;
     if (state->alpha_write && state->frame_has_alpha) mask |= GPU_WRITE_ALPHA;
     if (state->depth_test && state->depth_write) mask |= GPU_WRITE_DEPTH;
-    depth = state->depth_test ? compare[state->depth_function & 7] : GPU_ALWAYS;
+    static const GPU_TESTFUNC reversed[8] = {GPU_NEVER, GPU_GREATER, GPU_EQUAL, GPU_GEQUAL,
+                                             GPU_LESS, GPU_NOTEQUAL, GPU_LEQUAL, GPU_ALWAYS};
+    depth = state->depth_test ? (reverse_z ? reversed : compare)[state->depth_function & 7] : GPU_ALWAYS;
     {   /* SOAL_PICA_FLAT_DEPTH=0 (a measuring aid): flat draws (an orthographic projection) pass the depth test */
         static int flat_depth = -1;
         if (flat_depth < 0) flat_depth = port_setting_number("SOAL_PICA_FLAT_DEPTH", 1) != 0;
@@ -3288,6 +3311,10 @@ static void set_final_projection(void)
         console.r[1].z = gfx_float(p[3]);
         console.r[3].z = -1.0f;
     }
+    if (!reverse_z) { /* z + w, as `projection` takes it (set_projection) */
+        console.r[2].z += console.r[3].z;
+        console.r[2].w += console.r[3].w;
+    }
     Mtx_Multiply(&out, &projection, &console);
     if (!grouped || !final_projection_stamp || memcmp(&final_projection, &out, sizeof out)) {
         change_state();
@@ -3311,6 +3338,12 @@ static void set_transform(void)
 
     gpu_ok = 0;
     if (!gpu_transform) return;
+    /* 2D (an orthographic projection): the CPU's. Its layers lie a ten-thousandth apart at a distance of 100 (the
+     * battle HUD's sprites at z 99.9998 and 99.9997 under a matrix that takes 100 away), a difference the shader's
+     * 24-bit floats round away from the positions before any matrix (one step at 100 is 2^-10): the command ring was
+     * drawn over the weapon's colour selector. Their few vertices cost little on the CPU, whose z + w keeps them apart
+     * (set_projection). */
+    if (gfx.xf_register[0x26] & 1) return;
     /* the alpha lit with other lights or functions than the colour: the CPU's */
     if (color_lit && alpha_lit && (color & 0x7FBC) != (alpha & 0x7FBC)) return;
     lighting_control = color_lit ? color : alpha_lit ? alpha : 0;
@@ -3811,6 +3844,7 @@ static void put_in(const GfxVertex *v, int slot)
         memcpy(out->normal, v->normal, sizeof v->normal);
         out->normal[3] = 1.0f;
     } else {
+        if (!reverse_z) out->position[2] = v->z + v->w; /* set_projection */
         out->position[3] = v->w;
         memset(out->normal, 0, sizeof out->normal);
         batch_cpu_colours = 1;
@@ -4207,6 +4241,28 @@ static void fast_indices(unsigned primitive, unsigned base, unsigned first, unsi
         }
     }
     index_used = (uint32_t)(out - indices);
+}
+
+/* Reuse each packed vertex in adjacent triangles, keeping the original draw order and array mode. */
+int gfx_pica_lit_strip(const GfxVertex *strip, unsigned count)
+{
+    unsigned i, made = 3 * (count - 2);
+    prepare_pica();
+    if (cull_all) return 1;
+    if (command_words() > COMMAND_LIMIT || !room_for(made)) return 0;
+    if (index_used != batch_index)
+        for (i = 0; i < made; i++) indices[index_used++] = (uint16_t)(vertex_used - window + i);
+    put(&strip[0]);
+    put(&strip[1]);
+    put(&strip[2]);
+    for (i = 3; i < count; i++) {
+        PicaVertex *v = vertices + vertex_used;
+        v[0] = v[(i & 1) ? -1 : -3];
+        v[1] = v[(i & 1) ? -2 : -1];
+        vertex_used += 2;
+        put(&strip[i]);
+    }
+    return 1;
 }
 
 static int draw_fast_timed(unsigned primitive, unsigned count, const GfxLayout *layout, const uint8_t *data,
@@ -5278,6 +5334,10 @@ int gfx_gl_start(void)
     shaderProgramSetVsh(&program, &shader->DVLE[0]);
     C3D_BindProgram(&program);
     projection_at = shaderInstanceGetUniformLocation(program.vertexShader, "projection");
+    reverse_at = shaderInstanceGetUniformLocation(program.vertexShader, "reversez");
+    sky_depth = reverse_at >= 0 && port_setting_number("SOAL_PICA_SKY_DEPTH", 1) != 0;
+    reverse_z = 0;
+    if (reverse_at >= 0) C3D_BoolUnifSet(GPU_VERTEX_SHADER, reverse_at, false);
     {
         static const char *const rows[3][2] = {{"m0", "n0"}, {"m1", "n1"}, {"m2", "n2"}};
         shaderInstance_s *vs = program.vertexShader;

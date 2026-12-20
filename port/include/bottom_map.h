@@ -32,6 +32,7 @@ typedef struct { uint32_t columns[320]; } BottomDamage;
 const BottomDamage *port_bottom_damage(void);
 const uint8_t *port_bottom_compose(const BottomMap *flight);
 #ifdef __3DS__
+int port_sky_frame(void);
 void port_bottom_suspend(void);
 void port_3ds_bottom_start(void);
 int port_3ds_bottom_stopping(void);

@@ -293,6 +293,18 @@ void drawTriStripsFixedNormal(s16 *stripCommands, Vertex *vertices, u32 stripDes
         else GXSetCullMode(2);
         submittedVertexCount += (u32)(s32)remainingVertices;
         GXSetArray(13, stripCommands + 1, 6);
+#ifdef PORT_GUEST
+        {
+            extern s16 *port_fixed_strip(s16 *, Vertex *, Vec *, u32, u32);
+            s16 *next = port_fixed_strip(stripCommands, vertices, fixedNormal, (u16)remainingVertices,
+                                         userHalfwordsPerVertex);
+            if (next) {
+                stripCommands = next;
+                --stripCount;
+                continue;
+            }
+        }
+#endif
         GXBegin(0x98, 7, (u16)remainingVertices);
         texCoordIndex = 0;
         do {

@@ -213,6 +213,8 @@ typedef struct GfxSpan {
 } GfxSpan;
 
 #ifdef __3DS__
+/* A triangle strip already transformed and lit on the CPU, in original vertex order. */
+int gfx_pica_lit_strip(const GfxVertex *vertices, unsigned count);
 /* Nonzero when the draw was consumed. Indexed data, if given, is in attribute order for each vertex. */
 extern int (*gfx_pica_draw)(unsigned primitive, unsigned count, const GfxLayout *layout, const uint8_t *data,
                             const uint8_t *indexed);

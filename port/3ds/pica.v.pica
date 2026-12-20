@@ -42,6 +42,7 @@
 .bool fogsq
 .bool fogexp
 .bool fogflip
+.bool reversez
 
 .constf k(0.0, 1.0, 0.003921569, 0.0000153787)  ; 0, 1, 1/255, 1/65025
 .constf k2(1e18, 255.0, 0.5, -8.0)
@@ -82,6 +83,10 @@
 	mul r1.xy, eye.xyyy, r1.xxxx
 	mov r1.zw, k.xxxx
 	add outpos, r0, r1
+	; The fog row always expects the original clip z. Only outpos uses reversed depth.
+	ifu reversez
+		add r0.z, -r0.zzzz, -r0.wwww
+	.end
 	; the fog's coordinate from the clip z (r2, kept to the end)
 	mul r2.xy, fog.xz, r0.zz
 	add r2.xy, fog.yw, r2.xy

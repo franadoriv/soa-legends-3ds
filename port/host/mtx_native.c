@@ -349,3 +349,118 @@ void port_mtx_node(void *matrix, const float *t, const int32_t *angles, int orde
     for (r = 0; r < 12; r += 4) m[r] = m[r] * s[0], m[r + 1] = m[r + 1] * s[1], m[r + 2] = m[r + 2] * s[2];
     save(matrix, m);
 }
+
+/* The queued and immediate passes of static scenery use the same model spheres and view. Test
+ * them once, in the order of fn_80288DE4 and fn_80288C68, before opening a display list. No
+ * persistent bounds: the field also streams new objects into the same addresses during flight. */
+typedef struct SkyClip {
+    float near_z, far_z, right, left, bottom, top, sx, sy;
+} SkyClip;
+
+static int sky_model_hidden(const uint8_t *model, const Matrix m, const SkyClip *c)
+{
+    float x = get(model, 2), y = get(model, 3), z = get(model, 4), radius = get(model, 5);
+    float px, py, pz, farthest;
+    if (!(radius > 0.0f)) return 0;
+    pz = -(m[8] * x + m[9] * y + m[10] * z + m[11]);
+    farthest = pz + radius;
+    if (farthest <= c->near_z || pz - radius > c->far_z) return 1;
+    px = m[0] * x + m[1] * y + m[2] * z + m[3];
+    if (c->sx * (px - radius) > c->right * farthest || c->sx * (px + radius) < c->left * farthest) return 1;
+    py = -(m[4] * x + m[5] * y + m[6] * z + m[7]);
+    return c->sy * (py - radius) > c->bottom * farthest || c->sy * (py + radius) < c->top * farthest;
+}
+
+static int sky_tree_hidden(const uint8_t *node, const Matrix parent, int room, const SkyClip *clip, int depth)
+{
+    const float rad = 9.58737801e-05f;
+    do {
+        uint32_t flags = be32(node);
+        const float *m = parent;
+        Matrix local;
+        int push = (flags & 7) != 7;
+        /* Ordinary NjObj links and Euler rotations only. Saved matrices, quaternions, special
+         * traversal flags, deep trees and a full matrix stack go through Ninja itself. */
+        if (flags & ~0x3fu || depth >= 8 || (push && room <= 0)) return 0;
+        if (push) {
+            int i;
+            memcpy(local, parent, sizeof local);
+            if (!(flags & 1)) {
+                float x = get(node, 2), y = get(node, 3), z = get(node, 4);
+                for (i = 0; i < 12; i += 4)
+                    local[i + 3] = parent[i] * x + parent[i + 1] * y + parent[i + 2] * z + parent[i + 3];
+            }
+            if (!(flags & 2)) {
+                int32_t x = be32(node + 20), y = be32(node + 24), z = be32(node + 28);
+                if (!(flags & 32) && z) turn(local, 2, rad * (float)z);
+                if (y) turn(local, 1, rad * (float)y);
+                if (x) turn(local, 0, rad * (float)x);
+                if ((flags & 32) && z) turn(local, 2, rad * (float)z);
+            }
+            if (!(flags & 4)) {
+                for (i = 0; i < 3; i++) {
+                    float s = get(node, 8 + i);
+                    local[i] *= s, local[i + 4] *= s, local[i + 8] *= s;
+                }
+            }
+            m = local;
+        }
+        if (!(flags & 8) && !sky_model_hidden((const uint8_t *)(uintptr_t)be32(node + 4), m, clip)) return 0;
+        if (!(flags & 16) && !sky_tree_hidden((const uint8_t *)(uintptr_t)be32(node + 44), m,
+                                             room - push, clip, depth + 1)) return 0;
+        node = (const uint8_t *)(uintptr_t)be32(node + 48);
+    } while (node);
+    return 1;
+}
+
+int port_sky_hidden(const uint8_t *object, unsigned op, const void *matrix, int room,
+                    const void *range, const void *planes, const void *scale)
+{
+    static int enabled = -1;
+    extern unsigned int port_gx_native_pending;
+    extern int port_gx_setters_counted;
+    Matrix m;
+    SkyClip c;
+#ifdef __3DS__
+    if (enabled < 0) enabled = port_setting_number("SOAL_SKY_CULL", 1) != 0;
+#else
+    if (enabled < 0) enabled = port_setting_number("SOAL_SKY_CULL", 0) != 0;
+#endif
+    if (!enabled || !port_gx_setters_counted || port_gx_native_pending ||
+        be32(GUEST_PTR(0x80347464)) != 1 || be32(GUEST_PTR(0x80311AC4)) != 99) return 0;
+    load(m, matrix);
+    c.near_z = get(range, 1), c.far_z = get(range, 0);
+    c.right = get(planes, 2), c.left = get(planes, 3);
+    c.bottom = get(planes, 4), c.top = get(planes, 5);
+    c.sx = get(scale, 0), c.sy = -get(scale, 1);
+    return op == 2 ? sky_model_hidden(object, m, &c) : sky_tree_hidden(object, m, room, &c, 0);
+}
+
+/* Each walk starts with the same matrix. Exclude nodes that save or restore a matrix across
+ * walks and trees that could exhaust the stack (including the polygon drawer's own push). */
+static int repeated_nodes(const uint8_t *node, int room)
+{
+    if (room < 2) return 0;
+    do {
+        uint32_t flags = be32(node);
+        if (flags & ~0x3fu) return 0;
+        if (!(flags & 16) && !repeated_nodes((const uint8_t *)(uintptr_t)be32(node + 44), room - 1)) return 0;
+        node = (const uint8_t *)(uintptr_t)be32(node + 48);
+    } while (node);
+    return 1;
+}
+
+int port_sky_repeatable(const uint8_t *object)
+{
+    extern uint8_t lbl_80347EAC[], lbl_80347EA8[];
+    static int enabled = -1;
+    int room;
+#ifdef __3DS__
+    if (enabled < 0) enabled = port_setting_number("SOAL_SKY_SCRATCH", 1) != 0;
+#else
+    if (enabled < 0) enabled = port_setting_number("SOAL_SKY_SCRATCH", 0) != 0;
+#endif
+    if (!enabled || be32(GUEST_PTR(0x80347464)) != 1) return 0;
+    room = (int)be32(lbl_80347EAC) - (int)be32(lbl_80347EA8);
+    return repeated_nodes(object, room < 9 ? room : 9);
+}

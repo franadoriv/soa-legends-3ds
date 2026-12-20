@@ -32,6 +32,9 @@ s32 drawQueueRecordingStarted;
 u32 drawOverrideFlags;
 u32 drawDefaultFlags;
 u32 drawPendingOperation;
+#ifdef PORT_GUEST
+s32 port_sky_repeated_draw;
+#endif
 DrawObject *drawPendingModel;
 DrawObject *drawPendingObject;
 void *drawPendingMotion;
@@ -1715,6 +1718,29 @@ void drawSubmitPendingRequest(void) {
         fn_8029CEA4(0, 1);
         fn_8029CE6C(4, 0, 0, 7, 0, 1);
     } else if (((s32) drawQueueEnabled != 0) && (resolvedFlags & 0x1000)) {
+#ifdef PORT_GUEST
+        /* A queued pass followed by the same object's immediate pass. A fully clipped object
+         * produces no list in the first and no geometry in the second. Keep the first recording
+         * of the frame, which initializes the queue, and the ordinary path for other pass types. */
+        extern s32 port_sky_empty_request(u32, u32, void *);
+        extern s32 port_sky_repeatable(void *);
+        /* Match drawDispatchPendingRequest. The resolved flags alone can include defaults. */
+        s32 twoPoint = drawPendingOperation == 0x10 && (drawOverrideFlags & 0x400000);
+        if (lbl_80311AC0.unknown4 == 99 && (drawPendingOperation != 0x10 || twoPoint) &&
+            drawQueueRecordingStarted && drawQueueAllocated && drawQueueNodesUsed < 0x400 &&
+            drawQueueBufferCapacity > drawQueueBytesUsed && drawQueueWritePointer && !lbl_803475D8 &&
+            port_sky_empty_request(drawPendingOperation, resolvedFlags,
+                                   drawPendingOperation == 2 ? drawPendingModel : drawPendingObject)) {
+            fn_802A8E50(0, 0U, 2);
+            fn_802A8BA4();
+            lbl_80346A50 = 1;
+            goto request_done;
+        }
+        /* The queued pass of this sky object is always followed by the immediate pass below.
+         * Both draw the same tree twice, once for each cull direction. */
+        port_sky_repeated_draw = lbl_80311AC0.unknown4 == 99 && twoPoint &&
+                                 resolvedFlags == 0x485001 && port_sky_repeatable(drawPendingObject);
+#endif
         if (!(resolvedFlags & 0x200000)) {
             if (((s16) drawQueueNodesUsed < 0x400) && ((u32) drawQueueBufferCapacity > (u32) drawQueueBytesUsed) && ((s32) drawQueueAllocated != 0) && ((s32) drawQueueEnabled != 0)) {
                 useScenePass3 = 0;
@@ -1917,6 +1943,9 @@ void drawSubmitPendingRequest(void) {
                 lbl_80346A50 = 1;
             }
         }
+#ifdef PORT_GUEST
+        port_sky_repeated_draw = 0;
+#endif
     } else {
         if ((lbl_80311AC0.number == 0x217) && (resolvedFlags & 0x4000)) {
             fn_80296EEC(1, 3, 0);
@@ -1926,6 +1955,9 @@ void drawSubmitPendingRequest(void) {
             fn_80296EEC(1, 3, 1);
         }
     }
+#ifdef PORT_GUEST
+request_done:
+#endif
     if (resolvedFlags & 0x2000) {
         fn_8029CFF8(0);
     }

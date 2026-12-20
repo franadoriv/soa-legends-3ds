@@ -5,6 +5,10 @@
 extern ModelLitVertexChunkState lbl_80316930;
 extern u32 lbl_80347EF4, lbl_80347EF8;
 extern void fn_802A5D20(u32, ModelLitVertex *, ModelLitVertex *);
+#ifdef PORT_GUEST
+extern s32 port_sky_repeated_draw, lbl_80347884;
+extern s32 fn_802A8ADC(void);
+#endif
 
 /* ORIGINAL_BUG: modelTransformTwoPointLitVertexChunks - an initial low-byte 0xFF sentinel returns chunkTypeAndFlags (r27) without assigning it. */
 s32 modelTransformTwoPointLitVertexChunks(u32 *vertexChunks, ModelLitVertex *transformedVertices)
@@ -30,7 +34,13 @@ s32 modelTransformTwoPointLitVertexChunks(u32 *vertexChunks, ModelLitVertex *tra
         if ((s32)(u8)chunkHeader == 0x2A) {
             ModelLitVertex *transformedChunk = &transformedVertices[destinationIndex];
             lbl_80316930.transformedVertices = transformedChunk;
-            fn_802A5D20(vertexCount, transformedChunk, (ModelLitVertex *)vertexChunks);
+#ifdef PORT_GUEST
+            /* The two-point drawer submits sourceVertices and a fixed normal, never these scratch
+             * vertices. Leave the counters and pointers intact on every pass. Only the final walk
+             * needs to leave the transformed slots for other drawers. */
+            if (!port_sky_repeated_draw || (lbl_80347884 && fn_802A8ADC() == 2))
+#endif
+                fn_802A5D20(vertexCount, transformedChunk, (ModelLitVertex *)vertexChunks);
         }
         vertexChunks += chunkLengthWords - 1U;
     }

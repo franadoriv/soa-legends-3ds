@@ -185,6 +185,39 @@ typedef uint32_t __attribute__((aligned(1), may_alias)) unaligned_word;
 
 /* GXBegin's state, without its command (extern/sdk/dolphin/gx/GXGeometry.c, the game's code). */
 void __GXBeginState(void);
+void port_gx_vertex_kept(void);
+
+/* drawTriStripsFixedNormal sets the UV array and culling for each strip. Keep the same draw boundaries
+ * and indices (including the array's six-byte stride when there are extra halfwords). Copy the words
+ * in guest order. The normal is common to the strip, not the one stored in the vertex. */
+const uint8_t *port_fixed_strip(const uint8_t *p, const uint8_t *vertices, const uint8_t *normal,
+                                uint32_t count, uint32_t skip)
+{
+    static int enabled = -1;
+    const unaligned_word *n = (const unaligned_word *)normal;
+    uint8_t *out;
+    uint32_t i;
+
+    if (enabled < 0) enabled = port_setting_number("SOAL_FIXED_STRIPS", FAST_DEFAULT) != 0;
+    if (!enabled || !count) return NULL;
+    port_sound_poll();
+    /* Only culling and the UV array change between these strips. Mark the descriptor as current so
+     * GXBegin skips its hardware flush strip (eight coincident vertices, lit on the CPU on the 3DS). */
+    port_gx_vertex_kept();
+    __GXBeginState();
+    out = port_gx_draw_open(0x9F, count, count * 30);
+    for (i = 0; i < count; i++, p += 2 * (3 + skip), out += 30) {
+        const unaligned_word *v = (const unaligned_word *)(vertices + (int16_t)(p[0] << 8 | p[1]) * 28);
+        unaligned_word *to = (unaligned_word *)out;
+        to[0] = v[0], to[1] = v[1], to[2] = v[2];
+        to[3] = n[0], to[4] = n[1], to[5] = n[2];
+        to[6] = v[6];
+        out[28] = (uint8_t)(i >> 8);
+        out[29] = (uint8_t)i;
+    }
+    port_gx_draw_close();
+    return p;
+}
 
 /* One strip of `count` vertices in `format` (a triangle strip): GXSetArray(GX_VA_TEX0, p + 2 bytes, 6),
  * GXBegin, the vertices. A vertex of the stream `p` is its index into `v` (24 bytes each: the position, then

@@ -50,18 +50,29 @@ static int later_hud(unsigned variant)
 
 static uint32_t word(uint32_t address) { return be32(GUEST_PTR(address)); }
 
+static int sky_map(void)
+{
+    return word(0x80347464) == 1 && word(0x80311AC4) == 99;
+}
+
+#ifdef __3DS__
+/* The drawing thread samples this once per target clear, even with the chart off. */
+static int sky_frame;
+int port_sky_frame(void) { return __atomic_load_n(&sky_frame, __ATOMIC_RELAXED); }
+#endif
+
 int port_altitude_margin(void)
 {
 #ifdef __3DS__
     /* The 640x480 HUD is shown at half size, even on a wider picture. */
-    if (word(0x80347464) == 1 && word(0x80311AC4) == 99) return 18;
+    if (sky_map()) return 18;
 #endif
     return 0;
 }
 
 int port_bottom_on_sky(void)
 {
-    return port_bottom_enabled() && word(0x80347464) == 1 && word(0x80311AC4) == 99;
+    return port_bottom_enabled() && sky_map();
 }
 
 /* GEAE8P: mapUpdateFieldMode leaves state 8 on the very frame it requests a battle.
@@ -235,6 +246,9 @@ void port_bottom_frame(void)
     BottomMap now;
 #ifdef __3DS__
     port_time_push(PORT_TIME_BOTTOM_HOOK);
+    /* the sky map's field only (game mode 6): its battles (mode 7) keep the sky flag and area 99, and their HUD's
+     * layers lie near the near plane, which the reversed depth cannot tell apart (gfx_pica.c set_projection) */
+    __atomic_store_n(&sky_frame, sky_map() && word(0x803475CC) == 6, __ATOMIC_RELAXED);
 #endif
     int show = sample(&now);
 #ifndef __3DS__
@@ -353,7 +367,11 @@ static int read_asset(const char *name, uint8_t *out, unsigned length)
 #endif
     if (!asset.file) {
         snprintf(asset.path, sizeof asset.path, field ? "%s/field/%s" : "%s/%s", root, name);
-        if (!port_dvd_idle_step(open_asset) || !asset.file) return 0;
+        if (!port_dvd_idle_step(open_asset)) return 0;
+        if (!asset.file) {
+            port_log("bottom map: cannot open %s", asset.path);
+            return 0;
+        }
     }
     if (asset.size > 0 && asset.size <= (long)length) {
         size_t size = asset.size, left = size;
@@ -372,6 +390,7 @@ static int read_asset(const char *name, uint8_t *out, unsigned length)
         ok = !left && (data == out || unpack(data, size, out, length));
         if (data != out) free(data);
     }
+    if (!ok) port_log("bottom map: cannot read %s (%ld bytes)", asset.path, asset.size);
     return port_dvd_idle_step(close_asset) && ok;
 }
 
@@ -619,7 +638,8 @@ static int load_chart(unsigned variant, unsigned hud)
              read_asset("hrs_wmap.mll", data, ARCHIVE_SIZE) &&
              sprites(data, 0, &chart->background, 1, &tile, 1) &&
              sprites(data, 1, chart->stone, 2, stone, 7) && sprites(data, 2, chart->map, 116, map, 20) &&
-             read_asset("wmaparea.bin", &chart->areas[0][0][0], sizeof chart->areas) &&
+             /* the disc's own case: the data title's RomFS compares names with it (the SD card's FAT does not) */
+             read_asset("wmaparea.BIN", &chart->areas[0][0][0], sizeof chart->areas) &&
              read_asset("FontData.US", data, FONT_SIZE) && font(data);
     if (ok && hud < 4) {
         unsigned size = hud == 1 ? 0x105A0 : 0x8520;
@@ -1227,14 +1247,24 @@ const uint8_t *port_bottom_compose(const BottomMap *s)
 {
     static BottomMap last;
     static View previous;
-    static int ready;
-    int reload = !chart || last.variant != s->variant || last.hud != s->hud;
+    static int ready, failures;
+    static unsigned failed_at;
+    enum { TRIES = 5, RETRY_TICKS = 150 }; /* a tick is two retraces: 5 seconds */
+    int changed = !chart || last.variant != s->variant || last.hud != s->hud;
+    if (changed) failures = 0;
+    /* A chart that could not be loaded (a read held up past its time while the game loads, say) is tried again
+     * a while later, a few times, instead of leaving the parchment for the rest of the flight. */
+    int reload = changed || (!ready && failures < TRIES && s->tick - failed_at >= RETRY_TICKS);
     if (reload) {
         ready = load_chart(s->variant, s->hud);
 #ifdef __3DS__
         if (port_3ds_bottom_stopping()) return port_bottom_picture;
 #endif
-        if (!ready) port_log("bottom map: cannot load chart %u", s->variant);
+        if (!ready) {
+            failures++;
+            failed_at = s->tick;
+            port_log("bottom map: cannot load chart %u (try %d of %d)", s->variant, failures, TRIES);
+        }
     }
     if (!ready) {
         last = *s;

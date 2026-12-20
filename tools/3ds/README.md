@@ -60,6 +60,14 @@ of command-list bytes between submissions (32768 by default, 0 submits at the en
 state or use the generic vertex path, respectively. `SOAL_NINJA_STRIPS=0` has the game's code write the
 models' triangle strips to the pipe store by store, as it does on the PC, instead of host code writing
 each strip whole straight into the drawing thread's ring (on by default).
+`SOAL_FIXED_STRIPS` writes the two-point lighting drawer's fixed-normal strips whole and skips the
+hardware flush strip between them. `SOAL_SKY_CULL` tests static scenery on the sky map before recording
+a queued pass, so trees entirely outside the view need no display list. `SOAL_SKY_SCRATCH` leaves the
+two-point drawer's temporary vertex transforms to the last of its repeated passes on that map. These
+three settings default to 1 on the 3DS and 0 on the PC. Set any one to 0 to use its original path.
+`SOAL_PICA_LIT_STRIPS` (3DS only, default 1) decodes short fixed-normal strips with a single UV
+generator directly when the CPU lights them. It reuses the packed vertices of neighbouring triangles
+and keeps their order in the vertex buffer. Set it to 0 for the generic decoder and triangle path.
 `SOAL_PICA_HEAPFLUSH=1` flushes the whole linear heap at the end of the frame (default 0, forced to 1
 when splitting is off). `SOAL_STEREO=1` (default 0; needs `SOAL_PICA_HALF`, on by default) draws the top screen in
 stereoscopic 3D while the 3D slider is up: each draw twice, once for each eye (400x240 each), the eye's
@@ -71,7 +79,10 @@ nearer comes out of the screen, in hundredths of that shift; `SOAL_STEREO_SLIDER
 hundredths) the slider's place whatever the slider says. `SOAL_PICA_MIPS=0` (default 1) uploads only
 the first level of each texture: by default a texture the game samples with mipmaps gets its smaller levels
 too (down to 8x8, as many as the game's largest level of detail names), and the GPU filters between them
-with the game's filter, bias and levels of detail. `SOAL_PICA_COPIES=0` (default 1) leaves the game's copies of
+with the game's filter, bias and levels of detail. While the ship flies on the sky map (not in its battles) the GPU stores
+distant depths near zero to keep the islands' translucent layers from flickering against the rock. `SOAL_PICA_SKY_DEPTH=0`
+(default 1) restores the old depth mapping for comparison. This works with either bottom screen setting.
+`SOAL_PICA_COPIES=0` (default 1) leaves the game's copies of
 the frame into textures (the change to a battle) as a constant texture: by default the GPU copies its own frame where
 the game asks, and the draws that read that texture read the copy (`SOAL_PICA_COPY_CHECK=1`, a measuring aid, logs what
 each copy wrote into its texture). `SOAL_PICA_FOG=0` (default 1) leaves out the game's fog. It is drawn with a ramp texture of the fog's curve on the
