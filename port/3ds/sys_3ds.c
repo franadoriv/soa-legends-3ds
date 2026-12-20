@@ -114,6 +114,7 @@ static u64 start_tick, last_tick;
 
 void port_3ds_bottom_show(void); /* screens_3ds.c */
 void port_3ds_text_screen(void);
+void port_3ds_bottom_light_end(void);
 void port_3ds_poll_apt(void);
 
 /* Once per retrace, from the copy of port/host/vi.c the build patches. */
@@ -665,6 +666,7 @@ void port_3ds_poll_apt(void)
 void port_3ds_end_without_cleanup(void)
 {
     bool closing = aptShouldClose();
+    port_3ds_bottom_light_end();
     if (gspHasGpuRight()) GSPGPU_ReleaseRight();
     aptExit();
     /* aptExit defers the last message to libctru's exit callback, which svcExitProcess bypasses. */
@@ -693,6 +695,7 @@ static void finish(void)
     if (done) return;
     done = 1;
     port_3ds_bottom_stop();
+    port_3ds_bottom_light_end();
     {
         struct mallinfo heap = mallinfo();
         port_log("heap at the end: %lu KB taken from the system, %lu KB in use, %lu KB free in %lu pieces",

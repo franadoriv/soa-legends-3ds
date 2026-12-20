@@ -160,13 +160,15 @@ uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format)
  *   never in the repository). Not for CMPR or the formats with a palette.
  * - F-WxH-SUM+X+Y+LWxLH.rgba, a layer: LW x LH texels of RGBA8 (alpha not mixed into the colour) laid over the texture
  *   with their top left corner at (X, Y). Only for RGB565, RGB5A3 and RGBA8. The layers' pictures are the port's own
- *   (port/3ds/textures/list.txt): no part of the game's picture is needed.
+ *   (port/3ds/textures/list.txt): no part of the game's picture is needed. F-WxH-SUM+X+Y+LWxLH=.rgba: the same, but the
+ *   layer takes its rectangle's place whole (lay_over).
  * When the cache meets a texture of that format and size whose bytes sum to SUM, the pictures are written over it in the
  * game's memory: every way of drawing it then sees them, and the cache takes it for a texture whose contents changed. */
 typedef struct Replacement {
     uint32_t sum, size;                 /* the game's texture: the sum of its bytes, their count */
     unsigned width, height, format, used;
     unsigned x, y, layer_width, layer_height; /* a layer: put over the texture at (x, y); 0 x 0: the whole texture */
+    int whole;                          /* a layer that replaces its rectangle, transparent texels too */
     uint8_t *bytes;                     /* the whole texture in its encoding, or the layer's RGBA8 (alpha not mixed in) */
 } Replacement;
 static Replacement *replacements;
@@ -193,8 +195,9 @@ static void load_replacements(void)
         if (sscanf(entry->d_name, "%x-%ux%u-%8x.bin%n", &format, &width, &height, &sum, &end) == 4 &&
             !entry->d_name[end]) {
             if (format >= 8) continue;
-        } else if (sscanf(entry->d_name, "%x-%ux%u-%8x+%u+%u+%ux%u.rgba%n", &format, &width, &height, &sum, &x, &y,
-                          &layer_width, &layer_height, &end) == 8 && !entry->d_name[end]) {
+        } else if (sscanf(entry->d_name, "%x-%ux%u-%8x+%u+%u+%ux%u%n", &format, &width, &height, &sum, &x, &y,
+                          &layer_width, &layer_height, &end) == 8 &&
+                   (!strcmp(entry->d_name + end, ".rgba") || !strcmp(entry->d_name + end, "=.rgba"))) {
             /* a layer: only for the colour formats, inside the texture */
             if ((format != 4 && format != 5 && format != 6) || !layer_width || !layer_height || x >= width ||
                 y >= height || layer_width > width - x || layer_height > height - y)
@@ -210,6 +213,7 @@ static void load_replacements(void)
         memset(r, 0, sizeof *r);
         r->sum = sum, r->width = width, r->height = height, r->format = format;
         r->x = x, r->y = y, r->layer_width = layer_width, r->layer_height = layer_height;
+        r->whole = layer_width && entry->d_name[end] == '=';
         r->size = source_size(width, height, format);
         bytes = layer_width ? (uint32_t)layer_width * layer_height * 4 : r->size;
         r->bytes = malloc(bytes);
@@ -227,7 +231,9 @@ static void load_replacements(void)
 }
 
 /* A layer put over a texture of a colour format in the game's memory: each texel under it decoded, the layer's texel
- * laid over it by its alpha, and encoded again (RGB5A3 as tools/3ds/texture.py does: opaque from alpha 0xE0). */
+ * laid over it by its alpha, and encoded again (RGB5A3 as tools/3ds/texture.py does: opaque from alpha 0xE0). A layer
+ * whose name ends in "=.rgba" takes the place of its rectangle whole instead: each texel the layer's colour and alpha,
+ * transparent ones too, so nothing of the game's picture under it is left. */
 static void lay_over(uint8_t *source, const Replacement *r)
 {
     unsigned tiles_across = (r->width + 3) / 4, lx, ly;
@@ -239,8 +245,10 @@ static void lay_over(uint8_t *source, const Replacement *r)
             unsigned ta = top[3], under, da, oa, c[3], k;
             uint8_t *at = source + (size_t)tile * (r->format == 6 ? 64 : 32) + 2 * i;
             uint32_t was;
-            if (!ta) continue;
-            if (r->format == 6) {
+            if (!ta && !r->whole) continue;
+            if (r->whole) {
+                was = 0; /* nothing under it */
+            } else if (r->format == 6) {
                 was = GFX_RGBA(at[1], at[32], at[33], at[0]);
             } else {
                 unsigned v = (unsigned)at[0] << 8 | at[1];

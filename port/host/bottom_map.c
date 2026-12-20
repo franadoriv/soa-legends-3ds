@@ -18,6 +18,8 @@ static const char *dump;
 static unsigned every;
 #endif
 
+/* The chart in flight (SOAL_BOTTOM_MAP, the debug menu's "Bottom map (sky)"); the field's minimap has a switch of its
+ * own (bottom_minimap.c port_minimap_enabled). */
 int port_bottom_enabled(void)
 {
     if (enabled < 0) {
@@ -34,6 +36,24 @@ int port_bottom_enabled(void)
 }
 
 void port_bottom_enable(int on) { enabled = on; }
+
+/* At the splash screens, the title and in the attract demo the bottom screen has nothing to show: it stays dark (on
+ * the 3DS its backlight off) until a new game begins or a save is loaded (title.c), and goes dark again when the
+ * title comes back. SOAL_BOTTOM_EARLY=1 lights it from the start, as before. */
+static int game_begun;
+
+void port_game_begun(int begun)
+{
+    if ((begun != 0) != game_begun) port_log("retrace %u: %s", port_frame, begun ? "a game begins: the bottom screen lit" : "no game played: the bottom screen dark");
+    game_begun = begun != 0;
+}
+
+int port_bottom_lit(void)
+{
+    static int early = -1;
+    if (early < 0) early = port_setting_number("SOAL_BOTTOM_EARLY", 0) != 0;
+    return game_begun || early;
+}
 
 static float real32(const uint8_t *p)
 {
@@ -247,13 +267,18 @@ void port_bottom_frame(void)
     memset(&now, 0, sizeof now);
 #ifdef __3DS__
     port_time_push(PORT_TIME_BOTTOM_HOOK);
+#else
+    (void)port_bottom_enabled(); /* reads SOAL_BOTTOM_DUMP before a game begins too */
+#endif
+#ifdef __3DS__
     /* the sky map's field only (game mode 6): its battles (mode 7) keep the sky flag and area 99, and their HUD's
      * layers lie near the near plane, which the reversed depth cannot tell apart (gfx_pica.c set_projection) */
     __atomic_store_n(&sky_frame, sky_map() && word(0x803475CC) == 6, __ATOMIC_RELAXED);
 #endif
-    int show = sample(&now);
+    int lit = port_bottom_lit();
+    int show = lit && sample(&now);
     /* else a field's minimap (bottom_minimap.c) */
-    int field = !show && port_minimap_sample(&now);
+    int field = lit && !show && port_minimap_sample(&now);
 #ifndef __3DS__
     if (show) scripted_touch();
 #endif
@@ -276,6 +301,7 @@ void port_bottom_frame(void)
     }
 #ifdef __3DS__
     if (changed) port_3ds_bottom_submit(show ? &now : NULL);
+    port_3ds_bottom_light(lit);
     port_time_pop();
 #else
     static const uint8_t *picture = port_bottom_picture;

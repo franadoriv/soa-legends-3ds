@@ -35,6 +35,13 @@ void port_bottom_frame(void);
 int port_bottom_enabled(void);
 int port_bottom_on_sky(void);
 void port_bottom_enable(int on);
+/* bottom_minimap.c: the field's minimap below, a switch of its own (SOAL_BOTTOM_MINIMAP) */
+int port_minimap_enabled(void);
+void port_minimap_enable(int on);
+/* The bottom screen is lit only while a game is played: from a new game or a loaded save (title.c) until the title
+ * comes back. port_bottom_lit says whether it should be lit now. */
+void port_game_begun(int begun);
+int port_bottom_lit(void);
 /* One bit per eight vertical pixels, starting at the top of each column. */
 typedef struct { uint32_t columns[320]; } BottomDamage;
 const BottomDamage *port_bottom_damage(void);
@@ -55,6 +62,8 @@ void port_3ds_end_without_cleanup(void) __attribute__((noreturn));
 int port_dvd_idle_step(void (*step)(void));
 int port_dvd_idle_busy(void);
 void port_3ds_bottom_submit(const BottomMap *flight);
+void port_3ds_bottom_light(int on); /* the bottom screen's backlight, as port_bottom_lit says (screens_3ds.c) */
+void port_3ds_bottom_light_end(void); /* lit again for what comes after the program */
 const uint8_t *port_3ds_bottom_front(void); /* the bottom screen's buffer last shown (remote_3ds.c's shots) */
 unsigned port_3ds_split_bucket(const char *name);
 #endif

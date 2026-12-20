@@ -40,17 +40,27 @@ static uint32_t word(uint32_t address)
     return p ? be32(p) : 0;
 }
 
-int port_minimap_below(void)
+/* Its own switch, apart from the chart in flight's (bottom_map.c port_bottom_enabled): SOAL_BOTTOM_MINIMAP, the debug
+ * menu's "Bottom map (field)". */
+static int minimap_on = -1;
+
+int port_minimap_enabled(void)
 {
-    static int on = -1;
-    if (on < 0) {
+    if (minimap_on < 0) {
 #ifdef __3DS__
-        on = port_setting_number("SOAL_BOTTOM_MINIMAP", 1) != 0;
+        minimap_on = port_setting_number("SOAL_BOTTOM_MINIMAP", 1) != 0;
 #else
-        on = port_setting_number("SOAL_BOTTOM_MINIMAP", 0) != 0;
+        minimap_on = port_setting_number("SOAL_BOTTOM_MINIMAP", 0) != 0;
 #endif
     }
-    return on && port_bottom_enabled();
+    return minimap_on;
+}
+
+void port_minimap_enable(int on) { minimap_on = on != 0; }
+
+int port_minimap_below(void)
+{
+    return port_minimap_enabled() && port_bottom_lit();
 }
 
 /* -- the game thread -------------------------------------------------------------------------------- */

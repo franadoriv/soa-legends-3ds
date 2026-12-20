@@ -93,8 +93,8 @@ comparison with the slower way, closer to the GameCube's, by a setting given to 
 
 Also there:
 - the picture uses the whole top screen (400 pixels wide): the 3D scene is seen wider; the 2D stays 4:3, but
-  backgrounds, fades, layers of clouds, the copies of the frame scene changes draw, and pictures plain at their
-  edges are carried to the screen's edges;
+  backgrounds, fades, layers of clouds, the copies of the frame scene changes draw, patterns that scroll over the
+  screen and pictures plain at their edges are carried to the screen's edges;
 - stereoscopic 3D with the 3D slider (`--set SOAL_STEREO=1`);
 - mipmaps and fog (the fog made per vertex, not per pixel);
 - the copies of the frame the change to a battle draws;
@@ -104,9 +104,10 @@ Also there:
   resolution, the letters, the picture's width, a frame counter, the bottom map setting and how often random
   battles come (0.0x to 3.0x, apart for dungeons and the sky);
 - a live world map during flight, with a compass and a magnifier you can drag with the stylus on the bottom screen;
-- parchment on the bottom screen elsewhere, and pictures of the port's own laid over game textures or put
-  in their place (`port/3ds/textures/`, `tools/3ds/texture.py`; those made from the game's art stay out of the
-  repository).
+- the minimap of towns and dungeons on the bottom screen, with the paths found so far and the party's arrow;
+- parchment on the bottom screen elsewhere, the bottom screen dark until a game is started or loaded, and pictures of
+  the port's own laid over game textures or put in their place: the title's "3D", microSD cards and a 3DS in the save
+  screens (`port/3ds/textures/`, `tools/3ds/texture.py`; those made from the game's art stay out of the repository).
 
 Known gaps: effects that copy the frame's depth or intensity into a texture get a constant one.
 

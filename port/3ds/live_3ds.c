@@ -470,14 +470,15 @@ static int8_t axis(int value)
  * until every button is let go. Up and down pick an item, left and right (or A) change it. The buttons the PC holds
  * (remote.py press) work it too: their clock goes on while the game waits.
  *
- * The language (port/host/lang.c) and the random encounters' multipliers are kept for later starts
- * (sdmc:/3ds/soal/choices.txt). The language: the console's, the American text, or one of the language pack's. The
+ * The language (port/host/lang.c), the two bottom maps (the field's minimap and the chart in flight, each on or off)
+ * and the random encounters' multipliers are kept for later starts (sdmc:/3ds/soal/choices.txt). The language: the console's, the American text, or one of the language pack's. The
  * game takes it from the start (its scripts, font and text), so a new one asks for a restart: X starts the program
  * again in it, else the next start has it. The multipliers (port/host/debug.c), one for the field and one for the sky
  * map, 0.0x to 3.0x by quarters, act at once. */
 #define MENU_KEYS (KEY_L | KEY_R | KEY_START)
 #define BUTTON_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)
-enum { MENU_LANGUAGE, MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_MAP, MENU_FIELD, MENU_SKY, MENU_ITEMS };
+enum { MENU_LANGUAGE, MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_MAP_FIELD, MENU_MAP_SKY, MENU_FIELD, MENU_SKY,
+       MENU_ITEMS };
 static int menu_item, menu_quiet, menu_language = -3; /* the language chosen (lang.c's choices), once read */
 
 int port_3ds_modal_begin(int eyes); /* screens_3ds.c */
@@ -514,8 +515,8 @@ static int language_pending(void)
 static void menu_draw(void)
 {
     static const char *const labels[MENU_ITEMS] = {"Language",    "Resolution", "Font",
-                                                   "Picture width", "FPS counter", "Bottom map",
-                                                   "Encounters (field)", "Encounters (sky)"};
+                                                   "Picture width", "FPS counter", "Bottom map (field)",
+                                                   "Bottom map (sky)", "Encounters (field)", "Encounters (sky)"};
     char width[24], note[48], language[40], field[16], sky[16];
     const char *values[MENU_ITEMS];
     int w = gfx_pica_picture_width_now();
@@ -533,7 +534,8 @@ static void menu_draw(void)
     values[MENU_RESOLUTION] = gfx_pica_wide_now() ? "800x240" : "400x240";
     values[MENU_FONT] = port_font_on() ? "3DS" : "original";
     values[MENU_WIDTH] = width;
-    values[MENU_MAP] = port_bottom_enabled() ? "on" : "off";
+    values[MENU_MAP_FIELD] = port_minimap_enabled() ? "on" : "off";
+    values[MENU_MAP_SKY] = port_bottom_enabled() ? "on" : "off";
     values[MENU_FPS] = port_3ds_fps > 0 ? "on" : "off";
     snprintf(field, sizeof field, "%s", port_encounter_shown(port_encounter_quarters(0)));
     snprintf(sky, sizeof sky, "%s", port_encounter_shown(port_encounter_quarters(1)));
@@ -572,8 +574,16 @@ static void menu_change(int step)
         if (width > 400) width = 320; /* A goes round */
         gfx_pica_picture_width(width);
         port_log("debug menu: the picture %d pixels wide", gfx_pica_picture_width_now());
-    } else if (menu_item == MENU_MAP) {
+    } else if (menu_item == MENU_MAP_FIELD) {
+        port_minimap_enable(!port_minimap_enabled());
+        port_3ds_keep_choice("SOAL_BOTTOM_MINIMAP", port_minimap_enabled() ? "1" : "0");
+        port_log("debug menu: the field's minimap %s, kept for later starts",
+                 port_minimap_enabled() ? "on the bottom screen" : "on the top screen");
+    } else if (menu_item == MENU_MAP_SKY) {
         port_bottom_enable(!port_bottom_enabled());
+        port_3ds_keep_choice("SOAL_BOTTOM_MAP", port_bottom_enabled() ? "1" : "0");
+        port_log("debug menu: the chart in flight %s, kept for later starts",
+                 port_bottom_enabled() ? "on the bottom screen" : "off (the game's map)");
     } else if (menu_item == MENU_FPS) {
         port_3ds_fps = port_3ds_fps <= 0;
         port_log("debug menu: the frames a second %s", port_3ds_fps ? "shown" : "hidden");

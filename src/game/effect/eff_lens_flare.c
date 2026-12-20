@@ -1,6 +1,17 @@
 #include "game/effect/eff_lens_flare.h"
 #include "game/memory.h"
 
+#ifdef PORT_GUEST
+/* The glare is a quad over the whole screen, drawn in perspective at its depth. The port's picture is wider than the
+ * console's 640 pixels (the 3DS's top screen, 400 pixels across, shows -80 to 720 of them), so the quad reaches past
+ * both edges; its colour and depth are the same at every corner, so what lies inside the 640 is drawn as before. */
+#define GLARE_LEFT (-160.0f)
+#define GLARE_RIGHT 800.0f
+#else
+#define GLARE_LEFT 0.0f
+#define GLARE_RIGHT 640.0f
+#endif
+
 #pragma dont_inline on
 
 typedef effLensFlareVertex Vertex;
@@ -167,8 +178,9 @@ s32 effLensFlareLoadParameters(Work *work,Effect *effect,s32 refreshOnly)
     else texture=0;
     effect->texture=texture->textureEntry->texture;
     effect->glareDepth=parameters->glareDepth;
-    effect->glareVertices[0].y=effect->glareVertices[2].y=effect->glareVertices[0].x=effect->glareVertices[1].x=0.0f;
-    effect->glareVertices[2].x=effect->glareVertices[3].x=640.0f;
+    effect->glareVertices[0].y=effect->glareVertices[2].y=0.0f;
+    effect->glareVertices[0].x=effect->glareVertices[1].x=GLARE_LEFT;
+    effect->glareVertices[2].x=effect->glareVertices[3].x=GLARE_RIGHT;
     effect->glareVertices[1].y=effect->glareVertices[3].y=480.0f;
     effect->glareVertices[0].z=effect->glareVertices[1].z=effect->glareVertices[2].z=effect->glareVertices[3].z=effect->glareDepth;
     red=parameters->glareRed; green=parameters->glareGreen; blue=parameters->glareBlue; alpha=parameters->glareAlpha;

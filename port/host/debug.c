@@ -34,6 +34,7 @@
 
 #include "port_host.h"
 #include "gfx.h"
+#include "bottom_map.h"
 
 /* Words of the game's memory in this build (GEAE8P), by the symbols that name them. */
 #define MAIN_MODE 0x803475CCu    /* lbl_803475CC: the main loop's mode; 6 is the field (main.c) */
@@ -130,6 +131,7 @@ static void start_scene(const char *name)
     scptClearSavedVariables();
     partyInitNewGameState();
     partyInsertCharacter(0);
+    port_game_begun(1); /* a game played: the bottom screen lit */
     port_log("retrace %u: starting in scene me%03ld%c instead (SOAL_SCENE), a new game with Vyse in the party", port_frame, number, part);
 }
 

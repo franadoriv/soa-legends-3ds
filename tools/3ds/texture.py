@@ -16,7 +16,8 @@ where each goes in which texture; the program lays them over the game's bytes wh
 the game's picture is needed.
 
 --pack writes into FOLDER what the program reads: each layer of the list as F-WxH-SUM+X+Y+LWxLH.rgba (the picture's
-RGBA bytes) and every file of build/art/textures. run.py packs that into the console program's RomFS (textures/); the
+RGBA bytes; ending in =.rgba for a layer listed with "whole", which takes its rectangle's place, transparent texels
+too) and every file of build/art/textures. run.py packs that into the console program's RomFS (textures/); the
 PC build reads such a folder with SOAL_TEXTURES=FOLDER.
 """
 import argparse
@@ -89,17 +90,18 @@ def layers():
         if not words:
             continue
         where = "%s:%d" % (listing.relative_to(ROOT).as_posix(), number)
-        if len(words) != 6:
-            sys.exit("%s: picture, format, WxH, sum, x, y" % where)
-        picture, fmt, size, total, x, y = words
+        whole = len(words) == 7 and words[6] == "whole"
+        if len(words) != 6 and not whole:
+            sys.exit("%s: picture, format, WxH, sum, x, y [whole]" % where)
+        picture, fmt, size, total, x, y = words[:6]
         fmt, (width, height), x, y = int(fmt, 16), map(int, size.lower().split("x")), int(x), int(y)
         if fmt not in (4, 5, 6):
             sys.exit("%s: layers only go over RGB565 (4), RGB5A3 (5) and RGBA8 (6)" % where)
         got_width, got_height, pixels = png.read(LAYERS / picture)
         if x + got_width > width or y + got_height > height:
             sys.exit("%s: %s (%dx%d) does not fit at %d,%d" % (where, picture, got_width, got_height, x, y))
-        out.append(("%X-%dx%d-%08X+%d+%d+%dx%d.rgba" % (fmt, width, height, int(total, 16), x, y, got_width,
-                                                       got_height), bytes(pixels)))
+        out.append(("%X-%dx%d-%08X+%d+%d+%dx%d%s.rgba" % (fmt, width, height, int(total, 16), x, y, got_width,
+                                                         got_height, "=" if whole else ""), bytes(pixels)))
     return out
 
 

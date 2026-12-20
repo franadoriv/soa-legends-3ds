@@ -45,6 +45,9 @@ extern s32 port_minimap_below(void);
 extern void port_minimap_shown(mapMinimapWork *work, f32 arrowX, f32 arrowY, s32 arrowAngle, f32 markerX, f32 markerY);
 extern void port_minimap_held(void);
 extern void port_minimap_dot(f32 x, f32 y, u32 color);
+/* When it stays on the top screen (the bottom map off), the minimap goes to the right edge of the port's wider picture,
+ * as far in from it as the console put it from its own (port/host/gfx_fifo.c port_hud_anchor). */
+extern void port_hud_anchor(s32 percent);
 static void minimapArrowPlace(mapMinimapWork *work, f32 *outX, f32 *outY, s32 *outAngle);
 #endif
 
@@ -189,6 +192,7 @@ void kmap(UnkTask *task)
             f32 layer;
 #ifdef PORT_GUEST
             s32 below = port_minimap_below();
+            if (!below) port_hud_anchor(100);
 #else
             const s32 below = 0;
 #endif
@@ -214,6 +218,9 @@ void kmap(UnkTask *task)
                 drawSolidColorRect2D(mapMinimapMarkerColor, (s32)(x - 2.0f), (s32)(y - 2.0f),
                     (s32)(2.0f + x), (s32)(2.0f + y), 0.55f);
             }
+#ifdef PORT_GUEST
+            if (!below) port_hud_anchor(0);
+#endif
         } else {
 #ifdef PORT_GUEST
             /* while a dialogue or an event hides the map, the bottom screen keeps it */
@@ -290,10 +297,16 @@ void kmodel(UnkTask *task)
                     work->position.x, work->position.y, work->position.z);
 #ifdef PORT_GUEST
                 if (port_minimap_below()) port_minimap_dot(x, y, ((u32)(255.0f * work->trailAlpha) << 24) | 0xFFFFFF);
-                else
-#endif
+                else {
+                    port_hud_anchor(100);
+                    drawSolidColorRect2D(((u32)(255.0f * work->trailAlpha) << 24) | 0xFFFFFF,
+                        (s32)(x - 2.0f), (s32)(y - 2.0f), (s32)(2.0f + x), (s32)(2.0f + y), 0.55f);
+                    port_hud_anchor(0);
+                }
+#else
                 drawSolidColorRect2D(((u32)(255.0f * work->trailAlpha) << 24) | 0xFFFFFF,
                     (s32)(x - 2.0f), (s32)(y - 2.0f), (s32)(2.0f + x), (s32)(2.0f + y), 0.55f);
+#endif
             }
             work->trailAlpha += work->trailAlphaStep;
             if (work->trailAlpha < 0.3f) { work->trailAlpha = 0.3f; work->trailAlphaStep = -work->trailAlphaStep; }

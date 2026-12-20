@@ -131,8 +131,9 @@ were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha
 L, R and START together open the debug menu, a panel over the top screen's last picture darkened: the game waits
 while it is open (its retraces stop, the sound is paused) and goes on where it was when B, or L, R and START again,
 closes it. Up and down pick an item, left and right (or A) change it: the top screen's resolution, the letters, the
-picture's width (by 10 pixels), the counter of frames a second, the bottom map and the random encounters'
-multipliers. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
+picture's width (by 10 pixels), the counter of frames a second, the two bottom maps and the random encounters'
+multipliers. Past eight items the list scrolls with the selection; a small triangle above or below it says that more
+items lie there. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
 screen showed in the last second, in its top left corner; the game's full speed is 30.
 
 **Encounters (field)** and **Encounters (sky)** set how often random battles come in dungeons and towns and on the sky
@@ -180,14 +181,21 @@ fill drawn opaque there, the paths found so far (only those: the game writes the
 texture), the party's arrow, the marker the scripts may set and the trail's dots (`port/host/bottom_minimap.c`; the
 game's `kmap` in `src/game/field/minimap.c` tells it what it would have drawn and draws none of it). It stays while a
 dialogue or an event hides the game's map, and goes when the scene does. START hides and shows it, as the game's
-toggle does. The same **Bottom map** item turns it off with the chart; `SOAL_BOTTOM_MINIMAP=0` (default 1 on the 3DS)
-keeps the minimap on the top screen alone. On the PC, `SOAL_BOTTOM_MINIMAP=1` with `SOAL_BOTTOM_DUMP` writes it into the
+toggle does. The debug menu's **Bottom map (field)** turns it off or on, kept in `sdmc:/3ds/soal/choices.txt`;
+`SOAL_BOTTOM_MINIMAP=0` (default 1 on the 3DS) starts with it off. Off, the game draws its minimap on the top screen as
+before, but at the right edge of the port's wider picture, as far in from it as the console put it from its own.
+In battles both bottom maps give way to the parchment. On the PC, `SOAL_BOTTOM_MINIMAP=1` with `SOAL_BOTTOM_DUMP` writes it into the
 dumps (the top screen then without it). `SOAL_MINIMAP_LOG=N` (a measuring aid) logs the minimap's parameters, textures
 and the party's place every N retraces.
 
 While the bottom map is on, the sky pause menu omits Map and the Y shortcut is disabled. Save and the bridge
-option remain available as usual. Choose **Bottom map** in the debug menu to switch it off or on for this run.
-With it off the original map and the top compass are available again. `SOAL_BOTTOM_MAP=0` starts with it off.
+option remain available as usual. Choose **Bottom map (sky)** in the debug menu to switch it off or on; the choice is
+kept in `sdmc:/3ds/soal/choices.txt`. With it off the original map and the top compass are available again.
+`SOAL_BOTTOM_MAP=0` starts with it off. The two bottom maps are switched apart.
+
+At the splash screens, the title and in the attract demo the bottom screen has nothing to show: it stays dark, its
+backlight off, until a new game begins or a save is loaded, and goes dark again when the title comes back. The HOME
+Menu, sleep and the program's end light it again. `SOAL_BOTTOM_EARLY=1` lights it from the start.
 
 The parchment is `build/art/bottom.png` when that file exists, else `port/3ds/bottom.png` (320x240).
 Keep pictures made from game art in the ignored `build/art/`. A run that ends by itself (`SOAL_FRAMES`) shows its
@@ -215,7 +223,10 @@ own bytes again where the cache's quick check does not look). Two kinds:
 - layers over part of a texture, listed in `port/3ds/textures/list.txt` (the picture, a PNG with alpha in that folder;
   the texture's format, size and sum; where the picture goes in it): the "3D" under the title logo is one. The
   program lays them over the game's own texels, so only the port's picture is in the repository. Only for RGB565,
-  RGB5A3 and RGBA8 textures.
+  RGB5A3 and RGBA8 textures. A seventh word `whole` makes the picture replace its whole rectangle, its transparent
+  texels too (written `=.rgba`), so nothing of the game's picture is left at its edges: the save screens' microSD
+  cards (in place of the memory cards: the slots and the end of the save's progress bar) and the 3DS (in place of
+  the GameCube at the bar's start), made by an image generator and fitted by `build/art/sources/card3ds/`.
 - whole textures: `python tools/3ds/texture.py DUMP PICTURE.png` makes one from a PNG of the texture's size, in the
   texture's own encoding, into `build/art/textures/` (I4, I8, IA4, IA8, RGB565, RGB5A3 and RGBA8; not CMPR or the
   formats with a palette). DUMP names the texture: a file the PC build writes for each texture it meets with
@@ -223,7 +234,7 @@ own bytes again where the cache's quick check does not look). Two kinds:
   last part, `WxH-fF-sSUM`. These are made from the game's textures: they stay in `build/`, never in the repository.
 
 `python tools/3ds/texture.py --pack FOLDER` writes both into FOLDER as the program reads them (a layer as
-`F-WxH-SUM+X+Y+LWxLH.rgba`); run.py and `remote.py send` do that into the RomFS's `textures/`, which the program reads
+`F-WxH-SUM+X+Y+LWxLH.rgba`, a whole one `F-WxH-SUM+X+Y+LWxLH=.rgba`); run.py and `remote.py send` do that into the RomFS's `textures/`, which the program reads
 (the log names each picture's first uses). The PC build reads a folder given by `SOAL_TEXTURES=FOLDER` (none by
 default).
 

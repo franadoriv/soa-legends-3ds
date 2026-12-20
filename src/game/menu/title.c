@@ -28,6 +28,13 @@ extern void fadeInitTasks(void),fadeSetTransparent(void),fadeSetOpaque(void),fad
 extern void fadeStartOut(f32),fadeStartIn(f32);
 extern void scptClearSavedVariables(void),partyInitNewGameState(void),scptSetSystemVar15(s32),cardCheckDialogInit(void);
 extern void *memZeroFill(void *,u32),*fn_801E1C7C(u32);
+#ifdef PORT_GUEST
+/* the port's bottom screen is lit only while a game is played (port/host/bottom_map.c) */
+extern void port_game_begun(s32 begun);
+#define PORT_GAME_BEGUN(begun) port_game_begun(begun)
+#else
+#define PORT_GAME_BEGUN(begun) ((void)0)
+#endif
 extern void memFree(void *),padSetStartZMirroring(s32);
 extern void *memset(void *,s32,u32);
 extern void animStepLinearTween(titleTween *);
@@ -121,6 +128,7 @@ struct { s32 previousMode; u32 unk4; } titleModeHistory;
 void titleUpdateMode(void)
 {
     if (MODE>=9 && MODE<=13) cardPollForSaveFile();
+    if (MODE<=13) PORT_GAME_BEGUN(0); /* the splash screens, the title and its menu: no game played */
     if (titleModeHistory.previousMode!=MODE) lbl_80347818=0;
     titleModeHistory.previousMode=MODE;
     titleModeHandlers[MODE]();
@@ -140,7 +148,7 @@ void titleUpdateLoadGame(void)
     titleLoadGameResult=titleGetLoadMenuResult();
     if (titleLoadGameResult!=-1) {
         if (titleLoadGameResult==1) MODE=9;
-        else { MODE=18; mainSetMode(6); }
+        else { MODE=18; mainSetMode(6); PORT_GAME_BEGUN(1); }
         taskUpdateAll(); taskUpdateAll();
     }
     taskUpdateAll();
@@ -155,7 +163,7 @@ void titleInitLoadGame(void)
 void titleUpdateNewGameCardCheck(void)
 {
     switch (cardCheckDialogUpdate()) {
-    case 0: mainResetPlayTime(); mapPrepareWarpByName(titleNewGameScriptPath); mainSetMode(6); break;
+    case 0: mainResetPlayTime(); mapPrepareWarpByName(titleNewGameScriptPath); mainSetMode(6); PORT_GAME_BEGUN(1); break;
     default: break;
     case 1: fadeInitTasks(); MODE=2; break;
     }

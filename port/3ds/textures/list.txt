@@ -6,3 +6,10 @@
 #
 # The "3D" under the title logo, in the title screen's atlas.
 title-3d.png 5 1024x512 C39D43DF 513 199
+#
+# The save screens: microSD cards in place of the memory cards in the menus' atlas (the slots, front; the end of the
+# save's progress bar, turned), and a 3DS in place of the GameCube at the bar's start (a texture of its own). Whole:
+# nothing of the game's picture is left at their edges.
+microsd-front.png 5 1024x512 627427C9 711 63 whole
+microsd-tilted.png 5 1024x512 627427C9 971 328 whole
+console-3ds.png 5 64x64 C3CB23D5 0 0 whole

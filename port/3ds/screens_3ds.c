@@ -1,7 +1,8 @@
 /* What the port shows of its own on the console's screens:
- * - the bottom screen: the flight chart or parchment (port_bottom_picture, made by build.py from
- *   build/art/bottom.png or port/3ds/bottom.png). A run that ends by itself (SOAL_FRAMES) shows its text there instead
- *   (port_3ds_text_screen).
+ * - the bottom screen: the flight chart, a field's minimap or parchment (port_bottom_picture, made by build.py from
+ *   build/art/bottom.png or port/3ds/bottom.png), its backlight off while no game is played (the splash screens, the
+ *   title, the attract demo: port_bottom_lit). A run that ends by itself (SOAL_FRAMES) shows its text there instead
+ *   (port_3ds_text_screen), lit.
  * - over the game's picture on the top screen: the frames shown a second, in its top left corner (port_3ds_fps, the
  *   debug menu or SOAL_FPS=1), and the debug menu (live_3ds.c), a panel over the last picture darkened while the game
  *   waits.
@@ -112,6 +113,46 @@ static int update_bottom(uint8_t *buffer, const uint8_t *picture)
     return end != 0;
 }
 
+/* The bottom screen's backlight. The program wants it off while no game is played; the HOME Menu, the next program
+ * and any text shown on the bottom screen get it on. The system lights both screens after sleep, so the wish is put
+ * again on waking and on coming back from HOME. */
+static int light_wanted = 1, light_now = 1, light_ready;
+static aptHookCookie light_cookie;
+
+static void light_put(int on)
+{
+    if (!light_ready) return;
+    if ((on ? GSPLCD_PowerOnBacklight : GSPLCD_PowerOffBacklight)(GSPLCD_SCREEN_BOTTOM) == 0)
+        __atomic_store_n(&light_now, on, __ATOMIC_RELEASE);
+}
+
+static void light_hook(APT_HookType hook, void *unused)
+{
+    (void)unused;
+    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONEXIT) light_put(1);
+    else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP)
+        light_put(__atomic_load_n(&light_wanted, __ATOMIC_ACQUIRE));
+}
+
+void port_3ds_bottom_light(int on)
+{
+    if (!light_ready && !text_screen) {
+        if (gspLcdInit() != 0) return;
+        light_ready = 1;
+        aptHook(&light_cookie, light_hook, NULL);
+    }
+    on = on || text_screen;
+    __atomic_store_n(&light_wanted, on, __ATOMIC_RELEASE);
+    if (on != __atomic_load_n(&light_now, __ATOMIC_ACQUIRE)) light_put(on);
+}
+
+/* The program ends: the bottom screen lit for what comes next. */
+void port_3ds_bottom_light_end(void)
+{
+    __atomic_store_n(&light_wanted, 1, __ATOMIC_RELEASE);
+    if (!__atomic_load_n(&light_now, __ATOMIC_ACQUIRE)) light_put(1);
+}
+
 static uint8_t *bottom_front; /* the buffer last shown */
 const uint8_t *port_3ds_bottom_front(void) { return __atomic_load_n(&bottom_front, __ATOMIC_ACQUIRE); }
 
@@ -138,6 +179,7 @@ void port_3ds_bottom_show(void)
     gfxSetDoubleBuffering(GFX_BOTTOM, true);
     present_bottom(port_bottom_picture);
     gspWaitForVBlank();
+    port_3ds_bottom_light(port_bottom_lit());
 }
 
 static void chart_main(void *unused)
@@ -175,6 +217,7 @@ void port_3ds_bottom_start(void)
     }
     port_log("bottom map: could not start the drawing worker");
     port_bottom_enable(0);
+    port_minimap_enable(0);
 }
 
 void port_3ds_bottom_submit(const BottomMap *flight)
@@ -223,6 +266,7 @@ void port_3ds_text_screen(void)
 {
     if (text_screen) return;
     text_screen = 1;
+    port_3ds_bottom_light_end();
     __atomic_store_n(&bottom_front, NULL, __ATOMIC_RELEASE);
     gfxSetDoubleBuffering(GFX_BOTTOM, false);
     consoleInit(GFX_BOTTOM, NULL);
@@ -364,8 +408,18 @@ void port_3ds_modal_draw(const char *title, const char *const *labels, const cha
 {
     static const Colour panel = {16, 24, 44}, edge = {196, 152, 64}, gold = {244, 204, 96}, plain = {226, 226, 226},
                         dim = {150, 156, 170}, bar = {44, 74, 132}, bright = {255, 236, 120}, black = {0, 0, 0};
-    const int left = 48, width = 304, height = 82 + 18 * count, top = (240 - height) / 2; /* 5 items: 172 high */
-    int e, i, pass;
+    /* At most MODAL_ROWS rows shown (8: 226 of the screen's 240 lines); more scroll with the selection, a triangle
+     * above or below the rows saying that more lie there. */
+    enum { MODAL_ROWS = 8 };
+    static int first; /* the first row shown */
+    const int rows = count < MODAL_ROWS ? count : MODAL_ROWS;
+    const int left = 48, width = 304, height = 82 + 18 * rows, top = (240 - height) / 2;
+    int e, i, k, pass;
+
+    if (selected < first) first = selected;
+    if (selected >= first + rows) first = selected - rows + 1;
+    if (first > count - rows) first = count - rows;
+    if (first < 0) first = 0;
 
     /* Into both buffers of the screen, one after the other: the one not shown holds the menu too (remote.py's shot
      * reads that one). */
@@ -380,12 +434,17 @@ void port_3ds_modal_draw(const char *title, const char *const *labels, const cha
             fill(buffer, left + width - 2, top, 2, height, edge);
             text(buffer, left + (width - 16 * (int)strlen(title)) / 2, top + 10, 2, title, gold, &black);
             fill(buffer, left + 12, top + 32, width - 24, 1, edge);
-            for (i = 0; i < count; i++) {
-                int y = top + 42 + i * 18;
+            for (i = first; i < first + rows; i++) {
+                int y = top + 42 + (i - first) * 18;
                 if (i == selected) fill(buffer, left + 8, y - 4, width - 16, 16, bar);
                 text(buffer, left + 16, y, 1, labels[i], i == selected ? bright : plain, NULL);
                 text(buffer, left + width - 16 - 8 * (int)strlen(values[i]), y, 1, values[i],
                      i == selected ? bright : plain, NULL);
+            }
+            for (k = 0; k < 4; k++) { /* triangles of rows 1, 3, 5, 7 pixels wide */
+                int x = left + width / 2 - k;
+                if (first > 0) fill(buffer, x, top + 34 + k, 2 * k + 1, 1, gold);                  /* up */
+                if (first + rows < count) fill(buffer, x, top + 43 + 18 * rows - k, 2 * k + 1, 1, gold); /* down */
             }
             text(buffer, left + (width - 8 * (int)strlen(help)) / 2, top + height - 30, 1, help, dim, NULL);
             if (note) text(buffer, left + (width - 8 * (int)strlen(note)) / 2, top + height - 16, 1, note, dim, NULL);
