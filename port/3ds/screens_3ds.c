@@ -113,40 +113,50 @@ static int update_bottom(uint8_t *buffer, const uint8_t *picture)
     return end != 0;
 }
 
-/* The bottom screen's backlight. The program wants it off while no game is played; the HOME Menu, the next program
- * and any text shown on the bottom screen get it on. The system lights both screens after sleep, so the wish is put
- * again on waking and on coming back from HOME. */
-static int light_wanted = 1, light_now = 1, light_ready;
-static aptHookCookie light_cookie;
+/* The bottom screen's backlight. The program wants it off while no game is played; the HOME Menu and any text shown
+ * on the bottom screen get it on. The system lights both screens after sleep, so the wish is put again on waking and
+ * on coming back from HOME. Nothing is asked of the LCD service once the system closes the program: HOME already has
+ * it lit (it was lit when HOME was pressed), and a call then could keep the program from ending (the console stuck on
+ * "Closing"). The service's session is opened for each call and closed after it: HOME Menu uses the same service, and
+ * a session the program kept open the whole run is the likeliest way the program could stand in its way. */
+static int light_wanted = 1, light_now = 1;
+static aptHookCookie apt_cookie;
+int port_3ds_away; /* HOME, sleep or the close has the console: the GPU is not the program's (gfx_pica.c) */
 
 static void light_put(int on)
 {
-    if (!light_ready) return;
-    if ((on ? GSPLCD_PowerOnBacklight : GSPLCD_PowerOffBacklight)(GSPLCD_SCREEN_BOTTOM) == 0)
-        __atomic_store_n(&light_now, on, __ATOMIC_RELEASE);
+    Result result;
+    if (gspLcdInit() != 0) return;
+    result = (on ? GSPLCD_PowerOnBacklight : GSPLCD_PowerOffBacklight)(GSPLCD_SCREEN_BOTTOM);
+    gspLcdExit();
+    if (result == 0) __atomic_store_n(&light_now, on, __ATOMIC_RELEASE);
 }
 
-static void light_hook(APT_HookType hook, void *unused)
+/* libctru calls it from aptMainLoop, on the game thread. */
+static void apt_hook(APT_HookType hook, void *unused)
 {
+    static const char *const names[] = {"suspended (HOME)", "restored", "asleep", "awake", "closed by the system"};
     (void)unused;
-    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONEXIT) light_put(1);
-    else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP)
+    if ((unsigned)hook < sizeof names / sizeof names[0]) port_log("retrace %u: the program %s", port_frame, names[hook]);
+    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP || hook == APTHOOK_ONEXIT)
+        __atomic_store_n(&port_3ds_away, 1, __ATOMIC_RELEASE);
+    if (hook == APTHOOK_ONSUSPEND) {
+        if (!__atomic_load_n(&light_now, __ATOMIC_ACQUIRE)) light_put(1);
+    } else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) {
+        __atomic_store_n(&port_3ds_away, 0, __ATOMIC_RELEASE);
+        /* the system lit it: light_now no longer says what the screen shows */
         light_put(__atomic_load_n(&light_wanted, __ATOMIC_ACQUIRE));
+    }
 }
 
 void port_3ds_bottom_light(int on)
 {
-    if (!light_ready && !text_screen) {
-        if (gspLcdInit() != 0) return;
-        light_ready = 1;
-        aptHook(&light_cookie, light_hook, NULL);
-    }
     on = on || text_screen;
     __atomic_store_n(&light_wanted, on, __ATOMIC_RELEASE);
     if (on != __atomic_load_n(&light_now, __ATOMIC_ACQUIRE)) light_put(on);
 }
 
-/* The program ends: the bottom screen lit for what comes next. */
+/* The program ends by itself (not closed by the system): the bottom screen lit for what comes next. */
 void port_3ds_bottom_light_end(void)
 {
     __atomic_store_n(&light_wanted, 1, __ATOMIC_RELEASE);
@@ -207,6 +217,7 @@ static void chart_main(void *unused)
 /* Before the remote server starts. No assets are loaded until free flight. */
 void port_3ds_bottom_start(void)
 {
+    aptHook(&apt_cookie, apt_hook, NULL);
     if (!svcCreateEvent(&chart_event, RESET_ONESHOT)) {
         chart_thread = threadCreate(chart_main, NULL, 0x8000, 0x3F, 2, false);
         if (chart_thread) {

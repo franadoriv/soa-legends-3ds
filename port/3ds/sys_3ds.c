@@ -660,13 +660,16 @@ void port_3ds_end_forced(void)
  * complete, then try to put the report on screen. */
 void port_3ds_poll_apt(void)
 {
-    if (!aptMainLoop()) port_3ds_end_forced();
+    if (!aptMainLoop()) {
+        port_log("retrace %u: ending, as the system asks", port_frame);
+        port_3ds_end_forced();
+    }
 }
 
 void port_3ds_end_without_cleanup(void)
 {
     bool closing = aptShouldClose();
-    port_3ds_bottom_light_end();
+    if (!closing) port_3ds_bottom_light_end();
     if (gspHasGpuRight()) GSPGPU_ReleaseRight();
     aptExit();
     /* aptExit defers the last message to libctru's exit callback, which svcExitProcess bypasses. */

@@ -852,11 +852,16 @@ static void hang_report(void)
                  (unsigned long)registers[i + 6], (unsigned long)registers[i + 7]);
 }
 
-/* Until the GPU has drawn the last frame. A hang of the GPU leaves a report (hang_report). */
+/* Until the GPU has drawn the last frame. A hang of the GPU leaves a report (hang_report). While HOME, sleep or the
+ * close has the console (screens_3ds.c port_3ds_away) the GPU is the system's: the frame waits without a report (it
+ * wrote some 600 KB to the SD card each time HOME stayed open for 2 s). */
+extern int port_3ds_away;
+
 static void wait_frame_done(void)
 {
     int waits = 0;
     while (LightEvent_WaitTimeout(&frame_done, 2000000000LL)) {
+        if (__atomic_load_n(&port_3ds_away, __ATOMIC_ACQUIRE)) continue;
         if (++waits <= 3) port_log("PICA: frame %lu not finished by the GPU after %d s", (unsigned long)frames, 2 * waits);
         if (waits == 1) hang_report();
     }
