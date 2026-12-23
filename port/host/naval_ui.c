@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "naval_ui.h"
+#include "port_host.h"
 
 void naval_ui_clear(NavalUi *ui) { ui->count = 0; }
 
@@ -119,6 +120,20 @@ void naval_bar(NavalCanvas *c, int x, int y, int w, int h, int part, int whole, 
     naval_fill(c, x + 1, y + h - 2, full, 1, 0x000000, 70);
 }
 
+/* A plate's words begin at `left` and end `right` from its end; alone, they may reach over its leaves. */
+static int fits_large(const NavalItem *t, int left, int right)
+{
+    return naval_text_width(t->text, NAVAL_BIG) <= t->w - left - (t->icon || t->note ? right : 12);
+}
+
+void naval_ui_alike(NavalUi *ui, int from)
+{
+    int i, small = 0;
+
+    for (i = from; i < ui->count; i++) small |= !fits_large(&ui->item[i], 10, 20);
+    for (i = from; i < ui->count; i++) ui->item[i].small = (uint8_t)small;
+}
+
 static void draw_item(const NavalUi *ui, NavalCanvas *c, const NavalItem *t)
 {
     int lit = !t->off && naval_ui_lit(ui, t->id), sunk = ui->touched == t->id;
@@ -139,7 +154,7 @@ static void draw_item(const NavalUi *ui, NavalCanvas *c, const NavalItem *t)
         left = 12 + icon->w;
     }
     if (t->text) {
-        int big = naval_text_width(t->text, NAVAL_BIG) <= t->w - left - right, room = t->w - left - right;
+        int room = t->w - left - right, big = !t->small && fits_large(t, left, right);
         int w = naval_text_width(t->text, big ? NAVAL_BIG : NAVAL_SMALL);
         int at = icon || t->note ? x + left : x + (t->w - 8 - w) / 2;
         if (t->note && t->note[0]) {
@@ -160,4 +175,23 @@ void naval_ui_draw(const NavalUi *ui, NavalCanvas *c)
     for (i = 0; i < ui->count; i++) draw_item(ui, c, &ui->item[i]);
 }
 
-const char *naval_word(const char *english) { return english; }
+/* -- words ---------------------------------------------------------------------------------------------- */
+
+typedef struct NavalWord { const char *english, *other[3]; } NavalWord; /* French, Spanish, German: one byte a letter */
+extern const NavalWord naval_words[]; /* by the English's bytes; made by tools/naval/words.py */
+extern const int naval_words_count;
+
+const char *naval_word(const char *english)
+{
+    static int language = -2;
+    int low = 0, high = naval_words_count - 1;
+
+    if (language == -2) language = port_language();
+    while (language > 0 && low <= high) {
+        int middle = (low + high) / 2, order = strcmp(english, naval_words[middle].english);
+        if (!order) return naval_words[middle].other[language - 1];
+        if (order < 0) high = middle - 1;
+        else low = middle + 1;
+    }
+    return english;
+}

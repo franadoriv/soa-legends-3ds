@@ -26,7 +26,7 @@ typedef enum NavalStyle {
 
 typedef struct NavalItem {
     int16_t id, x, y, w, h;
-    uint8_t style, off;
+    uint8_t style, off, small; /* small: in small letters whatever its room */
     const char *text, *note, *icon;
 } NavalItem;
 
@@ -44,6 +44,7 @@ typedef struct NavalUi {
  * id; when that has gone it goes to the first thing that can be chosen. */
 void naval_ui_clear(NavalUi *ui);
 NavalItem *naval_ui_add(NavalUi *ui, int id, NavalStyle style, int x, int y, int w, int h, const char *text);
+void naval_ui_alike(NavalUi *ui, int from); /* the plates from this index on: large letters only if they all have the room */
 int naval_ui_step(NavalUi *ui, const NavalInput *in);
 int naval_ui_lit(const NavalUi *ui, int id); /* it is the one the buttons, or the stylus, are on */
 void naval_ui_draw(const NavalUi *ui, NavalCanvas *c);
@@ -57,7 +58,11 @@ void naval_card(NavalCanvas *c, int x, int y, int w, int h);                /* c
 void naval_heading(NavalCanvas *c, int x, int y, const char *text);         /* a cloth label with big letters */
 void naval_bar(NavalCanvas *c, int x, int y, int w, int h, int part, int whole, uint32_t rgb);
 
-/* The screens' words, in the language of the game's text: English when there is no translation. */
-const char *naval_word(const char *english);
+/* The screens' words, in the language of the game's text (lang.c): English when it has none of them. The translations are
+ * port/3ds/naval/words.txt, by the English; tools/naval/words.py makes them part of the program and says which are missing,
+ * do not fit or ask for other figures. It finds the English in the sources: what is written in a call of naval_word or in
+ * NAVAL_SAYS(), which marks what a table or a function hands to naval_word later. */
+const char *naval_word(const char *english) __attribute__((format_arg(1)));
+#define NAVAL_SAYS(english) english
 
 #endif

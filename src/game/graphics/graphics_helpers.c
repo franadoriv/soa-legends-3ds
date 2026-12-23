@@ -588,11 +588,11 @@ static void titleDrawNavalOption(f32 depth)
     static spriteImage word, cursor;
 
     part = *titleContinueImage.uv; /* the atlas */
-    part.u0 = 704.0f / 1024.0f; part.v0 = 352.0f / 512.0f; part.u1 = 872.0f / 1024.0f; part.v1 = 388.0f / 512.0f;
+    part.u0 = 704.0f / 1024.0f; part.v0 = 352.0f / 512.0f; part.u1 = 912.0f / 1024.0f; part.v1 = 388.0f / 512.0f;
     quad = *titleContinueImage.sprite;
-    quad.uvIndex = 0; quad.x1 = 168.0f; quad.y1 = 36.0f;
+    quad.uvIndex = 0; quad.x1 = 208.0f; quad.y1 = 36.0f;
     word = titleContinueImage;
-    word.uv = &part; word.sprite = &quad; word.count = 1; word.unkC = 168.0f; word.unk10 = 36.0f; word.x = 264.0f; word.y = 370.0f;
+    word.uv = &part; word.sprite = &quad; word.count = 1; word.unkC = 208.0f; word.unk10 = 36.0f; word.x = 264.0f; word.y = 370.0f;
     depth = titleDrawSpriteAndAdvanceDepth(&word, 0, 0, depth, titleMenuZero[0],
                         titleMenuWork->optionBrightness[2].value[0], titleMenuWork->optionAlpha[2].value[0]);
     if (titleMenuWork->selection != 2) return;

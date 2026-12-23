@@ -77,7 +77,7 @@ static int captain(int matches, int practice, FILE *out)
     uint32_t start = real_ms();
     int done = 0, fresh = 1, wait = 0;
 
-    naval_session_start(host_here ? "Host" : "Guest", practice, 2, real_ms());
+    naval_session_start(host_here ? "Host" : "Guest", practice ? "Harbour captain" : NULL, 2, real_ms());
     while (done < matches) {
         NavalStage stage;
         naval_session_poll(real_ms());

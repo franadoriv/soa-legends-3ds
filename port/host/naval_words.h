@@ -20,9 +20,10 @@ const char *naval_order_icon(const NavalShip *ship, int kind, int what, int smal
 
 /* What a thing does, in at most 20 letters: "+1200 hull". `ship` carries it; `phase` is NULL or what its harm would be. */
 void naval_thing_words(const NavalShip *ship, const NavalThing *thing, int32_t harm, char out[32]);
-/* A piece in a line of figures (at most 34 letters), on a ship that has the rest of `fit` (NULL: nothing); and in a
+/* A piece in a line of figures (at most 44 letters), on a ship that has the rest of `fit` (NULL: nothing); and in a
  * sentence or two of the port's own. */
-void naval_piece_figures(int ship, const NavalFit *with, int piece, char out[48]);
-void naval_piece_story(int ship, int piece, char out[200]);
+void naval_piece_figures(int ship, const NavalFit *with, int piece, char out[64]);
+#define NAVAL_STORY 320
+void naval_piece_story(int ship, int piece, char out[NAVAL_STORY]);
 
 #endif

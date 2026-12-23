@@ -45,6 +45,7 @@ int naval_text_width(const char *text, int how);
 void naval_text(NavalCanvas *c, int x, int y, const char *text, uint32_t rgb, int how);
 void naval_number(NavalCanvas *c, int x, int y, int value, uint32_t rgb, int how);
 /* Text broken at its spaces into lines of at most w pixels; the height it took. */
+int naval_paragraph_lines(int w, const char *text); /* how many, in small letters */
 int naval_paragraph(NavalCanvas *c, int x, int y, int w, const char *text, uint32_t rgb, int how);
 
 /* The files these need, begun to be read (the first drawing does it too), and whether they are. */

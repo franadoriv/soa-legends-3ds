@@ -14,7 +14,10 @@ enum { NO_PANEL, PHRASES, SURE, SHIPS };
 #define OPTIONS 4 /* in a drawer */
 
 static const char *const tokens[KINDS] = {"order-cannon", "order-great", "order-guard", "order-focus", "order-magic", "order-item", "order-crew"};
-static const char *const kind_names[KINDS] = {"Guns", "Great cannon", "Guard", "Focus", "Magic", "Locker", "Crew"};
+static const char *const kind_names[KINDS] = {
+    NAVAL_SAYS("Guns"), NAVAL_SAYS("Great cannon"), NAVAL_SAYS("Guard"), NAVAL_SAYS("Focus"),
+    NAVAL_SAYS("Magic"), NAVAL_SAYS("Locker"), NAVAL_SAYS("Crew")
+};
 
 /* The picture's places (port/3ds/naval/table.png), and the drawer's over it. */
 static const int column_x[NAVAL_PHASES] = {45, 112, 179, 246}, column_w = 65;
@@ -468,9 +471,11 @@ static void panel_things(void)
     if (t.panel == PHRASES) {
         for (i = 0; i < NAVAL_PHRASES; i++)
             naval_ui_add(&t.ui, ID_PHRASE + i, NAVAL_PLATE, 8 + (i & 1) * 154, 12 + (i >> 1) * 42, 150, 38, naval_phrase(i));
+        naval_ui_alike(&t.ui, 0);
         naval_ui_add(&t.ui, ID_CLOSE, NAVAL_PLATE, 8, 194, 84, 38, naval_word("Back"));
         naval_ui_add(&t.ui, ID_SHIPS, NAVAL_PLATE, 96, 194, 102, 38, naval_word("Ships"));
         naval_ui_add(&t.ui, ID_SURRENDER, NAVAL_PLATE, 202, 194, 110, 38, naval_word("Surrender"));
+        naval_ui_alike(&t.ui, NAVAL_PHRASES);
     } else if (t.panel == SURE) {
         naval_ui_add(&t.ui, ID_CLOSE, NAVAL_PLATE, 24, 150, 130, 42, naval_word("No"));
         naval_ui_add(&t.ui, ID_SURE, NAVAL_PLATE, 166, 150, 130, 42, naval_word("Yes"));
@@ -633,7 +638,7 @@ static void draw_strip(NavalCanvas *c)
         int left = (int)((naval_session_left_ms() + 999) / 1000), spirit = naval_spirit_before(match, mine(), &t.orders, NAVAL_PHASES);
         int open = naval_session_table_open(), i;
         int ahead = stage == NAVAL_STAGE_PLANNING && looks_ahead();
-        snprintf(text, sizeof text, "%s %d/%d", naval_word("Turn"), match->turn + ahead, NAVAL_TURNS);
+        snprintf(text, sizeof text, naval_word("Turn %d/%d"), match->turn + ahead, NAVAL_TURNS);
         naval_text(c, 22, 13, text, ahead ? NAVAL_GOLD : WHITE, 0);
         if (open && stage == NAVAL_STAGE_PLANNING && may_look()) naval_text(c, 12, 13, ahead ? "<" : ">", NAVAL_GOLD, 0);
         if (open && stage == NAVAL_STAGE_PLANNING) {
@@ -660,11 +665,13 @@ static void draw_strip(NavalCanvas *c)
                 if (act->done) hull[0] = act->hull[mine()], hull[1] = act->hull[mine() ^ 1];
             }
         }
+        k = naval_text_width(naval_word("You"), 0), i = naval_text_width(naval_word("Foe"), 0);
+        k = (k > i ? k : i) + 6; /* the bars begin after the longer word */
         for (i = 0; i < 2; i++) {
             const NavalShip *ship = &before->side[mine() ^ i].ship;
             int x = 20 + i * 142;
             naval_text(c, x, 13, naval_word(i ? "Foe" : "You"), i ? RED : GREEN, 0);
-            naval_bar(c, x + 24, 13, 72, 11, hull[i], ship->hull, hull[i] * 4 < ship->hull ? 0xE04828 : 0x38C040);
+            naval_bar(c, x + k, 13, 96 - k, 11, hull[i], ship->hull, hull[i] * 4 < ship->hull ? 0xE04828 : 0x38C040);
             naval_number(c, x + 134, 13, (int)hull[i], WHITE, NAVAL_RIGHT);
         }
     }
@@ -757,7 +764,7 @@ static void draw_ahead(NavalCanvas *c)
         int x = column_x[i], phase = NAVAL_PHASES + i, torpedoes, batteries, used;
         int burst = wind->great[me] && my_ship()->weapon[NAVAL_MOUNTS].kind == NAVAL_GREAT;
         draw_winds(c, x, wind);
-        naval_text(c, x + column_w - (burst ? 34 : 19), GRID_Y + 2, wind->first == me ? naval_word("1st") : "", GREEN, 0);
+        if (wind->first == me) naval_text(c, x + column_w - (burst ? 16 : 1), GRID_Y + 2, naval_word("1st"), GREEN, NAVAL_RIGHT);
         coming(me, phase, &torpedoes, &batteries);
         used = draw_coming(c, x + column_w - 21, 85, torpedoes, batteries, 0);
         if (t.aiming && phase >= first && phase <= last) {
@@ -826,7 +833,7 @@ static void draw_plan(NavalCanvas *c)
         NavalMatch then;
         draw_winds(c, x, &match->wind[i]);
         naval_foresee(match, me, &t.orders, i, &then); /* one made quick acts first */
-        naval_text(c, x + column_w - (burst ? 34 : 19), GRID_Y + 2, naval_acts_first(&then, me, i) ? naval_word("1st") : "", GREEN, 0);
+        if (naval_acts_first(&then, me, i)) naval_text(c, x + column_w - (burst ? 16 : 1), GRID_Y + 2, naval_word("1st"), GREEN, NAVAL_RIGHT);
         draw_order(c, i);
         if (t.aiming && i >= first && i <= last) {
             int lit = battery ? i <= t.arrival : i == t.arrival;
@@ -851,7 +858,7 @@ static int act_words(const NavalShip *ship, const NavalAct *act, char text[24], 
     else if (act->mended) snprintf(text, 24, "+%d", (int)act->mended), *rgb = GREEN;
     else if (act->kind == NAVAL_USE && ship->thing[act->what].effect == NAVAL_SET_STATE) state = ship->thing[act->what].state;
     else if (act->shots) snprintf(text, 24, "%s", naval_word(stopped ? "stopped" : "miss")), *rgb = SOFT;
-    else if (act->launched > NAVAL_PHASES) snprintf(text, 24, "%s %s", naval_word("next"), naval_phase_names[(act->launched - 1) % NAVAL_PHASES]), *rgb = ORANGE;
+    else if (act->launched > NAVAL_PHASES) snprintf(text, 24, naval_word("next %s"), naval_phase_names[(act->launched - 1) % NAVAL_PHASES]), *rgb = ORANGE;
     else if (act->launched) snprintf(text, 24, "%s", naval_word("away")), *rgb = ORANGE;
     else if (act->spirit > 0) snprintf(text, 24, "+%d", act->spirit), *rgb = 0x60C8FF;
     return state;
@@ -907,14 +914,14 @@ static void draw_show(NavalCanvas *c)
 static const char *refusal_words(NavalRefusal why, int shortly)
 {
     switch (why) {
-    case NAVAL_NO_SPIRIT: return shortly ? "no spirit" : "Not enough spirit in this phase: focus before it.";
-    case NAVAL_NO_WIND: return shortly ? "needs a star" : "The great cannon needs the wind of a phase marked with a star.";
-    case NAVAL_NONE_LEFT: return shortly ? "none left" : "None is left in this battle.";
-    case NAVAL_NO_ROOM: return shortly ? "too late" : "A torpedo hits in a later phase: there is none after this one.";
-    case NAVAL_BUSY: return shortly ? "still firing" : "That gun still fires from the turn before.";
-    case NAVAL_NO_POINTS: return shortly ? "no spells left" : "The officer of this phase has no spells left.";
-    case NAVAL_NO_VOICE: return shortly ? "silenced" : "Your ship is silenced: no spells for now.";
-    default: return shortly ? "" : "Your ship does not have it.";
+    case NAVAL_NO_SPIRIT: return shortly ? NAVAL_SAYS("no spirit") : NAVAL_SAYS("Not enough spirit in this phase: focus before it.");
+    case NAVAL_NO_WIND: return shortly ? NAVAL_SAYS("needs a star") : NAVAL_SAYS("The great cannon needs the wind of a phase marked with a star.");
+    case NAVAL_NONE_LEFT: return shortly ? NAVAL_SAYS("none left") : NAVAL_SAYS("None is left in this battle.");
+    case NAVAL_NO_ROOM: return shortly ? NAVAL_SAYS("too late") : NAVAL_SAYS("A torpedo hits in a later phase: there is none after this one.");
+    case NAVAL_BUSY: return shortly ? NAVAL_SAYS("still firing") : NAVAL_SAYS("That gun still fires from the turn before.");
+    case NAVAL_NO_POINTS: return shortly ? NAVAL_SAYS("no spells left") : NAVAL_SAYS("The officer of this phase has no spells left.");
+    case NAVAL_NO_VOICE: return shortly ? NAVAL_SAYS("silenced") : NAVAL_SAYS("Your ship is silenced: no spells for now.");
+    default: return shortly ? "" : NAVAL_SAYS("Your ship does not have it.");
     }
 }
 
@@ -939,7 +946,7 @@ static void order_figures(int kind, int what, int phase, int hits, char out[64])
 
     out[0] = 0;
     naval_foresee(naval_session_match(), mine(), &t.orders, phase, &then);
-    if (kind == NAVAL_FIRE) snprintf(out, 64, "%s %d%%, %s %d", naval_word("hits"), naval_chance(&then, mine(), what, hits), naval_word("about"),
+    if (kind == NAVAL_FIRE) snprintf(out, 64, naval_word("hits %d%%, about %d"), naval_chance(&then, mine(), what, hits),
                                      (int)naval_damage(&then, mine(), what, hits, hits == phase));
     else if (kind == NAVAL_USE) {
         char words[32];
@@ -970,8 +977,10 @@ static void foot_words(char out[200], uint32_t *rgb)
         *rgb = NAVAL_GOLD;
         if (weapon_kind(order) == NAVAL_BATTERY) {
             int volleys = t.arrival - t.phase + 1;
-            snprintf(out, 200, "%s\n%s %s%s: %d %s, %s %d", naval_word("Until which phase does it fire?"), naval_word("to"), next ? naval_word("next ") : "",
-                     naval_phase_names[t.arrival % NAVAL_PHASES], volleys, naval_word(volleys == 1 ? "volley" : "volleys"), naval_word("spirit"),
+            char where[24];
+            snprintf(where, sizeof where, next ? naval_word("next %s") : "%s", naval_phase_names[t.arrival % NAVAL_PHASES]);
+            snprintf(out, 200, naval_word(volleys == 1 ? "Until which phase does it fire?\nto %s: %d volley, spirit %d"
+                                                       : "Until which phase does it fire?\nto %s: %d volleys, spirit %d"), where, volleys,
                      ship->weapon[order->what].cost * volleys);
             return;
         }
@@ -991,8 +1000,8 @@ static void foot_words(char out[200], uint32_t *rgb)
         for (i = 0; i < NAVAL_PHASES; i++) all += torpedoes_at_me(i);
         for (i = 0; i < NAVAL_PHASES; i++)
             if (torpedoes_at_me(i)) used += (size_t)snprintf(where + used, sizeof where - used, "%s%s", used ? ", " : "", naval_phase_names[i]);
-        snprintf(out, 200, "%s %s.\n%s", naval_word(all > 1 ? "Torpedoes come at you in" : "A torpedo comes at you in"), where,
-                 naval_word(all > 1 ? "Guard there: they do half." : "Guard there: it does half."));
+        snprintf(out, 200, naval_word(all > 1 ? "Torpedoes come at you in %s.\nGuard there: they do half."
+                                              : "A torpedo comes at you in %s.\nGuard there: it does half."), where);
         *rgb = RED;
         return;
     }
@@ -1004,19 +1013,19 @@ static void foot_words(char out[200], uint32_t *rgb)
                  figures[0] ? figures : naval_word(order->kind == NAVAL_GUARD ? "what hits here does half" : "gives spirit for what comes after"));
         return;
     }
-    if (!armed(t.kind)) snprintf(out, 200, "%s: %s", naval_word(kind_names[t.kind]), naval_word("your ship carries none."));
+    if (!armed(t.kind)) snprintf(out, 200, naval_word("%s: your ship carries none."), naval_word(kind_names[t.kind]));
     else if (t.kind == GREAT) {
         order_figures(NAVAL_FIRE, NAVAL_MOUNTS, t.phase, t.phase, figures);
-        snprintf(out, 200, "%s: %s %d\n%s; %s", weapon_name(ship, NAVAL_MOUNTS), naval_word("spirit"), ship->weapon[NAVAL_MOUNTS].cost, figures, naval_word("needs a star"));
+        snprintf(out, 200, naval_word("%s: spirit %d\n%s; needs a star"), weapon_name(ship, NAVAL_MOUNTS), ship->weapon[NAVAL_MOUNTS].cost, figures);
     } else if (t.kind == GUARD) snprintf(out, 200, "%s", naval_word("Guard: what hits in this phase does half. Costs nothing."));
-    else if (t.kind == FOCUS) snprintf(out, 200, "%s +%d: %s", naval_word("Focus"), naval_focus_gives(ship), naval_word("spirit for the phases after. An empty phase is one too."));
+    else if (t.kind == FOCUS) snprintf(out, 200, naval_word("Focus +%d: spirit for the phases after. An empty phase is one too."), naval_focus_gives(ship));
     else {
         int ready = ready_in(t.kind, t.phase), i;
         for (i = 0; i < NAVAL_PHASES && t.kind == GUNS; i++) /* one ordered in another phase could move: it is not counted */
             ready -= i != t.phase && weapon_kind(&t.orders.phase[i]) != NAVAL_NO_WEAPON && t.orders.phase[i].what < NAVAL_MOUNTS &&
                      refusal(GUNS, t.orders.phase[i].what, t.phase) == NAVAL_ALLOWED;
-        snprintf(out, 200, "%s, %s %s (%s): %d %s\n%s", naval_word(kind_names[t.kind]), naval_word("phase"), naval_phase_names[t.phase], officer_name(t.phase),
-                 ready, naval_word("ready"), naval_word(t.kind == GUNS ? "Each gun fires once in a turn." : t.kind == MAGIC ? "Spells never miss." :
+        snprintf(out, 200, naval_word("%s, phase %s (%s): %d ready\n%s"), naval_word(kind_names[t.kind]), naval_phase_names[t.phase], officer_name(t.phase),
+                 ready, naval_word(t.kind == GUNS ? "Each gun fires once in a turn." : t.kind == MAGIC ? "Spells never miss." :
                                                         t.kind == ITEMS ? "Things cost no spirit." : "Once each in a battle."));
     }
 }
@@ -1033,7 +1042,7 @@ static void draw_option(NavalCanvas *c, int i)
     uint32_t ink = off ? 0x7A6C54 : NAVAL_INK, soft = off ? 0x8A7C64 : NAVAL_INK_SOFT;
     const char *name, *icon;
     const NavalPicture *picture;
-    char text[64], third[48] = "";
+    char text[64], third[64] = "";
     NavalMatch then;
 
     naval_stretch(c, lit ? "square-on" : "square", x, y, OPTION_W, OPTION_H, 6, 6, 6, 6, is ? off && !lit ? 200 : 255 : 90);
@@ -1049,11 +1058,11 @@ static void draw_option(NavalCanvas *c, int i)
         const NavalWeapon *w = &ship->weapon[what];
         int hits = w->kind == NAVAL_TORPEDO ? t.phase + 1 : t.phase;
         name = weapon_name(ship, what), icon = naval_weapon_icon(w->kind, 1), cost = w->cost;
-        if (hits < 2 * NAVAL_PHASES) snprintf(text, sizeof text, "%d%%  %s %d", naval_chance(&then, mine(), what, hits), naval_word("about"), (int)naval_damage(&then, mine(), what, hits, hits == t.phase));
-        if (w->kind == NAVAL_BATTERY) snprintf(third, sizeof third, "+%d %s", w->reach, naval_word(w->reach == 1 ? "phase" : "phases"));
-        else if (w->kind == NAVAL_TORPEDO) snprintf(third, sizeof third, "%s %d %s", naval_word("within"), w->reach, naval_word(w->reach == 1 ? "phase" : "phases"));
+        if (hits < 2 * NAVAL_PHASES) snprintf(text, sizeof text, naval_word("%d%%  about %d"), naval_chance(&then, mine(), what, hits), (int)naval_damage(&then, mine(), what, hits, hits == t.phase));
+        if (w->kind == NAVAL_BATTERY) snprintf(third, sizeof third, naval_word(w->reach == 1 ? "+%d phase" : "+%d phases"), w->reach);
+        else if (w->kind == NAVAL_TORPEDO) snprintf(third, sizeof third, naval_word(w->reach == 1 ? "within %d phase" : "within %d phases"), w->reach);
         else snprintf(third, sizeof third, "%s", naval_word("one volley"));
-        if (ordered >= 0 && ordered != t.phase) snprintf(third, sizeof third, "%s %s", naval_word("moves from"), naval_phase_names[ordered]);
+        if (ordered >= 0 && ordered != t.phase) snprintf(third, sizeof third, naval_word("moves from %s"), naval_phase_names[ordered]);
     } else {
         const NavalThing *thing = &ship->thing[what];
         name = naval_piece_name(thing->piece, ship->id), icon = naval_piece_icon(thing->piece), cost = thing->cost;
@@ -1064,7 +1073,7 @@ static void draw_option(NavalCanvas *c, int i)
             int uses = naval_uses_before(match, mine(), &t.orders, t.phase, what);
             naval_thing_words(ship, thing, naval_thing_damage(&then, mine(), what, t.phase), text);
             if (t.kind == MAGIC) snprintf(third, sizeof third, "%s: %d", officer_name(t.phase), naval_points_before(match, mine(), &t.orders, t.phase));
-            else if (t.kind == ITEMS) snprintf(third, sizeof third, "%s %d", naval_word("left:"), uses);
+            else if (t.kind == ITEMS) snprintf(third, sizeof third, naval_word("left: %d"), uses);
             else snprintf(third, sizeof third, "%s", naval_word("once"));
         }
     }
@@ -1073,7 +1082,7 @@ static void draw_option(NavalCanvas *c, int i)
     cut_text(c, x + 29, y + 5, OPTION_W - 33, name, ink);
     if (t.kind != GUNS && is == 1 && ship->thing[what].effect == NAVAL_SET_STATE) {
         naval_draw(c, naval_picture(naval_state_icon(ship->thing[what].state)), x + 29, y + 18, off ? 130 : 255, off ? NAVAL_GREY : 0);
-        snprintf(text, sizeof text, "%d %s", ship->thing[what].turns, naval_word(ship->thing[what].turns == 1 ? "turn" : "turns"));
+        snprintf(text, sizeof text, naval_word(ship->thing[what].turns == 1 ? "%d turn" : "%d turns"), ship->thing[what].turns);
         naval_text(c, x + 47, y + 19, text, ink, 0);
     } else cut_text(c, x + 29, y + 19, OPTION_W - 33, text, ink);
     if (why != NAVAL_ALLOWED) naval_text(c, x + 8, y + 33, naval_word(refusal_words(why, 1)), RED_INK, 0);
@@ -1108,7 +1117,9 @@ static void draw_ships(NavalCanvas *c)
     const NavalFit *fit = t.theirs ? naval_session_their_fit() : naval_session_my_fit();
     const char *name = naval_ship_name(ship->id);
     char text[48];
-    static const char *const names[] = {"Armour", "Magic armour", "Dodge", "Critical", "Spells"};
+    static const char *const names[] = {
+        NAVAL_SAYS("Armour"), NAVAL_SAYS("Magic armour"), NAVAL_SAYS("Dodge"), NAVAL_SAYS("Critical"), NAVAL_SAYS("Spells")
+    };
     int values[5];
 
     values[0] = ship->defence, values[1] = ship->shield, values[2] = ship->dodge, values[3] = ship->sharp, values[4] = ship->magic;
@@ -1138,7 +1149,7 @@ static void draw_ships(NavalCanvas *c)
         int x = 14 + (rows & 1) * 66;
         if (!s->state[i]) continue;
         naval_put(c, naval_state_icon(i), x, y + 2 + rows / 2 * 15);
-        snprintf(text, sizeof text, "%d %s", s->state[i], naval_word(s->state[i] == 1 ? "turn" : "turns"));
+        snprintf(text, sizeof text, naval_word(s->state[i] == 1 ? "%d turn" : "%d turns"), s->state[i]);
         naval_text(c, x + 17, y + 3 + rows / 2 * 15, text, NAVAL_INK, 0), rows++;
     }
     for (rows = 0, i = 0; i < NAVAL_WEAPONS; i++) rows += ship->weapon[i].kind != NAVAL_NO_WEAPON;
@@ -1266,7 +1277,7 @@ void naval_table_draw(NavalCanvas *c)
         if (t.heard >= 0) bubble(c, 195, naval_session_their_name(), t.heard, NAVAL_GOLD);
         if (t.said >= 0) bubble(c, 209, naval_word("You"), t.said, WHITE);
     } else if (stage == NAVAL_STAGE_SHOWING) draw_seen(c);
-    else naval_paragraph(c, 12, 195, 218, text, rgb, 0);
+    else naval_paragraph(c, 12, naval_paragraph_lines(218, text) > 2 ? 190 : 195, 218, text, rgb, 0);
 
     if (planning && t.aiming && other_turn(0)) naval_text(c, 273, 203, naval_word(looks_ahead() ? "This turn" : "Next turn"), NAVAL_CREAM, NAVAL_CENTRE | NAVAL_SHADOW);
     else naval_text(c, 273, planning ? 197 : 203, naval_word(planning ? "Send" : stage == NAVAL_STAGE_SEALED ? "Sealed" : ""), planning ? NAVAL_CREAM : 0x5C2C10,

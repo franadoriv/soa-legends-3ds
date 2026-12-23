@@ -99,8 +99,9 @@ static void send_rules(void)
     send(ROOM, body, sizeof body);
 }
 
-void naval_session_start(const char *name, int practice, int skill, uint32_t now_ms)
+void naval_session_start(const char *name, const char *rival, int skill, uint32_t now_ms)
 {
+    int practice = rival != NULL;
     unsigned i;
 
     memset(&s, 0, sizeof s);
@@ -112,7 +113,7 @@ void naval_session_start(const char *name, int practice, int skill, uint32_t now
     s.heard = -1;
     for (i = 0; name && name[i] && i < NAVAL_NAME - 1; i++) s.name[i] = name[i];
     s.stage = practice ? NAVAL_STAGE_DOCK : NAVAL_STAGE_MEETING;
-    if (practice) snprintf(s.their_name, sizeof s.their_name, "Harbour captain");
+    if (practice) snprintf(s.their_name, sizeof s.their_name, "%s", rival);
 }
 
 static void to_dock(void)

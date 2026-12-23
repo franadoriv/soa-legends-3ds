@@ -228,7 +228,8 @@ own bytes again where the cache's quick check does not look). Two kinds:
   RGB5A3 and RGBA8 textures. A seventh word `whole` makes the picture replace its whole rectangle, its transparent
   texels too (written `=.rgba`), so nothing of the game's picture is left at its edges: the save screens' microSD
   cards (in place of the memory cards: the slots and the end of the save's progress bar) and the 3DS (in place of
-  the GameCube at the bar's start), made by an image generator and fitted by `build/art/sources/card3ds/`.
+  the GameCube at the bar's start), made by an image generator and fitted by `build/art/sources/card3ds/`. A last word
+  `en`, `fr`, `es` or `de` keeps the picture for that language of the game's text (`en` is the American text's too).
 - whole textures: `python tools/3ds/texture.py DUMP PICTURE.png` makes one from a PNG of the texture's size, in the
   texture's own encoding, into `build/art/textures/` (I4, I8, IA4, IA8, RGB565, RGB5A3 and RGBA8; not CMPR or the
   formats with a palette). DUMP names the texture: a file the PC build writes for each texture it meets with
@@ -236,7 +237,8 @@ own bytes again where the cache's quick check does not look). Two kinds:
   last part, `WxH-fF-sSUM`. These are made from the game's textures: they stay in `build/`, never in the repository.
 
 `python tools/3ds/texture.py --pack FOLDER` writes both into FOLDER as the program reads them (a layer as
-`F-WxH-SUM+X+Y+LWxLH.rgba`, a whole one `F-WxH-SUM+X+Y+LWxLH=.rgba`); run.py and `remote.py send` do that into the RomFS's `textures/`, which the program reads
+`F-WxH-SUM+X+Y+LWxLH.rgba`, a whole one `F-WxH-SUM+X+Y+LWxLH=.rgba`, one for a language with its two letters before
+`.rgba`); run.py and `remote.py send` do that into the RomFS's `textures/`, which the program reads
 (the log names each picture's first uses). The PC build reads a folder given by `SOAL_TEXTURES=FOLDER` (none by
 default).
 

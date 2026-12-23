@@ -1,6 +1,7 @@
 /* Drawing for the naval battles' screens: naval_canvas.h. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 
 #include "naval_canvas.h"
@@ -254,9 +255,11 @@ void naval_outline(NavalCanvas *c, int x, int y, int w, int h, uint32_t rgb)
 
 /* -- letters -------------------------------------------------------------------------------------------- */
 
-/* FontData.US's first 48 cells: 24x24 texels of I4, two letters each, from the space on. */
-static uint8_t cells[48][288];
-static int cells_there;
+/* The game's font: cells of 24x24 texels of I4, two letters each, from the space on. FontData.US has them to 0x7F (its
+ * first group's first 48); FontData.EU, a language pack's, to 0xFF. */
+#define CELLS 112
+static uint8_t cells[CELLS][288];
+static int cells_there; /* how many */
 
 static void read_letters(void)
 {
@@ -264,17 +267,19 @@ static void read_letters(void)
     uint8_t *data = malloc(0x14000);
     FILE *f;
     size_t size = 0;
-    unsigned i, j;
+    unsigned i, j, count = 0;
 
-    snprintf(path, sizeof path, "%s/FontData.US", port_setting("SOAL_DISC", "build/disc-extract/files"));
+    if (port_text_single_byte() && port_language_root()) snprintf(path, sizeof path, "%s/FontData.EU", port_language_root());
+    else snprintf(path, sizeof path, "%s/FontData.US", port_setting("SOAL_DISC", "build/disc-extract/files")), count = 48;
     f = fopen(path, "rb");
     if (f && data) size = fread(data, 1, 0x14000, f);
     if (f) fclose(f);
     if (size > 64 && !memcmp(data, "AFNT", 4) && be32(data + 8) < size - 8) {
         const uint8_t *group = data + be32(data + 8);
         uint32_t list = be32(group);
-        cells_there = be32(group + 4) >= 48 && list < size - 8 * 48;
-        for (i = 0; i < 48 && cells_there; i++) {
+        if (!count) count = be32(group + 4) < CELLS ? be32(group + 4) : CELLS;
+        if (be32(group + 4) >= count && list < size - 8 * count) cells_there = (int)count;
+        for (i = 0; i < count && cells_there; i++) {
             const uint8_t *record = data + list + 8 * i;
             uint32_t at = be32(record + 4), bytes = be16(record + 2), n = 0;
             if (at > size || bytes > size - at) { cells_there = 0; break; }
@@ -293,7 +298,7 @@ static void read_letters(void)
 static const uint8_t *big_cell(unsigned code)
 {
     naval_canvas_read();
-    return naval_canvas_ready() && cells_there && code >= 0x20 && code < 0x80 ? cells[(code - 0x20) >> 1] : NULL;
+    return naval_canvas_ready() && code >= 0x20 && (int)((code - 0x20) >> 1) < cells_there ? cells[(code - 0x20) >> 1] : NULL;
 }
 
 static void letter(NavalCanvas *c, int x, int y, unsigned code, uint32_t rgb, int big)
@@ -338,6 +343,27 @@ void naval_number(NavalCanvas *c, int x, int y, int value, uint32_t rgb, int how
     naval_text(c, x, y, text, rgb, how);
 }
 
+/* How many letters the first line of a text takes. A figure with its sign stays beside its word. */
+static int first_line(const char *text, int most)
+{
+    int n = (int)strcspn(text, "\n"), cut;
+
+    if (n <= most) return n;
+    for (cut = most; cut > 0 && (text[cut] != ' ' || ((text[cut + 1] == '+' || text[cut + 1] == '-') && isdigit((uint8_t)text[cut + 2]))); cut--) {}
+    return cut ? cut : most;
+}
+
+int naval_paragraph_lines(int w, const char *text)
+{
+    int lines;
+
+    for (lines = 0; *text; lines++) {
+        text += first_line(text, w / 6);
+        if (*text == ' ' || *text == '\n') text++;
+    }
+    return lines;
+}
+
 int naval_paragraph(NavalCanvas *c, int x, int y, int w, const char *text, uint32_t rgb, int how)
 {
     int most = w / (how & NAVAL_BIG ? 12 : 6), step = how & NAVAL_BIG ? 24 : 13, top = y;
@@ -345,11 +371,7 @@ int naval_paragraph(NavalCanvas *c, int x, int y, int w, const char *text, uint3
 
     if (most > (int)sizeof line - 1) most = (int)sizeof line - 1;
     while (*text) {
-        int n = (int)strcspn(text, "\n"), cut;
-        if (n > most) {
-            for (cut = most; cut > 0 && text[cut] != ' '; cut--) {}
-            n = cut ? cut : most;
-        }
+        int n = first_line(text, most);
         memcpy(line, text, (size_t)n), line[n] = 0;
         naval_text(c, how & NAVAL_CENTRE ? x + w / 2 : x, y, line, rgb, how);
         y += step;

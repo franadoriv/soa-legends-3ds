@@ -249,6 +249,14 @@ def naval_art():
                      "        \".incbin \\\"%s\\\"\\n.previous\\n\");\n" % (hashlib.sha1(block).hexdigest(), path.as_posix()))
 
 
+def naval_words():
+    # The words of the naval battles' screens in the game's languages, port/3ds/naval/words.txt.
+    sys.path.insert(0, str(ROOT / "tools" / "naval"))
+    import words
+
+    write_if_changed(GEN / "naval_words_table.c", words.table())
+
+
 # -- function addresses stored in data ------------------------------------------------------------------
 
 
@@ -548,7 +556,8 @@ def main():
             jobs += [(group, source, flags, stamp) for source in sorted(ROOT.glob(pattern))]
     bottom_picture()
     naval_art()
-    for source in ("funcptrs.c", "bottom_picture.c", "naval_art.c"):
+    naval_words()
+    for source in ("funcptrs.c", "bottom_picture.c", "naval_art.c", "naval_words_table.c"):
         jobs.append(("host", GEN / source, GROUPS["host"][1], stamp))
     remove_orphans(jobs)
     failed, built = [], 0

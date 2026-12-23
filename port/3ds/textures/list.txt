@@ -2,13 +2,17 @@
 # the files the program reads). One a line: the picture (a PNG in this folder, with alpha), the game texture it goes
 # over (its format in hexadecimal, width x height, and the sum of its bytes as gfx_tex.c's sum_of gives it), and where
 # the picture's top left corner goes in that texture (texels from its top left). Only for the formats RGB565 (4),
-# RGB5A3 (5) and RGBA8 (6).
+# RGB5A3 (5) and RGBA8 (6). Then, if wanted: "whole", and the language of the game's text it is for (en, fr, es or de;
+# en is the American text's too).
 #
 # The "3D" under the title logo, in the title screen's atlas.
 title-3d.png 5 1024x512 C39D43DF 513 199
 #
 # "Naval Battles", the title menu's third option (docs/naval-battles.md), where the atlas is empty.
-title-naval.png 5 1024x512 C39D43DF 704 352 whole
+title-naval.png 5 1024x512 C39D43DF 704 352 whole en
+title-naval-fr.png 5 1024x512 C39D43DF 704 352 whole fr
+title-naval-es.png 5 1024x512 C39D43DF 704 352 whole es
+title-naval-de.png 5 1024x512 C39D43DF 704 352 whole de
 #
 # The save screens: microSD cards in place of the memory cards in the menus' atlas (the slots, front; the end of the
 # save's progress bar, turned), and a 3DS in place of the GameCube at the bar's start (a texture of its own). Whole:

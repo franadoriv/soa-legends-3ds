@@ -340,7 +340,7 @@ static void testing(void)
             else naval_link_join(by, how, port_setting("SOAL_NAVAL_NAME", "Guest"), port_naval_now());
         }
         b.luck = port_naval_now() | 1;
-        if (b.practice) naval_session_start("Captain", 1, 2, port_naval_now());
+        if (b.practice) naval_session_start("Captain", "Harbour captain", 2, port_naval_now());
     }
     if (!b.practice && naval_session_stage() == NAVAL_STAGE_NONE) {
         static char told[32];
@@ -361,7 +361,7 @@ static void testing(void)
             return;
         }
         if (naval_link_state() != NAVAL_LINK_LINKED) return;
-        naval_session_start(port_setting("SOAL_NAVAL_NAME", "Captain"), 0, 2, port_naval_now());
+        naval_session_start(port_setting("SOAL_NAVAL_NAME", "Captain"), NULL, 2, port_naval_now());
     }
     stage = naval_session_stage();
     if ((int)stage != last_stage) port_log("naval: stage %d at retrace %u", stage, port_frame);

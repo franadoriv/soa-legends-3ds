@@ -101,6 +101,8 @@ saved over turns, which the rival can see. There is always something to read in 
 - A ship is unlocked by meeting it in a saved game: the captain's own ships once they have sailed them, a rival ship once
   it has been beaten. A ship not met yet is a silhouette with "???" for a name. Nothing says how many are left or where.
 - A guest (no saved game) gets a loan ship and the plain rival classes that the first hours of the game show.
+- The captain is always the person who plays: the name is the console's user name, whatever the saved game. The saved game gives
+  only the ships, the pieces and the people; the officers who give the orders keep their own names.
 - A captain who does not mind can turn on "show every ship", behind a question that says it gives the story away.
 - What the other captain chose is shown by its name only if this console's captain has met it; else as "unknown ship"
   until the battle starts, with a warning before a room that allows it.
@@ -134,7 +136,7 @@ colour its own arrow).
 
 ```
 Title:  New Game / Continue / Naval Battles
-  Who sails?      a saved game (its ships) | a guest
+  Choose a saved game   its ships and pieces | none, a guest
   How to meet?    Harbour room | Direct course | Side by side | Practice
   Host or join    host: a code to say | join: the code to enter
   The dock        both captains' ships, the rules (host), ready
@@ -153,7 +155,7 @@ by buttons; the top one explains or shows what is chosen.
 
 | Screen | Top (400 x 240) | Bottom (320 x 240) |
 |---|---|---|
-| Who sails? | the captain's card: level, place, time, the ships to choose from | the saved games and "guest" as plates |
+| Choose a saved game | the captain's name; the saved game's level, place and time, the ships to choose from | the saved games and "guest" as plates |
 | How to meet? | a picture of the way and what it needs | four plates, each with its small picture |
 | Host | the code, large; "waiting for a captain" | the same code; cancel; direct: "their code..." |
 | Join | the stones or letters entered so far | the stones or letters to press; erase, sail |
@@ -209,7 +211,22 @@ A turn's clock is 90 seconds.
 
 ### Quick phrases, not chat
 
-Eight phrases, no typed text: nothing to moderate, nothing to translate, works in every language.
+Eight phrases, no typed text: nothing to moderate. Only the phrase's number is sent, and each captain reads it in the language of
+their own console.
+
+### Languages
+
+The mode speaks the language the game runs in: English with the American text, and English, French, Spanish or German with the
+European disc's pack. The names of ships, guns, things, spells and people are the disc's own in that language; the rest is the
+port's:
+
+- `port/3ds/naval/words.txt` has every text in the four languages, under the room it has on its screen (`@36x2`: two lines of 36
+  letters). The code asks for a text by its English (`naval_word`, or `NAVAL_SAYS` in a table), whole sentences with their figures,
+  never pieces of one.
+- `tools/naval/words.py` checks it and makes the program's table at each build, which stops if a text is missing or no longer used,
+  if a translation's figures differ from the English's, if it does not fit its room, or if it has a letter the port's font does not draw.
+- The big letters come from the European disc's font when the pack is there. The result's word (`word-victory-es.png`...) and the
+  title's option (`title-naval-es.png`...) are pictures, one for each language.
 
 ## Meeting
 
@@ -307,6 +324,7 @@ one home network with a relay of its own).
 | The battle in the engine | `naval_battle.c`, `port/guest/naval/` | looked at, turn by turn; before the things and the magic, eight ship battles of the story, their turns played up to a defeat, drew the same pictures as without this work (not compared: the captain's own guns, a victory) |
 | Title option, menus, preparing, order table | `naval_menu.c`, `naval_prepare.c`, `naval_table.c`, `naval_words.c`, `naval_screen.c` | every screen looked at; by touch and by buttons; from the title to a battle's end |
 | What the things do in the scenes | `naval_battle.c`, `port/guest/naval/` | every item, spell and mate but two used on both sides and looked at: its name, its effect, whom it is on, what it did; shells and wards stopping shots, a silenced spell, a battery that goes on in the next turn |
+| The texts in four languages | `words.txt`, `naval_ui.c` | every screen drawn in each language by itself, those of a match between two included, and compared by program: no text over another, past its plate or past the screen; all pieces on all ships (2,574): their figures fit a row of the list and their words the card; then looked at |
 | The whole way | all of it | two copies that meet by "side by side" through the menus with buttons only: speaking, preparing, a battle, a surrender, the result, once more. With the European Spanish names the lists and the plates hold them |
 
 The demo, the opening and the first rooms (168 pictures) and two ship battles of the story (52) are byte for byte as without
@@ -352,10 +370,10 @@ And before it (2026-12-23), with the rules before the preparing, the things, the
 - What differs from a PC's network: a connection on its way answers -26 to `SO_ERROR` (`relay_connected`), and addresses are
   8 bytes long (`udp_receive`).
 
-Not tried on it: two consoles, two routers, the installed title, a console without Wi-Fi.
+Not tried on it: the texts in the other languages and the console's user name as the captain's (both only on the PC), two consoles, two routers, the installed title, a console without Wi-Fi.
 
 Not built: the free battle, the 3DS's local wireless (`uds`; the PC's form of "side by side" uses the local network), a public relay, more
-than two captains, coming back into a match after closing the program, translations of the mode's own text.
+than two captains, coming back into a match after closing the program.
 
 ### Trying it on a PC
 
@@ -365,7 +383,7 @@ fits beside its card. Settings for one copy:
 | Setting | Meaning |
 |---|---|
 | `SOAL_NAVAL_RELAY`, `SOAL_NAVAL_STUN` | HOST:PORT of the relay and of the STUN server |
-| `SOAL_NAVAL_NAME` | the captain's name; on the 3DS the console's owner |
+| `SOAL_NAVAL_NAME` | the captain's name instead of the console's user name (a PC has none: "Captain") |
 | `SOAL_NAVAL_MENU=0` | no third option in the title |
 | `SOAL_NAVAL_SONG=NNN` | one song for every screen, the disc's bank `m0NNN` |
 | `SOAL_NAVAL_PILOT=2`, `SOAL_NAVAL_SEED` | testing: orders by the planner, a fixed seed |

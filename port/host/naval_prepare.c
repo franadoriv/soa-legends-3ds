@@ -15,21 +15,21 @@ enum { ROWS = 5, ROW_H = 38 };
 typedef enum Why { FITS_IN, NOT_FOR_IT, POST_TAKEN, TOO_HEAVY } Why;
 
 static const struct { const char *name, *icon; int first, count; const char *story; } tabs[] = {
-    {"Guns", "order-cannon-small", NAVAL_FIT_GUNS, NAVAL_MOUNTS,
-     "Four guns. Each fires once in a turn, so four different orders come from four guns. A great cannon, where the ship has one, is its own and weighs nothing."},
-    {"Parts", "part-deck-small", NAVAL_FIT_FIGUREHEAD, 3, "A figurehead against magic, an engine to dodge, a deck against guns. They work all through the battle."},
-    {"Locker", "order-item-small", NAVAL_FIT_LOCKER, NAVAL_PLACES, "Bombs, repair kits and tonics. Each has its uses in a battle, and they cost no spirit."},
-    {"Magic", "order-magic-small", NAVAL_FIT_SPELLS, NAVAL_PLACES, "Four spells. The officer of the phase casts them, and has only so many in a battle."},
-    {"Crew", "order-crew-small", NAVAL_FIT_CREW, NAVAL_PLACES, "Four mates of different posts. Some help all the time; some do one great thing in a battle, by an order."},
-    {"Officers", "officer-small", NAVAL_FIT_OFFICERS, NAVAL_PHASES, "Who gives the orders of each phase. Put who shoots well where you mean to shoot, and who casts well where you mean to cast."}
+    {NAVAL_SAYS("Guns"), "order-cannon-small", NAVAL_FIT_GUNS, NAVAL_MOUNTS,
+     NAVAL_SAYS("Four guns. Each fires once in a turn, so four different orders come from four guns. A great cannon, where the ship has one, is its own and weighs nothing.")},
+    {NAVAL_SAYS("Parts"), "part-deck-small", NAVAL_FIT_FIGUREHEAD, 3, NAVAL_SAYS("A figurehead against magic, an engine to dodge, a deck against guns. They work all through the battle.")},
+    {NAVAL_SAYS("Locker"), "order-item-small", NAVAL_FIT_LOCKER, NAVAL_PLACES, NAVAL_SAYS("Bombs, repair kits and tonics. Each has its uses in a battle, and they cost no spirit.")},
+    {NAVAL_SAYS("Magic"), "order-magic-small", NAVAL_FIT_SPELLS, NAVAL_PLACES, NAVAL_SAYS("Four spells. The officer of the phase casts them, and has only so many in a battle.")},
+    {NAVAL_SAYS("Crew"), "order-crew-small", NAVAL_FIT_CREW, NAVAL_PLACES, NAVAL_SAYS("Four mates of different posts. Some help all the time; some do one great thing in a battle, by an order.")},
+    {NAVAL_SAYS("Officers"), "officer-small", NAVAL_FIT_OFFICERS, NAVAL_PHASES, NAVAL_SAYS("Who gives the orders of each phase. Put who shoots well where you mean to shoot, and who casts well where you mean to cast.")}
 };
 #define TABS ((int)(sizeof tabs / sizeof tabs[0]))
-static const char *const style_names[STYLES] = {"Steady", "Guns", "Magic", "Mine"};
+static const char *const style_names[STYLES] = {NAVAL_SAYS("Steady"), NAVAL_SAYS("Guns"), NAVAL_SAYS("Magic"), NAVAL_SAYS("Mine")};
 static const char *const style_stories[STYLES] = {
-    "A bit of everything: good guns, armour, repairs, and a spell or two. To begin with.",
-    "Heavier guns and what makes them hit. Little to mend with.",
-    "Spells and bombs, with light guns beside them.",
-    "What you put on it yourself the last time."
+    NAVAL_SAYS("A bit of everything: good guns, armour, repairs, and a spell or two. To begin with."),
+    NAVAL_SAYS("Heavier guns and what makes them hit. Little to mend with."),
+    NAVAL_SAYS("Spells and bombs, with light guns beside them."),
+    NAVAL_SAYS("What you put on it yourself the last time.")
 };
 
 /* What each ship carries, as the file holds it. */
@@ -242,7 +242,18 @@ static void things(void)
         naval_ui_add(ui, ID_BACK, NAVAL_PLATE, 6, 200, 108, 36, naval_word("Back"));
         return;
     }
-    for (i = 0; i < TABS; i++) naval_ui_add(ui, ID_TAB + i, NAVAL_BARE, 2 + 53 * i, 2, 51, 38, NULL);
+    {   /* alike, or, when a word is too long for that, each as its own word asks */
+        int width[TABS], all = 0, longest = 0, x = 2;
+        for (i = 0; i < TABS; i++) {
+            all += width[i] = naval_text_width(naval_word(tabs[i].name), 0);
+            if (width[i] > longest) longest = width[i];
+        }
+        for (i = 0; i < TABS; i++) {
+            int w = longest <= 48 ? 51 : width[i] + (306 - all) / TABS;
+            naval_ui_add(ui, ID_TAB + i, NAVAL_BARE, x, 2, w, 38, NULL);
+            x += w + 2;
+        }
+    }
     for (i = 0; i < tabs[p.tab].count; i++) naval_ui_add(ui, ID_PLACE + tabs[p.tab].first + i, NAVAL_BARE, 4, 44 + ROW_H * i, 312, ROW_H - 2, NULL);
     naval_ui_add(ui, ID_FITS, NAVAL_PLATE, 6, 200, 88, 36, naval_word("Fits..."));
     naval_ui_add(ui, ID_DONE, NAVAL_PLATE, 226, 200, 88, 36, naval_word("Done"));
@@ -370,14 +381,14 @@ int naval_prepare_sound(void)
 
 static const char *place_name(int place, char out[32])
 {
-    static const char *const names[] = {"Figurehead", "Engine", "Deck"};
+    static const char *const names[] = {NAVAL_SAYS("Figurehead"), NAVAL_SAYS("Engine"), NAVAL_SAYS("Deck")};
     int tab = tab_of(place);
 
     if (tab == 1) snprintf(out, 32, "%s", naval_word(names[place - NAVAL_FIT_FIGUREHEAD]));
-    else if (tab == TABS - 1) snprintf(out, 32, "%s %s", naval_word("Phase"), naval_phase_names[place - NAVAL_FIT_OFFICERS]);
+    else if (tab == TABS - 1) snprintf(out, 32, naval_word("Phase %s"), naval_phase_names[place - NAVAL_FIT_OFFICERS]);
     else {
-        static const char *const ones[] = {"Gun", "", "Locker", "Spell", "Mate"};
-        snprintf(out, 32, "%s %d", naval_word(ones[tab]), place - tabs[tab].first + 1);
+        static const char *const ones[] = {NAVAL_SAYS("Gun %d"), "", NAVAL_SAYS("Locker %d"), NAVAL_SAYS("Spell %d"), NAVAL_SAYS("Mate %d")};
+        snprintf(out, 32, naval_word(ones[tab]), place - tabs[tab].first + 1);
     }
     return out;
 }
@@ -409,10 +420,10 @@ static void draw_row(NavalCanvas *c, const NavalItem *t, int place, int piece, i
         if (picture) naval_draw(c, picture, x + 18 - picture->w / 2, y + 18 - picture->h / 2, piece ? off ? 130 : 255 : 90, piece && !off ? 0 : NAVAL_GREY);
     }
     if (!piece) name = naval_word(listed ? "Nothing" : "Empty");
-    if (why == TOO_HEAVY) snprintf(words, sizeof words, "%s %d", naval_word("too heavy by"), naval_fit_load(&fit) - NAVAL_LOAD), soft = RED_INK;
+    if (why == TOO_HEAVY) snprintf(words, sizeof words, naval_word("too heavy by %d"), naval_fit_load(&fit) - NAVAL_LOAD), soft = RED_INK;
     else if (why == POST_TAKEN) snprintf(words, sizeof words, "%s", naval_word("a mate has that post already")), soft = RED_INK;
     else if (piece) {
-        char figures[48];
+        char figures[64];
         naval_piece_figures(p.ship, &p.fit, piece, figures);
         snprintf(words, sizeof words, "%s", figures);
         if (place >= NAVAL_FIT_OFFICERS && !listed) naval_text(c, x + t->w - 8, y + 5, place_name(place, place_words), NAVAL_INK_SOFT, NAVAL_RIGHT);
@@ -420,7 +431,7 @@ static void draw_row(NavalCanvas *c, const NavalItem *t, int place, int piece, i
     naval_text(c, x + 36, y + 5, name[0] ? name : "?", off ? 0x4E3F28 : NAVAL_INK, 0);
     naval_text(c, x + 36, y + 19, words, soft, 0);
     if (piece && place < NAVAL_FIT_OFFICERS) draw_load(c, x + t->w - 8, y + 6, naval_pieces[piece].load, why == TOO_HEAVY ? RED_INK : NAVAL_INK);
-    if (listed && piece && p.fit.place[place] == piece) naval_put(c, "sign-check", x + t->w - (place < NAVAL_FIT_OFFICERS ? 68 : 26), y + (place < NAVAL_FIT_OFFICERS ? 10 : 0));
+    if (listed && piece && p.fit.place[place] == piece) naval_put(c, "sign-check", x + t->w - (place < NAVAL_FIT_OFFICERS ? 68 : 26), y); /* beside the name: the figures may be long */
 }
 
 static void draw_gauge(NavalCanvas *c, int x, int y, int w, int load)
@@ -485,7 +496,7 @@ void naval_prepare_top(NavalCanvas *c)
     NavalFit then = p.fit;
     NavalShip a, b;
     Why why = FITS_IN;
-    char text[200], figures[48];
+    char text[NAVAL_STORY], figures[64];
     const char *name = naval_ship_name(p.ship), *title, *story = NULL, *icon = NULL;
 
     if (p.place >= 0 && focus >= ID_ROW && focus - ID_ROW < p.count) piece = p.list[focus - ID_ROW], why = with_piece(place, piece, &then);
@@ -501,14 +512,14 @@ void naval_prepare_top(NavalCanvas *c)
     naval_card(c, 0, 8, 176, 34);
     naval_text(c, 88, naval_text_width(name, NAVAL_BIG) < 164 ? 13 : 19, name, NAVAL_INK, (naval_text_width(name, NAVAL_BIG) < 164 ? NAVAL_BIG : 0) | NAVAL_CENTRE);
     naval_card(c, 6, 46, 168, 188);
-    figure(c, y, "Hull", (int)a.hull, (int)b.hull, ""), y += 15;
-    figure(c, y, "Armour", a.defence, b.defence, ""), y += 15;
-    figure(c, y, "Magic armour", a.shield, b.shield, ""), y += 15;
-    figure(c, y, "Dodge", a.dodge, b.dodge, ""), y += 15;
-    figure(c, y, "Spirit", a.spirit_most, b.spirit_most, ""), y += 15;
-    figure(c, y, "  each turn", a.spirit_gain, b.spirit_gain, ""), y += 15;
-    figure(c, y, "Spells", a.magic, b.magic, "%"), y += 15;
-    figure(c, y, "Critical", a.sharp, b.sharp, "%"), y += 18;
+    figure(c, y, NAVAL_SAYS("Hull"), (int)a.hull, (int)b.hull, ""), y += 15;
+    figure(c, y, NAVAL_SAYS("Armour"), a.defence, b.defence, ""), y += 15;
+    figure(c, y, NAVAL_SAYS("Magic armour"), a.shield, b.shield, ""), y += 15;
+    figure(c, y, NAVAL_SAYS("Dodge"), a.dodge, b.dodge, ""), y += 15;
+    figure(c, y, NAVAL_SAYS("Spirit"), a.spirit_most, b.spirit_most, ""), y += 15;
+    figure(c, y, NAVAL_SAYS("  each turn"), a.spirit_gain, b.spirit_gain, ""), y += 15;
+    figure(c, y, NAVAL_SAYS("Spells"), a.magic, b.magic, "%"), y += 15;
+    figure(c, y, NAVAL_SAYS("Critical"), a.sharp, b.sharp, "%"), y += 18;
     naval_fill(c, 16, y - 3, 148, 1, 0x8A6C40, 255);
     naval_text(c, 18, y, naval_word("Harm it takes from"), NAVAL_INK_SOFT, 0);
     for (i = 0; i < 4; i++) {
@@ -560,9 +571,9 @@ void naval_prepare_top(NavalCanvas *c)
     {
         int left = NAVAL_LOAD - load;
         naval_put(c, "load", 188, 197);
-        snprintf(text, sizeof text, "%s %d/%d", naval_word("Load"), load, NAVAL_LOAD);
+        snprintf(text, sizeof text, naval_word("Load %d/%d"), load, NAVAL_LOAD);
         naval_text(c, 226, 198, text, left < 0 ? RED_INK : NAVAL_INK, 0);
-        if (left > 0) snprintf(text, sizeof text, "%s %d", naval_word("room for"), left);
+        if (left > 0) snprintf(text, sizeof text, naval_word("room for %d"), left);
         else snprintf(text, sizeof text, "%s", naval_word(left ? "too much" : "full"));
         naval_text(c, 386, 198, text, left < 0 ? RED_INK : NAVAL_INK_SOFT, NAVAL_RIGHT);
         for (i = 0; i < NAVAL_LOAD; i++) {

@@ -1198,7 +1198,20 @@ int port_sys_language(void)
     return language;
 }
 
-/* The name in the console's own settings, for the naval battles; empty when it has letters the port's do not. */
+static int drawable(unsigned code)
+{
+    extern unsigned port_font_row(unsigned code, int row);
+    int row;
+
+    if (code == ' ') return 1;
+    if (code < 0x20 || code > 0xFF) return 0;
+    for (row = 0; row < 12; row++)
+        if (port_font_row(code, row)) return 1;
+    return 0;
+}
+
+/* The name in the console's own settings, for the naval battles; empty when it has letters the port's do not (font_port.c:
+ * Latin ones, whose codes are the same in UTF-16 and in the European text). */
 void port_sys_owner(char *name, unsigned size)
 {
     struct { u16 name[11]; u16 zero; u32 checked; } user; /* configuration block 0x000A0000: UTF-16 */
@@ -1209,7 +1222,7 @@ void port_sys_owner(char *name, unsigned size)
     if (R_FAILED(cfguInit())) return;
     memset(&user, 0, sizeof user);
     if (R_SUCCEEDED(CFGU_GetConfigInfoBlk2(sizeof user, 0x000A0000, &user))) {
-        for (i = 0; i < 10 && i + 1 < size && user.name[i] >= 32 && user.name[i] < 127; i++) name[i] = (char)user.name[i];
+        for (i = 0; i < 10 && i + 1 < size && drawable(user.name[i]); i++) name[i] = (char)user.name[i];
         name[i < 10 && user.name[i] ? 0 : i] = 0;
     }
     cfguExit();

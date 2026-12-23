@@ -38,7 +38,8 @@ typedef struct NavalRules { /* the host's to set */
     uint8_t all_ships;      /* ships neither captain need have met */
 } NavalRules;
 
-void naval_session_start(const char *name, int practice, int skill, uint32_t now_ms);
+/* `rival`: the name of the planner to practise against; NULL: a match over the link. */
+void naval_session_start(const char *name, const char *rival, int skill, uint32_t now_ms);
 void naval_session_poll(uint32_t now_ms); /* polls the link too */
 void naval_session_leave(void);
 

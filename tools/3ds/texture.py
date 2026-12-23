@@ -90,9 +90,11 @@ def layers():
         if not words:
             continue
         where = "%s:%d" % (listing.relative_to(ROOT).as_posix(), number)
-        whole = len(words) == 7 and words[6] == "whole"
-        if len(words) != 6 and not whole:
-            sys.exit("%s: picture, format, WxH, sum, x, y [whole]" % where)
+        more = words[6:]
+        whole = more[:1] == ["whole"]
+        language = more[whole:]
+        if len(words) < 6 or len(language) > 1 or not set(language) <= {"en", "fr", "es", "de"}:
+            sys.exit("%s: picture, format, WxH, sum, x, y [whole] [en|fr|es|de]" % where)
         picture, fmt, size, total, x, y = words[:6]
         fmt, (width, height), x, y = int(fmt, 16), map(int, size.lower().split("x")), int(x), int(y)
         if fmt not in (4, 5, 6):
@@ -100,8 +102,8 @@ def layers():
         got_width, got_height, pixels = png.read(LAYERS / picture)
         if x + got_width > width or y + got_height > height:
             sys.exit("%s: %s (%dx%d) does not fit at %d,%d" % (where, picture, got_width, got_height, x, y))
-        out.append(("%X-%dx%d-%08X+%d+%d+%dx%d%s.rgba" % (fmt, width, height, int(total, 16), x, y, got_width,
-                                                         got_height, "=" if whole else ""), bytes(pixels)))
+        out.append(("%X-%dx%d-%08X+%d+%d+%dx%d%s%s.rgba" % (fmt, width, height, int(total, 16), x, y, got_width, got_height,
+                                                           "=" if whole else "", "".join(language)), bytes(pixels)))
     return out
 
 

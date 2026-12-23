@@ -12,7 +12,7 @@
 #include "port_host.h"
 
 typedef enum Screen {
-    WHO,      /* a saved game, or a guest */
+    WHO,      /* the saved game to sail with, or none */
     WAY,      /* how to meet */
     ROLE,     /* open or join */
     HOSTING,  /* the code to say; waiting */
@@ -33,7 +33,7 @@ enum { /* the things' ids; the lists' go from their first */
 static const char ALPHABET[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 static const char *const stones[6] = {"stone-0", "stone-1", "stone-2", "stone-3", "stone-4", "stone-5"};
 static const char *const small_stones[6] = {"stone-0-small", "stone-1-small", "stone-2-small", "stone-3-small", "stone-4-small", "stone-5-small"};
-static const char *const stone_names[6] = {"Red", "Green", "Blue", "Yellow", "Purple", "Silver"};
+static const char *const stone_names[6] = {NAVAL_SAYS("Red"), NAVAL_SAYS("Green"), NAVAL_SAYS("Blue"), NAVAL_SAYS("Yellow"), NAVAL_SAYS("Purple"), NAVAL_SAYS("Silver")};
 
 #define PRACTICE 3 /* after the three ways */
 #define MOTION 20u /* frames from one step of what moves to the next */
@@ -66,7 +66,7 @@ static struct {
     int wanted;         /* the focus a screen opened with, while its button cannot be chosen yet */
     int last_seconds;
     char note[4][40];       /* words made for the things of a step */
-    char title[NAVAL_SAVES][20], detail[NAVAL_SAVES][28];
+    char title[NAVAL_SAVES][24], detail[NAVAL_SAVES][28];
 } m;
 
 /* -- the captain ---------------------------------------------------------------------------------------- */
@@ -111,16 +111,16 @@ static void take_ship(int ship)
  * them. A ship not known stands as a shadow without a name. */
 static int may_take(int ship) { return knows(ship); }
 
+/* The captain is whoever holds the console, by the name in its settings, whichever saved game the ship comes from. */
 static const char *captain_name(void)
 {
     static char name[NAVAL_NAME];
     const char *set = port_setting("SOAL_NAVAL_NAME", "");
 
+    if (name[0]) return name;
     if (set[0]) snprintf(name, sizeof name, "%.*s", (int)sizeof name - 1, set);
-    else {
-        port_sys_owner(name, sizeof name);
-        if (!name[0]) snprintf(name, sizeof name, "%.*s", (int)sizeof name - 1, m.save >= 0 ? m.saves[m.save].captain : naval_word("Guest"));
-    }
+    else port_sys_owner(name, sizeof name);
+    if (!name[0]) snprintf(name, sizeof name, "%.*s", (int)sizeof name - 1, naval_word("Captain"));
     return name;
 }
 
@@ -132,7 +132,7 @@ static const char *ship_name(int ship)
 const char *naval_phrase(int phrase)
 {
     static const char *const phrases[NAVAL_PHRASES] = {
-        "Good luck!", "Well shot!", "That hurt!", "Hurry up!", "One moment...", "Well played!", "Once more?", "Thank you!"
+        NAVAL_SAYS("Good luck!"), NAVAL_SAYS("Well shot!"), NAVAL_SAYS("That hurt!"), NAVAL_SAYS("Hurry up!"), NAVAL_SAYS("One moment..."), NAVAL_SAYS("Well played!"), NAVAL_SAYS("Once more?"), NAVAL_SAYS("Thank you!")
     };
     return phrase >= 0 && phrase < NAVAL_PHRASES ? naval_word(phrases[phrase]) : "";
 }
@@ -152,7 +152,7 @@ static void go(Screen screen, int focus)
 static void begin_match(int practice)
 {
     naval_battle_prepare(practice);
-    naval_session_start(captain_name(), practice, m.skill, port_naval_now());
+    naval_session_start(captain_name(), practice ? naval_word("Harbour captain") : NULL, m.skill, port_naval_now());
 }
 
 static int first_ship(void)
@@ -223,7 +223,7 @@ static int code_length(void) { return m.way == NAVAL_WAY_DIRECT ? NAVAL_DIRECT_C
 
 static const char *skill_name(void)
 {
-    static const char *const names[] = {"Rival: calm", "Rival: able", "Rival: fierce"};
+    static const char *const names[] = {NAVAL_SAYS("Rival: calm"), NAVAL_SAYS("Rival: able"), NAVAL_SAYS("Rival: fierce")};
     return naval_word(names[(m.skill > 3 ? 3 : m.skill < 1 ? 1 : m.skill) - 1]);
 }
 
@@ -237,7 +237,8 @@ static void things(void)
     if (m.panel == PHRASES) {
         for (i = 0; i < NAVAL_PHRASES; i++)
             naval_ui_add(ui, ID_PHRASE + i, NAVAL_PLATE, 8 + (i & 1) * 154, 26 + (i >> 1) * 42, 150, 38, naval_phrase(i));
-        back_plate("Back");
+        naval_ui_alike(ui, 0);
+        back_plate(NAVAL_SAYS("Back"));
         return;
     }
     if (m.panel == ASKING) {
@@ -251,37 +252,37 @@ static void things(void)
             int n = m.first + i;
             t = naval_ui_add(ui, ID_LIST + n, NAVAL_PLATE, 8, 10 + 46 * i, m.saves_count >= LIST_SHOWN ? 264 : 304, 42, NULL);
             if (n < m.saves_count) t->text = m.title[n], t->note = m.detail[n];
-            else t->text = naval_word("Guest"), t->note = naval_word("no saved game");
+            else t->text = naval_word("No saved game"), t->note = naval_word("guest");
         }
         if (m.saves_count >= LIST_SHOWN) {
             t = naval_ui_add(ui, ID_UP, NAVAL_SQUARE, 278, 10, 36, 88, "^"), t->off = m.first == 0;
             t = naval_ui_add(ui, ID_DOWN, NAVAL_SQUARE, 278, 102, 36, 88, "v"), t->off = m.first + LIST_SHOWN > m.saves_count;
         }
-        back_plate("Title");
+        back_plate(NAVAL_SAYS("Title"));
         break;
     case WAY: {
         static const struct { int way; const char *name, *icon; } ways[4] = {
-            {NAVAL_WAY_ROOM, "Harbour room", "way-room-small"}, {NAVAL_WAY_DIRECT, "Direct course", "way-direct-small"},
-            {NAVAL_WAY_LOCAL, "Side by side", "way-local-small"}, {PRACTICE, "Practice", "way-practice-small"}
+            {NAVAL_WAY_ROOM, NAVAL_SAYS("Harbour room"), "way-room-small"}, {NAVAL_WAY_DIRECT, NAVAL_SAYS("Direct course"), "way-direct-small"},
+            {NAVAL_WAY_LOCAL, NAVAL_SAYS("Side by side"), "way-local-small"}, {PRACTICE, NAVAL_SAYS("Practice"), "way-practice-small"}
         };
         for (i = 0; i < 4; i++) {
             t = naval_ui_add(ui, ID_LIST + ways[i].way, NAVAL_PLATE, 8, 8 + 47 * i, 304, 45, naval_word(ways[i].name));
             t->icon = ways[i].icon;
         }
-        back_plate("Back");
+        back_plate(NAVAL_SAYS("Back"));
         break;
     }
     case ROLE: {
         static const char *const names[3][2] = {
-            {"Open a room", "Enter a room"}, {"Give my code", "Enter a code"}, {"Wait here", "Look around"}
+            {NAVAL_SAYS("Open a room"), NAVAL_SAYS("Enter a room")}, {NAVAL_SAYS("Give my code"), NAVAL_SAYS("Enter a code")}, {NAVAL_SAYS("Wait here"), NAVAL_SAYS("Look around")}
         };
         naval_ui_add(ui, ID_LIST, NAVAL_PLATE, 8, 24, 304, 64, naval_word(names[m.way][0]));
         naval_ui_add(ui, ID_LIST + 1, NAVAL_PLATE, 8, 104, 304, 64, naval_word(names[m.way][1]));
-        back_plate("Back");
+        back_plate(NAVAL_SAYS("Back"));
         break;
     }
     case HOSTING:
-        back_plate("Cancel");
+        back_plate(NAVAL_SAYS("Cancel"));
         if (m.way == NAVAL_WAY_DIRECT) {
             t = naval_ui_add(ui, ID_OTHER, NAVAL_PLATE, 118, 200, 196, 34, naval_word("Their code..."));
             t->off = naval_link_state() != NAVAL_LINK_WAITING;
@@ -300,32 +301,33 @@ static void things(void)
             t->icon = stones[i];
             t->off = (int)strlen(m.code) >= code_length();
         }
-        back_plate("Back");
+        i = ui->count;
+        back_plate(NAVAL_SAYS("Back"));
         t = naval_ui_add(ui, ID_ERASE, NAVAL_PLATE, 117, 200, 98, 34, naval_word("Erase")), t->off = !m.code[0];
         t = naval_ui_add(ui, ID_GO, NAVAL_PLATE, 218, 200, 96, 34, naval_word("Sail!")), t->off = (int)strlen(m.code) < code_length();
+        naval_ui_alike(ui, i);
         break;
     case JOINING:
-        back_plate("Cancel");
+        back_plate(NAVAL_SAYS("Cancel"));
         break;
     case NEAR:
         for (i = 0; i < m.near_count && i < LIST_SHOWN; i++)
             naval_ui_add(ui, ID_LIST + i, NAVAL_PLATE, 8, 10 + 46 * i, 304, 42, m.near[i].name);
-        back_plate("Back");
+        back_plate(NAVAL_SAYS("Back"));
         break;
     case DOCK: {
-        int ready = naval_session_am_ready();
+        int ready = naval_session_am_ready(), alone = m.way == PRACTICE; /* nobody to talk to: more room for the rest */
         t = naval_ui_add(ui, ID_PREVIOUS, NAVAL_SQUARE, 6, 8, 38, 38, NULL), t->icon = "left", t->off = ready;
         t = naval_ui_add(ui, ID_NEXT, NAVAL_SQUARE, 276, 8, 38, 38, NULL), t->icon = "right", t->off = ready;
-        t = naval_ui_add(ui, ID_PREPARE, NAVAL_PLATE, 6, 158, 122, 36, naval_word("Prepare")), t->icon = "load-small", t->off = ready;
+        t = naval_ui_add(ui, ID_PREPARE, NAVAL_PLATE, 6, 158, alone ? 152 : 108, 36, naval_word("Prepare")), t->icon = "load-small", t->off = ready;
         t->note = naval_prepared_name(naval_session_my_ship());
-        if (m.way == PRACTICE) naval_ui_add(ui, ID_SKILL, NAVAL_PLATE, 130, 158, 104, 36, skill_name())->off = ready;
+        if (alone) naval_ui_add(ui, ID_SKILL, NAVAL_PLATE, 162, 158, 152, 36, skill_name())->off = ready;
         else {
             NavalRules rules = naval_session_rules();
-            t = naval_ui_add(ui, ID_SHIPS, NAVAL_PLATE, 130, 158, 104, 36, naval_word(rules.all_ships ? "Every ship" : "Ships we met"));
+            t = naval_ui_add(ui, ID_SHIPS, NAVAL_PLATE, 116, 158, 108, 36, naval_word(rules.all_ships ? "Every ship" : "Ships we met"));
             t->off = ready || (!naval_session_is_host() && (!rules.all_ships || m.reveal));
+            naval_ui_add(ui, ID_SAY, NAVAL_PLATE, 226, 158, 88, 36, naval_word("Say..."))->icon = "sign-speak";
         }
-        t = naval_ui_add(ui, ID_SAY, NAVAL_PLATE, 236, 158, 78, 36, naval_word("Say...")), t->icon = "sign-speak";
-        t->off = m.way == PRACTICE;
         naval_ui_add(ui, ID_BACK, NAVAL_PLATE, 6, 198, 110, 38, naval_word("Leave"));
         t = naval_ui_add(ui, ID_READY, NAVAL_PLATE, 120, 198, 194, 38, naval_word(ready ? "Not yet..." : "Ready!"));
         t->off = !may_take(naval_session_my_ship());
@@ -338,11 +340,11 @@ static void things(void)
         t = naval_ui_add(ui, ID_DOCK, NAVAL_PLATE, 40, 76, 240, 46, naval_word("Another ship")), t->off = broken;
         t = naval_ui_add(ui, ID_SAY, NAVAL_PLATE, 40, 128, 240, 46, naval_word("Say...")), t->off = broken || m.way == PRACTICE;
         t->icon = "sign-speak";
-        back_plate("Leave");
+        back_plate(NAVAL_SAYS("Leave"));
         break;
     }
     case TROUBLE:
-        naval_ui_add(ui, ID_BACK, NAVAL_PLATE, 40, 128, 240, 46, naval_word("Back to the harbour"));
+        naval_ui_add(ui, ID_BACK, NAVAL_PLATE, 40, 128, 240, 46, naval_word("Back to harbour"));
         if (m.problem == NAVAL_PROBLEM_NOT_REACHED && m.trouble == NAVAL_TROUBLE_NONE && m.way == NAVAL_WAY_DIRECT) {
             t = naval_ui_add(ui, ID_ROOM, NAVAL_PLATE, 40, 76, 240, 46, naval_word("Harbour room"));
             t->icon = "way-room-small";
@@ -585,8 +587,8 @@ NavalMenuNext naval_menu_step(const NavalInput *in, uint32_t now_ms)
     next = goes_on();
     if (next != NAVAL_MENU_STAYS) return next;
     for (i = 0; i < m.saves_count; i++) {
-        snprintf(m.title[i], sizeof m.title[i], "%s", m.saves[i].captain);
-        snprintf(m.detail[i], sizeof m.detail[i], "%s %d  %d:%02d", naval_word("Lv"), m.saves[i].level, m.saves[i].hours, m.saves[i].minutes);
+        snprintf(m.title[i], sizeof m.title[i], naval_word("Saved game %d"), m.saves[i].slot + 1);
+        snprintf(m.detail[i], sizeof m.detail[i], naval_word("Lv %d  %d:%02d"), m.saves[i].level, m.saves[i].hours, m.saves[i].minutes);
     }
     if (m.screen == PREPARE) {
         int done = naval_prepare_step(in);
@@ -718,32 +720,32 @@ static void top_who(NavalCanvas *c)
     int at = m.ui.focus - ID_LIST, i, x, y, n = 0, pieces = 0;
     uint32_t ships = guest_ships();
     NavalKnown known;
-    char line[64];
+    char line[80];
 
-    naval_heading(c, 0, 14, naval_word("Who sails?"));
+    naval_heading(c, 0, 14, naval_word("Choose a saved game"));
     if (at < 0 || at > m.saves_count) at = m.save < 0 ? m.saves_count : m.save;
     naval_card(c, 20, 54, 360, 58);
     naval_known_common(&known);
+    naval_text(c, 34, 60, captain_name(), NAVAL_INK, NAVAL_BIG);
     if (at < m.saves_count) {
         const NavalSave *s = &m.saves[at];
         ships |= s->ships;
         known = s->pieces;
-        naval_text(c, 34, 60, s->captain, NAVAL_INK, NAVAL_BIG);
-        snprintf(line, sizeof line, "%s %d", naval_word("Lv"), s->level);
+        snprintf(line, sizeof line, naval_word("Saved game %d"), s->slot + 1);
         naval_text(c, 366, 62, line, NAVAL_INK, NAVAL_RIGHT);
-        snprintf(line, sizeof line, "%s %d:%02d", naval_word("Time"), s->hours, s->minutes);
+        snprintf(line, sizeof line, naval_word("Lv %d  %d:%02d"), s->level, s->hours, s->minutes);
         naval_text(c, 366, 76, line, NAVAL_INK, NAVAL_RIGHT);
         naval_text(c, 34, 92, s->place, NAVAL_INK_SOFT, 0);
         naval_text(c, 366, 92, naval_word("Your game is only read"), NAVAL_INK_SOFT, NAVAL_RIGHT);
     } else {
-        naval_text(c, 34, 60, naval_word("Guest"), NAVAL_INK, NAVAL_BIG);
+        naval_text(c, 366, 62, naval_word("No saved game"), NAVAL_INK, NAVAL_RIGHT);
         naval_text(c, 34, 92, naval_word("Sails with the ships anyone may borrow."), NAVAL_INK_SOFT, 0);
     }
     for (i = 0; i < NAVAL_SHIPS; i++) n += ships >> i & 1;
     naval_card(c, 20, 118, 360, 108);
     for (i = 1; i < NAVAL_PIECES; i++) pieces += naval_knows(&known, i);
     naval_text(c, 34, 124, naval_word("Ships to choose from"), NAVAL_INK, 0);
-    snprintf(line, sizeof line, "%d, %s %d %s", n, naval_word("and"), pieces, naval_word("things to put on them"));
+    snprintf(line, sizeof line, naval_word("%d, and %d things to put on them"), n, pieces);
     naval_text(c, 366, 124, line, NAVAL_INK, NAVAL_RIGHT);
     {   /* as large as they fit */
         int columns = 1, rows, shown = 0, w, h, k, best = 0;
@@ -781,15 +783,15 @@ static void picture_and_words(NavalCanvas *c, const char *picture, const char *h
 static void top_way(NavalCanvas *c)
 {
     static const char *const words[4][4] = {
-        {"Meet in a harbour over the internet.", "You say six moon stones to your friend.",
-         "Works behind any router.", "Goes through a small relay."},
-        {"Your two consoles, over the internet, with nothing between them.", "You say twelve letters to your friend.",
-         "Works in about 7 or 8 of 10 homes. If it does not, the harbour does."},
-        {"A captain beside you.", "Nothing to say or type: the captains near are listed.", "No internet needed."},
-        {"A duel against a captain of the harbour.", "Learn the orders and the winds alone.", "No other console needed."}
+        {NAVAL_SAYS("Meet in a harbour over the internet."), NAVAL_SAYS("You say six moon stones to your friend."),
+         NAVAL_SAYS("Works behind any router."), NAVAL_SAYS("Goes through a small relay.")},
+        {NAVAL_SAYS("Your two consoles, over the internet, with nothing between them."), NAVAL_SAYS("You say twelve letters to your friend."),
+         NAVAL_SAYS("Works in about 7 or 8 of 10 homes. If it does not, the harbour does.")},
+        {NAVAL_SAYS("A captain beside you."), NAVAL_SAYS("Nothing to say or type: the captains near are listed."), NAVAL_SAYS("No internet needed.")},
+        {NAVAL_SAYS("A duel against a captain of the harbour."), NAVAL_SAYS("Learn the orders and the winds alone."), NAVAL_SAYS("No other console needed.")}
     };
     static const char *const pictures[4] = {"way-room", "way-direct", "way-local", "way-practice"};
-    static const char *const names[4] = {"Harbour room", "Direct course", "Side by side", "Practice"};
+    static const char *const names[4] = {NAVAL_SAYS("Harbour room"), NAVAL_SAYS("Direct course"), NAVAL_SAYS("Side by side"), NAVAL_SAYS("Practice")};
     int at = m.ui.focus - ID_LIST;
 
     if (at < 0 || at > 3) at = m.way;
@@ -799,14 +801,14 @@ static void top_way(NavalCanvas *c)
 static void top_role(NavalCanvas *c)
 {
     static const char *const words[3][2][2] = {
-        {{"You open the room and get its six stones.", "Say them to your friend by phone, by message or aloud."},
-         {"Your friend has opened a room.", "Press the six stones they say to you."}},
-        {{"You get a code of twelve letters.", "Say it to your friend. Sometimes theirs is needed too."},
-         {"Your friend has a code.", "Enter its twelve letters."}},
-        {{"You wait for a captain near.", "They will see your name."}, {"Look for the captains who wait near.", "Then choose one."}}
+        {{NAVAL_SAYS("You open the room and get its six stones."), NAVAL_SAYS("Say them to your friend by phone, by message or aloud.")},
+         {NAVAL_SAYS("Your friend has opened a room."), NAVAL_SAYS("Press the six stones they say to you.")}},
+        {{NAVAL_SAYS("You get a code of twelve letters."), NAVAL_SAYS("Say it to your friend. Sometimes theirs is needed too.")},
+         {NAVAL_SAYS("Your friend has a code."), NAVAL_SAYS("Enter its twelve letters.")}},
+        {{NAVAL_SAYS("You wait for a captain near."), NAVAL_SAYS("They will see your name.")}, {NAVAL_SAYS("Look for the captains who wait near."), NAVAL_SAYS("Then choose one.")}}
     };
     static const char *const pictures[3] = {"way-room", "way-direct", "way-local"};
-    static const char *const names[3] = {"Harbour room", "Direct course", "Side by side"};
+    static const char *const names[3] = {NAVAL_SAYS("Harbour room"), NAVAL_SAYS("Direct course"), NAVAL_SAYS("Side by side")};
     int at = m.ui.focus == ID_LIST + 1;
 
     picture_and_words(c, pictures[m.way], names[m.way], words[m.way][at], 2);
@@ -856,13 +858,13 @@ static void top_joining(NavalCanvas *c)
 
 static void top_near(NavalCanvas *c)
 {
-    static const char *const words[2] = {"The captains who wait near are listed below.", "Choose the one you want to meet."};
-    picture_and_words(c, "way-local", "Captains near", words, 2);
+    static const char *const words[2] = {NAVAL_SAYS("The captains who wait near are listed below."), NAVAL_SAYS("Choose the one you want to meet.")};
+    picture_and_words(c, "way-local", NAVAL_SAYS("Captains near"), words, 2);
     naval_card(c, 168, 170, 216, 32);
     if (!m.near_count) waiting(c, 180, 180, naval_word("Looking around"));
     else {
         char line[48];
-        snprintf(line, sizeof line, "%s %d", naval_word("Found:"), m.near_count);
+        snprintf(line, sizeof line, naval_word("Found: %d"), m.near_count);
         naval_text(c, 180, 180, line, NAVAL_INK, 0);
     }
 }
@@ -886,6 +888,8 @@ static void draw_ship(NavalCanvas *c, int ship, int x, int y, int mirror, int gr
     m.moves = 1;
 }
 
+#define NAME_PLACE 148 /* beside the mark of a ready captain */
+
 static void top_dock(NavalCanvas *c)
 {
     int my = naval_session_my_ship(), their = naval_session_their_ship();
@@ -893,10 +897,10 @@ static void top_dock(NavalCanvas *c)
     int meeting = naval_session_stage() == NAVAL_STAGE_MEETING;
 
     naval_card(c, 0, 10, 188, 32);
-    naval_text(c, 10, 14, captain_name(), NAVAL_INK, naval_text_width(captain_name(), NAVAL_BIG) < 172 ? NAVAL_BIG : 0);
+    naval_text(c, 10, naval_text_width(captain_name(), NAVAL_BIG) <= NAME_PLACE ? 14 : 20, captain_name(), NAVAL_INK, naval_text_width(captain_name(), NAVAL_BIG) <= NAME_PLACE ? NAVAL_BIG : 0);
     naval_card(c, 212, 10, 188, 32);
-    naval_text(c, 390, naval_text_width(name, NAVAL_BIG) < 172 ? 14 : 20, meeting ? "..." : name, NAVAL_INK,
-               (naval_text_width(name, NAVAL_BIG) < 172 ? NAVAL_BIG : 0) | NAVAL_RIGHT);
+    naval_text(c, 390, naval_text_width(name, NAVAL_BIG) <= NAME_PLACE ? 14 : 20, meeting ? "..." : name, NAVAL_INK,
+               (naval_text_width(name, NAVAL_BIG) <= NAME_PLACE ? NAVAL_BIG : 0) | NAVAL_RIGHT);
     draw_ship(c, my, 22, 62, 0, 0);
     if (m.way == PRACTICE && their < 0) {
         naval_text(c, 302, 96, "???", NAVAL_CREAM, NAVAL_BIG | NAVAL_CENTRE | NAVAL_SHADOW);
@@ -920,11 +924,15 @@ static void top_result(NavalCanvas *c)
 {
     const NavalMatch *match = naval_session_match();
     int mine = naval_session_side(), won = match->end != NAVAL_DRAW && match->winner == mine, draw = match->end == NAVAL_DRAW;
-    const NavalPicture *word = naval_picture(draw ? "word-draw" : won ? "word-victory" : "word-defeat");
+    static const char *const codes[4] = {"", "-fr", "-es", "-de"}; /* the word is a picture of its own in each language */
+    const NavalPicture *word;
     char line[64];
     int i;
 
-    naval_draw(c, word, 200 - word->w / 2, 12, 255, 0);
+    snprintf(line, sizeof line, "word-%s%s", draw ? "draw" : won ? "victory" : "defeat", port_language() > 0 ? codes[port_language()] : "");
+    word = naval_picture(line);
+
+    if (word) naval_draw(c, word, 200 - word->w / 2, 70 - word->h, 255, 0);
     draw_ship(c, match->side[mine].ship.id, 22, 70, 0, !won && !draw);
     draw_ship(c, match->side[mine ^ 1].ship.id, 226, 70, 1, won);
     naval_card(c, 20, 172, 360, 58);
@@ -932,12 +940,12 @@ static void top_result(NavalCanvas *c)
         const NavalSide *side = &match->side[i ? mine ^ 1 : mine];
         int x = i ? 366 : 34, how = i ? NAVAL_RIGHT : 0;
         naval_text(c, x, 178, ship_name(side->ship.id), NAVAL_INK, how);
-        snprintf(line, sizeof line, "%s %d/%d", naval_word("Hull"), (int)side->hull, (int)side->ship.hull);
+        snprintf(line, sizeof line, naval_word("Hull %d/%d"), (int)side->hull, (int)side->ship.hull);
         naval_text(c, x, 193, line, NAVAL_INK_SOFT, how);
-        snprintf(line, sizeof line, "%s %d", naval_word("Damage dealt"), (int)side->dealt);
+        snprintf(line, sizeof line, naval_word("Damage dealt %d"), (int)side->dealt);
         naval_text(c, x, 208, line, NAVAL_INK_SOFT, how);
     }
-    snprintf(line, sizeof line, "%s %d", naval_word("Turns"), match->turn > NAVAL_TURNS ? NAVAL_TURNS : match->turn);
+    snprintf(line, sizeof line, naval_word("Turns %d"), match->turn > NAVAL_TURNS ? NAVAL_TURNS : match->turn);
     naval_text(c, 200, 178, line, NAVAL_INK, NAVAL_CENTRE);
     if (m.said >= 0) bubble(c, 8, 74, naval_phrase(m.said), 0);
     if (m.heard >= 0) bubble(c, 392, 74, naval_phrase(m.heard), 1);
@@ -947,25 +955,25 @@ static void top_result(NavalCanvas *c)
 static const char *what_happened(void)
 {
     switch (m.trouble) {
-    case NAVAL_TROUBLE_VERSION: return "The two games are of different versions. Both captains need the same one.";
-    case NAVAL_TROUBLE_STATE: return "The two consoles saw different battles, so this one has no winner.";
-    case NAVAL_TROUBLE_CHEAT: return "The other console sent orders that cannot be. The battle has no winner.";
-    case NAVAL_TROUBLE_LEFT: return "The other captain has left.";
+    case NAVAL_TROUBLE_VERSION: return NAVAL_SAYS("The two games are of different versions. Both captains need the same one.");
+    case NAVAL_TROUBLE_STATE: return NAVAL_SAYS("The two consoles saw different battles, so this one has no winner.");
+    case NAVAL_TROUBLE_CHEAT: return NAVAL_SAYS("The other console sent orders that cannot be. The battle has no winner.");
+    case NAVAL_TROUBLE_LEFT: return NAVAL_SAYS("The other captain has left.");
     default: break;
     }
     switch (m.problem) {
-    case NAVAL_PROBLEM_NO_NETWORK: return "This console is not on a network. Check its internet settings.";
-    case NAVAL_PROBLEM_NO_SERVICE: return "The harbour does not answer. Try again in a while, or another way to meet.";
-    case NAVAL_PROBLEM_NO_ROOM: return "There is no room with those stones. Rooms close when their captain leaves.";
-    case NAVAL_PROBLEM_FULL: return "That room has its captains already.";
-    case NAVAL_PROBLEM_BAD_CODE: return "That is not a code. Check it with your friend.";
+    case NAVAL_PROBLEM_NO_NETWORK: return NAVAL_SAYS("This console is not on a network. Check its internet settings.");
+    case NAVAL_PROBLEM_NO_SERVICE: return NAVAL_SAYS("The harbour does not answer. Try again in a while, or another way to meet.");
+    case NAVAL_PROBLEM_NO_ROOM: return NAVAL_SAYS("There is no room with those stones. Rooms close when their captain leaves.");
+    case NAVAL_PROBLEM_FULL: return NAVAL_SAYS("That room has its captains already.");
+    case NAVAL_PROBLEM_BAD_CODE: return NAVAL_SAYS("That is not a code. Check it with your friend.");
     case NAVAL_PROBLEM_NOT_REACHED:
-        return m.way == NAVAL_WAY_DIRECT ? "Your consoles could not hear each other: one of the routers does not let them. The harbour room works for everyone."
-                                         : "The other captain could not be reached.";
-    case NAVAL_PROBLEM_LEFT: return "The other captain has left.";
-    case NAVAL_PROBLEM_LOST: return "The other captain has not been heard for too long.";
-    case NAVAL_PROBLEM_VERSION: return "The two games are of different versions. Both captains need the same one.";
-    default: return "The link was lost.";
+        return m.way == NAVAL_WAY_DIRECT ? NAVAL_SAYS("Your consoles could not hear each other: one of the routers does not let them. The harbour room works for everyone.")
+                                         : NAVAL_SAYS("The other captain could not be reached.");
+    case NAVAL_PROBLEM_LEFT: return NAVAL_SAYS("The other captain has left.");
+    case NAVAL_PROBLEM_LOST: return NAVAL_SAYS("The other captain has not been heard for too long.");
+    case NAVAL_PROBLEM_VERSION: return NAVAL_SAYS("The two games are of different versions. Both captains need the same one.");
+    default: return NAVAL_SAYS("The link was lost.");
     }
 }
 
@@ -1000,8 +1008,13 @@ void naval_menu_top(NavalCanvas *c)
 
 static void figure(NavalCanvas *c, int y, const char *name, int value, int least, int most, int shown)
 {
+    static const char *const names[] = {NAVAL_SAYS("Hull"), NAVAL_SAYS("Armour"), NAVAL_SAYS("Magic"), NAVAL_SAYS("Dodge"), NAVAL_SAYS("Spirit")};
+    int left = 0, i;
+
+    for (i = 0; i < 5; i++) if (naval_text_width(naval_word(names[i]), 0) > left) left = naval_text_width(naval_word(names[i]), 0);
+    left += 22;
     naval_text(c, 16, y, naval_word(name), NAVAL_INK, 0);
-    naval_bar(c, 70, y + 1, 52, 9, value - least, most - least, 0x58B848);
+    naval_bar(c, left, y + 1, 122 - left, 9, value - least, most - least, 0x58B848);
     naval_number(c, 156, y, shown, NAVAL_INK, NAVAL_RIGHT);
 }
 
@@ -1016,11 +1029,11 @@ static void bottom_dock(NavalCanvas *c)
     naval_card(c, 6, 50, 308, 102);
     if (ship < 0) return;
     naval_fit_ship(ship, naval_session_my_fit(), &figures);
-    figure(c, 57, "Hull", figures.hull, 10000, 26500, figures.hull);
-    figure(c, 75, "Armour", figures.defence, 20, 100, figures.defence);
-    figure(c, 93, "Magic", figures.shield, 0, 100, figures.shield); /* the armour against it */
-    figure(c, 111, "Dodge", figures.dodge, 0, 34, figures.dodge);
-    figure(c, 129, "Spirit", figures.spirit_most, 14, 30, figures.spirit_most);
+    figure(c, 57, NAVAL_SAYS("Hull"), figures.hull, 10000, 26500, figures.hull);
+    figure(c, 75, NAVAL_SAYS("Armour"), figures.defence, 20, 100, figures.defence);
+    figure(c, 93, NAVAL_SAYS("Magic"), figures.shield, 0, 100, figures.shield); /* the armour against it */
+    figure(c, 111, NAVAL_SAYS("Dodge"), figures.dodge, 0, 34, figures.dodge);
+    figure(c, 129, NAVAL_SAYS("Spirit"), figures.spirit_most, 14, 30, figures.spirit_most);
     naval_fill(c, 164, 58, 1, 86, 0x8A6C40, 255);
     for (i = 0; i < NAVAL_WEAPONS; i++) {
         const NavalWeapon *w = &figures.weapon[i];

@@ -1,0 +1,1507 @@
+# The words of the naval battles' screens in the languages of the game's text (tools/naval/words.py reads and checks
+# this file; port/host/naval_ui.c looks them up by the English one). UTF-8.
+#
+# "@N": the texts below have room for N letters; "@WxL": they are wrapped, W letters a line and L lines at most.
+# "en" is what the source says, letter by letter; then French, Spanish and German. "\n" begins a line. A text's figures
+# (%d, %s) are the English one's, in its order. In French the space before ! ? : ; and inside guillemets does not break.
+# The words follow the ones the game itself uses in each language.
+
+# -- the stones of a room's code, under their pictures
+@12
+en Red
+fr Rouge
+es Roja
+de Rot
+en Green
+fr Verte
+es Verde
+de Grün
+en Blue
+fr Bleue
+es Azul
+de Blau
+en Yellow
+fr Jaune
+es Amarilla
+de Gelb
+en Purple
+fr Mauve
+es Púrpura
+de Purpur
+en Silver
+fr Argent
+es Plata
+de Silber
+
+# -- names
+@15
+en Captain
+fr Capitaine
+es Capitán
+de Kapitän
+en Harbour captain
+fr Maître du port
+es Cap. del puerto
+de Hafenkapitän
+@30
+en Unknown ship
+fr Navire inconnu
+es Barco desconocido
+de Unbekanntes Schiff
+
+# -- what a captain says to the other
+@18
+en Good luck!
+fr Bonne chance !
+es ¡Buena suerte!
+de Viel Glück!
+en Well shot!
+fr Bien visé !
+es ¡Buen disparo!
+de Guter Schuss!
+en That hurt!
+fr Ça fait mal !
+es ¡Eso dolió!
+de Das tat weh!
+en Hurry up!
+fr Dépêchez-vous !
+es ¡Date prisa!
+de Beeil dich!
+en One moment...
+fr Un instant...
+es Un momento...
+de Moment noch...
+en Well played!
+fr Bien joué !
+es ¡Bien jugado!
+de Gut gespielt!
+en Once more?
+fr Encore une ?
+es ¿Otra vez?
+de Noch einmal?
+en Thank you!
+fr Merci !
+es ¡Gracias!
+de Danke!
+@50
+en What do you say?
+fr Que dites-vous ?
+es ¿Qué dices?
+de Was sagst du?
+
+# -- the plates of the menus
+@11
+en Back
+fr Retour
+es Atrás
+de Zurück
+en Title
+fr Titre
+es Título
+de Titel
+en Cancel
+fr Annuler
+es Cancelar
+de Abbruch
+en Leave
+fr Quitter
+es Salir
+de Gehen
+en No
+fr Non
+es No
+de Nein
+en Yes
+fr Oui
+es Sí
+de Ja
+en Erase
+fr Effacer
+es Borrar
+de Löschen
+en Sail!
+fr Partir
+es Zarpar
+de Los!
+en Ships
+fr Navires
+es Barcos
+de Schiffe
+en Surrender
+fr Se rendre
+es Rendirse
+de Aufgeben
+@17
+en No saved game
+fr Sans partie
+es Sin partida
+de Ohne Spielstand
+en Saved game %d
+fr Partie %d
+es Partida %d
+de Spielstand %d
+@9
+en guest
+fr invité
+es invitado
+de Gast
+@13
+en Lv %d  %d:%02d
+fr Niv %d  %d:%02d
+es Nv %d  %d:%02d
+de Lv %d  %d:%02d
+@19
+en Harbour room
+fr Salle du port
+es Sala del puerto
+de Hafenraum
+en Direct course
+fr Cap direct
+es Rumbo directo
+de Direkter Kurs
+en Side by side
+fr Côte à côte
+es Lado a lado
+de Seite an Seite
+en Practice
+fr Entraînement
+es Práctica
+de Übung
+en Open a room
+fr Ouvrir une salle
+es Abrir una sala
+de Raum öffnen
+en Enter a room
+fr Rejoindre une salle
+es Entrar en una sala
+de Raum betreten
+en Give my code
+fr Donner mon code
+es Dar mi código
+de Code nennen
+en Enter a code
+fr Entrer un code
+es Poner un código
+de Code eingeben
+en Wait here
+fr Attendre ici
+es Esperar aquí
+de Hier warten
+en Look around
+fr Chercher autour
+es Buscar cerca
+de Umsehen
+@14
+en Their code...
+fr Son code...
+es Su código...
+de Gegencode...
+en Not yet...
+fr Pas encore...
+es Aún no...
+de Noch nicht...
+en Ready!
+fr Prêt !
+es ¡Listo!
+de Bereit!
+@12
+en Prepare
+fr Équiper
+es Preparar
+de Ausrüsten
+@7
+en Say...
+fr Parler
+es Hablar
+de Rufen
+@13
+en Rival: calm
+fr Rival : calme
+es Rival: sereno
+de Gegner: ruhig
+en Rival: able
+fr Rival : doué
+es Rival: hábil
+de Gegner: klug
+en Rival: fierce
+fr Rival : rude
+es Rival: feroz
+de Gegner: wild
+en Every ship
+fr Tout navire
+es Todo barco
+de Alle Schiffe
+en Ships we met
+fr Navires vus
+es Barcos vistos
+de Nur bekannte
+@18
+en Once more
+fr Encore une fois
+es Otra vez
+de Noch einmal
+en Another ship
+fr Un autre navire
+es Otro barco
+de Anderes Schiff
+en Back to harbour
+fr Retour au port
+es Volver al puerto
+de Zurück zum Hafen
+
+# -- the headings
+@30
+en Choose a saved game
+fr Choisissez une partie
+es Elige una partida
+de Wähle einen Spielstand
+en Waiting near
+fr Attente autour de vous
+es Esperando cerca
+de Warten in der Nähe
+en Say this code
+fr Dites ce code
+es Di este código
+de Nenne diesen Code
+en Their code
+fr Son code
+es Su código
+de Gegencode
+en Enter the code
+fr Entrez le code
+es Introduce el código
+de Gib den Code ein
+en On the way
+fr En route
+es En camino
+de Unterwegs
+en Captains near
+fr Capitaines proches
+es Capitanes cerca
+de Kapitäne in der Nähe
+en No battle
+fr Pas de bataille
+es Sin batalla
+de Keine Schlacht
+
+# -- the saved game chosen
+@24
+en Your game is only read
+fr La partie est juste lue
+es Tu partida solo se lee
+de Wird nur gelesen
+@55
+en Sails with the ships anyone may borrow.
+fr Navigue avec les navires prêtés à tous.
+es Navega con los barcos que se prestan a cualquiera.
+de Segelt mit den Schiffen, die jeder leihen darf.
+@22
+en Ships to choose from
+fr Navires au choix
+es Barcos para elegir
+de Schiffe zur Wahl
+@32
+en %d, and %d things to put on them
+fr %d, et %d pièces pour eux
+es %d, y %d cosas que ponerles
+de %d, und %d Teile für sie
+
+# -- the ways to meet
+@32x3
+en Meet in a harbour over the internet.
+fr Retrouvez-vous dans un port par internet.
+es Un puerto donde encontrarse por internet.
+de Trefft euch über das Internet in einem Hafen.
+en You say six moon stones to your friend.
+fr Vous dites six pierres de lune à votre ami.
+es Le dices seis piedras lunares a tu amigo.
+de Du nennst deinem Freund sechs Mondsteine.
+en Works behind any router.
+fr Marche derrière tout routeur.
+es Funciona con cualquier router.
+de Klappt hinter jedem Router.
+en Goes through a small relay.
+fr Passe par un petit relais.
+es Pasa por un pequeño repetidor.
+de Läuft über ein kleines Relais.
+en Your two consoles, over the internet, with nothing between them.
+fr Vos deux consoles, par internet, sans rien entre elles.
+es Las dos consolas, por internet, sin nada en medio.
+de Eure zwei Konsolen, übers Internet, ohne etwas dazwischen.
+en You say twelve letters to your friend.
+fr Vous dites douze lettres à votre ami.
+es Le dices doce letras a tu amigo.
+de Du nennst deinem Freund zwölf Buchstaben.
+en Works in about 7 or 8 of 10 homes. If it does not, the harbour does.
+fr Marche dans 7 ou 8 foyers sur 10. Sinon, le port marche.
+es Funciona en unas 7 u 8 de cada 10 casas. Si no, usa el puerto.
+de Klappt bei etwa 7 oder 8 von 10. Wenn nicht: der Hafen klappt.
+en A captain beside you.
+fr Un capitaine à côté de vous.
+es Un capitán a tu lado.
+de Ein Kapitän neben dir.
+en Nothing to say or type: the captains near are listed.
+fr Rien à dire ni à taper : la liste montre les capitaines proches.
+es Nada que decir ni escribir: salen los capitanes cercanos.
+de Nichts zu sagen oder tippen: Kapitäne in der Nähe stehen da.
+en No internet needed.
+fr Sans internet.
+es No hace falta internet.
+de Ohne Internet.
+en A duel against a captain of the harbour.
+fr Un duel contre un capitaine du port.
+es Un duelo contra un capitán del puerto.
+de Ein Duell gegen einen Kapitän des Hafens.
+en Learn the orders and the winds alone.
+fr Apprenez seul les ordres et les vents.
+es Aprende a solas las órdenes y los vientos.
+de Lerne allein die Befehle und die Winde.
+en No other console needed.
+fr Sans autre console.
+es No hace falta otra consola.
+de Ohne zweite Konsole.
+en You open the room and get its six stones.
+fr Vous ouvrez la salle et recevez ses six pierres.
+es Abres la sala y recibes sus seis piedras.
+de Du öffnest den Raum und bekommst seine sechs Steine.
+en Say them to your friend by phone, by message or aloud.
+fr Dites-les à votre ami par téléphone, message ou de vive voix.
+es Díselas a tu amigo por teléfono, por mensaje o en voz alta.
+de Nenne sie deinem Freund am Telefon, per Nachricht oder laut.
+en Your friend has opened a room.
+fr Votre ami a ouvert une salle.
+es Tu amigo ha abierto una sala.
+de Dein Freund hat einen Raum geöffnet.
+en Press the six stones they say to you.
+fr Appuyez sur les six pierres qu'il vous dit.
+es Pulsa las seis piedras que te diga.
+de Drücke die sechs Steine, die er dir nennt.
+en You get a code of twelve letters.
+fr Vous recevez un code de douze lettres.
+es Recibes un código de doce letras.
+de Du bekommst einen Code mit zwölf Buchstaben.
+en Say it to your friend. Sometimes theirs is needed too.
+fr Dites-le à votre ami. Parfois il faut aussi le sien.
+es Díselo a tu amigo. A veces también hace falta el suyo.
+de Nenne ihn deinem Freund. Manchmal braucht es auch seinen.
+en Your friend has a code.
+fr Votre ami a un code.
+es Tu amigo tiene un código.
+de Dein Freund hat einen Code.
+en Enter its twelve letters.
+fr Entrez ses douze lettres.
+es Introduce sus doce letras.
+de Gib seine zwölf Buchstaben ein.
+en You wait for a captain near.
+fr Vous attendez un capitaine proche.
+es Esperas a un capitán cercano.
+de Du wartest auf einen Kapitän in der Nähe.
+en They will see your name.
+fr Il verra votre nom.
+es Verá tu nombre.
+de Er wird deinen Namen sehen.
+en Look for the captains who wait near.
+fr Cherchez les capitaines qui attendent autour de vous.
+es Busca a los capitanes que esperan cerca.
+de Suche die Kapitäne, die in der Nähe warten.
+en Then choose one.
+fr Puis choisissez-en un.
+es Luego elige uno.
+de Dann wähle einen.
+en The captains who wait near are listed below.
+fr Les capitaines qui attendent sont listés en bas.
+es Abajo están los capitanes que esperan cerca.
+de Unten stehen die Kapitäne, die in der Nähe warten.
+en Choose the one you want to meet.
+fr Choisissez celui à rencontrer.
+es Elige a quien quieras retar.
+de Wähle den, den du treffen willst.
+
+# -- meeting the other captain
+@54
+en Your friend sees this name on their list.
+fr Votre ami voit ce nom dans sa liste.
+es Tu amigo ve este nombre en su lista.
+de Dein Freund sieht diesen Namen in seiner Liste.
+en There is no letter I, L, O or U.
+fr Il n'y a ni I, ni L, ni O, ni U.
+es No hay ninguna I, L, O ni U.
+de Die Buchstaben I, L, O und U gibt es nicht.
+en Your friend's router is shy: say this code back.
+fr Son routeur est timide : dites ce code à votre ami.
+es El router de tu amigo es tímido: dile este código.
+de Der Router dort ist scheu: Nenne diesen Code zurück.
+en They press \"Their code...\" and enter it.
+fr Il appuie sur « Son code... » et l'entre.
+es Que pulse «Su código...» y lo escriba.
+de Dort \"Gegencode...\" drücken und ihn eingeben.
+@50
+en That is not a code: check it with your friend.
+fr Ce code n'existe pas : vérifiez avec votre ami.
+es Ese código no vale: compruébalo con tu amigo.
+de Kein gültiger Code: Frag deinen Freund noch mal.
+en The twelve letters your friend says.
+fr Les douze lettres que dit votre ami.
+es Las doce letras que diga tu amigo.
+de Die zwölf Buchstaben, die dein Freund nennt.
+en The six stones, in the order they say.
+fr Les six pierres, dans l'ordre qu'il dit.
+es Las seis piedras, en el orden que diga.
+de Die sechs Steine, in der genannten Reihenfolge.
+@42
+en Asking for a code
+fr Demande d'un code
+es Pidiendo un código
+de Ein Code wird geholt
+en Waiting for a captain
+fr Attente d'un capitaine
+es Esperando a un capitán
+de Warten auf einen Kapitän
+en Looking for your friend
+fr Recherche de votre ami
+es Buscando a tu amigo
+de Dein Freund wird gesucht
+@30
+en Looking around
+fr Recherche
+es Buscando
+de Umschau
+en Found: %d
+fr Trouvés : %d
+es Encontrados: %d
+de Gefunden: %d
+@46
+en No captain near yet.
+fr Aucun capitaine pour l'instant.
+es Aún no hay capitanes cerca.
+de Noch kein Kapitän in der Nähe.
+@43x3
+en The battle's dock opens as soon as your friend is found.
+fr Le quai s'ouvre dès que votre ami est trouvé.
+es El muelle se abre en cuanto aparezca tu amigo.
+de Der Kai öffnet sich, sobald dein Freund gefunden ist.
+en Keep the console open: your friend chooses \"Look around\".
+fr Gardez la console ouverte : votre ami choisit « Chercher autour ».
+es Deja la consola abierta: tu amigo elige «Buscar cerca».
+de Lass die Konsole offen: Dein Freund wählt \"Umsehen\".
+en Keep the console open while your friend enters it.
+fr Gardez la console ouverte pendant que votre ami l'entre.
+es Deja la consola abierta mientras tu amigo lo introduce.
+de Lass die Konsole offen, während dein Freund ihn eingibt.
+@43x6
+en Leave the other captain and this room?
+fr Quitter l'autre capitaine et cette salle ?
+es ¿Dejar al otro capitán y esta sala?
+de Den anderen Kapitän und diesen Raum verlassen?
+en Every ship of the whole story will be shown, with its name. That gives part of the story away.\n\nShow them?
+fr Tous les navires de l'histoire seront montrés, avec leur nom. Cela dévoile une partie de l'histoire.\n\nLes montrer ?
+es Se verán todos los barcos de la historia, con su nombre. Eso desvela parte de la historia.\n\n¿Mostrarlos?
+de Alle Schiffe der Geschichte werden mit Namen gezeigt. Das verrät einen Teil der Geschichte.\n\nZeigen?
+
+# -- the dock
+@3
+en vs
+fr vs
+es vs
+de vs
+@30
+en A ship by lot
+fr Un navire au hasard
+es Un barco al azar
+de Ein Schiff nach Los
+en Choosing...
+fr Choix en cours...
+es Eligiendo...
+de Wählt noch...
+@35
+en The other captain is out of reach
+fr L'autre capitaine ne répond pas
+es El otro capitán no responde
+de Der andere Kapitän antwortet nicht
+en The captains greet each other
+fr Les capitaines se saluent
+es Los capitanes se saludan
+de Die Kapitäne begrüßen sich
+en Waiting for the other captain
+fr Attente de l'autre capitaine
+es Esperando al otro capitán
+de Warten auf den anderen Kapitän
+@40
+en Fair duel: every ship bears the same.
+fr Duel équitable : même charge pour tous.
+es Duelo justo: todos cargan lo mismo.
+de Faires Duell: Alle tragen gleich viel.
+
+# -- the result
+@24
+en Hull %d/%d
+fr Coque %d/%d
+es Casco %d/%d
+de Rumpf %d/%d
+en Damage dealt %d
+fr Dégâts infligés %d
+es Daño causado %d
+de Schaden gemacht %d
+@10
+en Turns %d
+fr Tours %d
+es Turnos %d
+de Runden %d
+@30
+en wants another!
+fr en veut une autre !
+es ¡quiere otra!
+de will noch eine!
+
+# -- what went wrong
+@48x4
+en The two games are of different versions. Both captains need the same one.
+fr Les deux jeux sont de versions différentes. Les deux capitaines ont besoin de la même.
+es Los dos juegos son de versiones distintas. Los dos capitanes necesitan la misma.
+de Die zwei Spiele haben verschiedene Versionen. Beide Kapitäne brauchen dieselbe.
+en The two consoles saw different battles, so this one has no winner.
+fr Les deux consoles ont vu des batailles différentes : celle-ci n'a pas de vainqueur.
+es Las dos consolas vieron batallas distintas, así que esta no tiene ganador.
+de Die zwei Konsolen sahen verschiedene Schlachten, daher hat diese keinen Sieger.
+en The other console sent orders that cannot be. The battle has no winner.
+fr L'autre console a envoyé des ordres impossibles. La bataille n'a pas de vainqueur.
+es La otra consola envió órdenes imposibles. La batalla no tiene ganador.
+de Die andere Konsole schickte unmögliche Befehle. Die Schlacht hat keinen Sieger.
+en The other captain has left.
+fr L'autre capitaine est parti.
+es El otro capitán se ha ido.
+de Der andere Kapitän ist gegangen.
+en This console is not on a network. Check its internet settings.
+fr Cette console n'est pas connectée. Vérifiez ses paramètres internet.
+es Esta consola no está conectada. Revisa su configuración de internet.
+de Diese Konsole ist mit keinem Netzwerk verbunden. Prüfe ihre Interneteinstellungen.
+en The harbour does not answer. Try again in a while, or another way to meet.
+fr Le port ne répond pas. Réessayez plus tard, ou choisissez un autre moyen de vous retrouver.
+es El puerto no responde. Prueba dentro de un rato o de otra manera.
+de Der Hafen antwortet nicht. Versuche es später noch einmal oder auf einem anderen Weg.
+en There is no room with those stones. Rooms close when their captain leaves.
+fr Aucune salle n'a ces pierres. Une salle ferme quand son capitaine part.
+es No hay ninguna sala con esas piedras. Las salas se cierran cuando su capitán se va.
+de Es gibt keinen Raum mit diesen Steinen. Räume schließen, wenn ihr Kapitän geht.
+en That room has its captains already.
+fr Cette salle a déjà ses capitaines.
+es Esa sala ya tiene a sus capitanes.
+de Dieser Raum hat seine Kapitäne schon.
+en That is not a code. Check it with your friend.
+fr Ce code n'existe pas. Vérifiez avec votre ami.
+es Ese código no vale. Compruébalo con tu amigo.
+de Das ist kein gültiger Code. Prüfe ihn mit deinem Freund.
+en Your consoles could not hear each other: one of the routers does not let them. The harbour room works for everyone.
+fr Vos consoles n'ont pas pu se joindre : un des routeurs les en empêche. La salle du port marche pour tous.
+es Las consolas no pudieron oírse: uno de los routers no las deja. La sala del puerto funciona para todos.
+de Eure Konsolen konnten sich nicht hören: Einer der Router lässt sie nicht. Der Hafenraum klappt bei allen.
+en The other captain could not be reached.
+fr Impossible de joindre l'autre capitaine.
+es No se pudo contactar con el otro capitán.
+de Der andere Kapitän war nicht zu erreichen.
+en The other captain has not been heard for too long.
+fr L'autre capitaine ne répond plus depuis trop longtemps.
+es Hace demasiado que no se sabe nada del otro capitán.
+de Vom anderen Kapitän kam zu lange nichts mehr.
+en The link was lost.
+fr La liaison est perdue.
+es Se perdió la conexión.
+de Die Verbindung ist abgerissen.
+
+# -- a ship's figures
+@11
+en Hull
+fr Coque
+es Casco
+de Rumpf
+en Armour
+fr Défense
+es Defensa
+de Abwehr
+en Magic
+fr Magie
+es Magia
+de Magie
+en Dodge
+fr Esquive
+es Esquiva
+de Ausweichen
+en Spirit
+fr Esprit
+es Espíritu
+de Spirit
+@13
+en Magic armour
+fr Déf. magique
+es Def. mágica
+de Magie-Abwehr
+en   each turn
+fr   par tour
+es   por turno
+de   pro Runde
+en Spells
+fr Sorts
+es Hechizos
+de Zauber
+en Critical
+fr Critique
+es Crítico
+de Kritisch
+@24
+en Harm it takes from
+fr Dégâts subis de
+es Daño que recibe de
+de Schaden durch
+
+# -- preparing the ship
+@11
+en Guns
+fr Canons
+es Cañones
+de Kanonen
+en Parts
+fr Pièces
+es Piezas
+de Teile
+en Locker
+fr Soute
+es Pañol
+de Lager
+en Crew
+fr Équipage
+es Tripulación
+de Crew
+en Officers
+fr Officiers
+es Oficiales
+de Offiziere
+@32x9
+en Four guns. Each fires once in a turn, so four different orders come from four guns. A great cannon, where the ship has one, is its own and weighs nothing.
+fr Quatre canons. Chacun tire une fois par tour : quatre canons font quatre ordres différents. Un grand canon, si le navire en a un, est à lui et ne pèse rien.
+es Cuatro cañones. Cada uno dispara una vez por turno: cuatro cañones dan cuatro órdenes distintas. El gran cañón, si el barco lo tiene, es suyo y no pesa nada.
+de Vier Kanonen. Jede feuert einmal pro Runde: Vier Kanonen geben vier verschiedene Befehle. Eine große Kanone gehört zum Schiff, wenn es eine hat, und wiegt nichts.
+en A figurehead against magic, an engine to dodge, a deck against guns. They work all through the battle.
+fr Une figure de proue contre la magie, un moteur pour esquiver, un pont contre les canons. Ils servent toute la bataille.
+es Un mascarón contra la magia, un motor para esquivar y una cubierta contra los cañones. Sirven durante toda la batalla.
+de Eine Galionsfigur gegen Magie, ein Motor zum Ausweichen, ein Deck gegen Kanonen. Sie wirken die ganze Schlacht.
+en Bombs, repair kits and tonics. Each has its uses in a battle, and they cost no spirit.
+fr Bombes, kits de réparation et toniques. Chacun sert un certain nombre de fois par bataille, sans coûter d'esprit.
+es Bombas, equipos de reparación y tónicos. Cada uno tiene sus usos por batalla, y no gastan espíritu.
+de Bomben, Reparatursätze und Stärkungsmittel. Jedes hat seine Zahl an Einsätzen pro Schlacht und kostet keinen Spirit.
+en Four spells. The officer of the phase casts them, and has only so many in a battle.
+fr Quatre sorts. L'officier de la phase les lance, et n'en a qu'un certain nombre par bataille.
+es Cuatro hechizos. Los lanza el oficial de la fase, que solo tiene unos cuantos por batalla.
+de Vier Zauber. Der Offizier der Phase spricht sie und hat nur so viele pro Schlacht.
+en Four mates of different posts. Some help all the time; some do one great thing in a battle, by an order.
+fr Quatre marins de postes différents. Certains aident tout le temps ; d'autres font une grande chose par bataille, sur ordre.
+es Cuatro marinos de puestos distintos. Unos ayudan siempre; otros hacen una sola gran cosa por batalla, con una orden.
+de Vier Leute mit verschiedenen Posten. Manche helfen die ganze Zeit, manche tun auf Befehl einmal pro Schlacht etwas Großes.
+en Who gives the orders of each phase. Put who shoots well where you mean to shoot, and who casts well where you mean to cast.
+fr Qui donne les ordres de chaque phase. Mettez celui qui tire bien là où vous voulez tirer, et celui qui lance bien les sorts là où il en faut.
+es Quién da las órdenes de cada fase. Pon a quien dispara bien donde quieras disparar, y a quien hechiza bien donde quieras lanzar hechizos.
+de Wer die Befehle jeder Phase gibt. Setze gute Schützen dorthin, wo du schießen willst, und gute Zauberer dorthin, wo du zaubern willst.
+@12
+en Steady
+fr Équilibré
+es Equilibrado
+de Ausgewogen
+en Mine
+fr Le mien
+es El mío
+de Meins
+@32x9
+en A bit of everything: good guns, armour, repairs, and a spell or two. To begin with.
+fr Un peu de tout : de bons canons, de la défense, des réparations et un ou deux sorts. Pour commencer.
+es Un poco de todo: buenos cañones, defensa, reparaciones y un par de hechizos. Para empezar.
+de Von allem etwas: gute Kanonen, Abwehr, Reparaturen und ein, zwei Zauber. Für den Anfang.
+en Heavier guns and what makes them hit. Little to mend with.
+fr Des canons plus lourds et de quoi toucher. Peu pour réparer.
+es Cañones más pesados y lo que los hace acertar. Poco para reparar.
+de Schwerere Kanonen und was sie treffen lässt. Wenig zum Reparieren.
+en Spells and bombs, with light guns beside them.
+fr Des sorts et des bombes, avec des canons légers à côté.
+es Hechizos y bombas, con cañones ligeros al lado.
+de Zauber und Bomben, dazu leichte Kanonen.
+en What you put on it yourself the last time.
+fr Ce que vous y avez mis la dernière fois.
+es Lo que le pusiste tú la última vez.
+de Was du beim letzten Mal selbst gewählt hast.
+en Begin from an empty ship.
+fr Commencer avec un navire vide.
+es Empezar con el barco vacío.
+de Mit einem leeren Schiff beginnen.
+en Go back without a change.
+fr Revenir sans rien changer.
+es Volver sin cambiar nada.
+de Zurück, ohne etwas zu ändern.
+en Three fits of the harbour, ready to sail, and the last one of your own.
+fr Trois équipements du port, prêts à partir, et le dernier que vous avez fait.
+es Tres equipos del puerto, listos para zarpar, y el último que hiciste tú.
+de Drei Ausrüstungen des Hafens, bereit zum Auslaufen, und deine letzte eigene.
+en Every ship bears the same load, whoever its captain is. What you carry is seen by the other captain once the battle begins.
+fr Chaque navire porte la même charge, quel que soit son capitaine. L'autre capitaine verra ce que vous portez quand la bataille commencera.
+es Todos los barcos llevan la misma carga, sea quien sea su capitán. El otro capitán verá lo que llevas cuando empiece la batalla.
+de Jedes Schiff trägt die gleiche Last, egal wer sein Kapitän ist. Was du trägst, sieht der andere Kapitän, sobald die Schlacht beginnt.
+@19
+en Take all off
+fr Tout enlever
+es Quitar todo
+de Alles ablegen
+en Fits
+fr Équipements
+es Equipos
+de Ausrüstungen
+@10
+en Fits...
+fr Kits...
+es Equipos...
+de Sets...
+en Done
+fr Fini
+es Listo
+de OK
+@18
+en Figurehead
+fr Figure de proue
+es Mascarón
+de Galionsfigur
+en Engine
+fr Moteur
+es Motor
+de Motor
+en Deck
+fr Pont
+es Cubierta
+de Deck
+@14
+en Phase %s
+fr Phase %s
+es Fase %s
+de Phase %s
+en Gun %d
+fr Canon %d
+es Cañón %d
+de Kanone %d
+en Locker %d
+fr Soute %d
+es Pañol %d
+de Lager %d
+en Spell %d
+fr Sort %d
+es Hechizo %d
+de Zauber %d
+en Mate %d
+fr Marin %d
+es Marino %d
+de Maat %d
+en Nothing
+fr Rien
+es Nada
+de Nichts
+en Empty
+fr Vide
+es Vacío
+de Leer
+@36
+en too heavy by %d
+fr trop lourd de %d
+es se pasa por %d
+de %d zu schwer
+en a mate has that post already
+fr ce poste est déjà pris
+es ese puesto ya está ocupado
+de der Posten ist schon besetzt
+@32x2
+en Too heavy: take something else off first.
+fr Trop lourd : enlevez d'abord autre chose.
+es Pesa demasiado: quita antes otra cosa.
+de Zu schwer: Lege zuerst etwas anderes ab.
+en Only one mate for each post.
+fr Un seul marin par poste.
+es Un solo marino en cada puesto.
+de Nur einer für jeden Posten.
+@13
+en Load %d/%d
+fr Charge %d/%d
+es Carga %d/%d
+de Last %d/%d
+en room for %d
+fr reste %d
+es caben %d
+de noch %d frei
+en too much
+fr trop lourd
+es demasiado
+de zu schwer
+en full
+fr plein
+es lleno
+de voll
+
+# -- the table: orders and what comes of them
+@16
+en Great cannon
+fr Grand canon
+es Gran cañón
+de Große Kanone
+en Guard
+fr Garde
+es Guardia
+de Deckung
+en Focus
+fr Focus
+es Enfoque
+de Fokus
+en Gun
+fr Canon
+es Cañón
+de Kanone
+@5
+en You
+fr Vous
+es Tú
+de Du
+en Foe
+fr Rival
+es Rival
+de Feind
+en Next
+fr Suiv.
+es Próx.
+de Dann
+en Order
+fr Ordre
+es Orden
+de Order
+@3
+en 1st
+fr 1er
+es 1.º
+de 1.
+@11
+en Turn %d/%d
+fr Tour %d/%d
+es Turno %d/%d
+de Runde %d/%d
+@10
+en silenced
+fr muet
+es silenciado
+de stumm
+en stopped
+fr sans effet
+es sin efecto
+de verpufft
+en miss
+fr à côté
+es falla
+de daneben
+en next %s
+fr puis %s
+es luego %s
+de dann %s
+en away
+fr en route
+es en camino
+de unterwegs
+@15
+en no spirit
+fr pas d'esprit
+es sin espíritu
+de kein Spirit
+en needs a star
+fr sans étoile
+es sin estrella
+de ohne Stern
+en none left
+fr plus aucun
+es no quedan
+de keine mehr
+en too late
+fr trop tard
+es muy tarde
+de zu spät
+en still firing
+fr tire encore
+es aún dispara
+de feuert noch
+en no spells left
+fr plus de sorts
+es sin hechizos
+de keine Zauber
+@36x3
+en Not enough spirit in this phase: focus before it.
+fr Pas assez d'esprit dans cette phase : un Focus avant.
+es Falta espíritu en esta fase: haz antes un Enfoque.
+de Nicht genug Spirit in dieser Phase: Setze davor einen Fokus.
+en The great cannon needs the wind of a phase marked with a star.
+fr Le grand canon demande le vent d'une phase marquée d'une étoile.
+es El gran cañón necesita el viento de una fase con estrella.
+de Die große Kanone braucht den Wind einer Phase mit Stern.
+en None is left in this battle.
+fr Il n'en reste plus pour cette bataille.
+es No queda ninguno en esta batalla.
+de In dieser Schlacht ist nichts mehr davon übrig.
+en A torpedo hits in a later phase: there is none after this one.
+fr Une torpille touche dans une phase d'après : il n'y en a plus.
+es Un torpedo da en una fase posterior, y después de esta no hay más.
+de Ein Torpedo trifft in einer späteren Phase: Danach kommt keine mehr.
+en That gun still fires from the turn before.
+fr Ce canon tire encore depuis le tour d'avant.
+es Ese cañón sigue disparando desde el turno anterior.
+de Diese Kanone feuert noch von der Runde davor.
+en The officer of this phase has no spells left.
+fr L'officier de cette phase n'a plus de sorts.
+es Al oficial de esta fase no le quedan hechizos.
+de Der Offizier dieser Phase hat keine Zauber mehr.
+en Your ship is silenced: no spells for now.
+fr Votre navire est muet : pas de sorts pour l'instant.
+es Tu barco está silenciado: sin hechizos por ahora.
+de Dein Schiff ist stumm: vorerst keine Zauber.
+en Your ship does not have it.
+fr Votre navire n'en a pas.
+es Tu barco no lo tiene.
+de Dein Schiff hat das nicht.
+en An order marked ?! cannot be done as things stand. Send again to go without it.
+fr Un ordre marqué ?! est impossible pour l'instant. Envoyez encore pour vous en passer.
+es Una orden marcada con ?! no puede hacerse así. Envía otra vez para ir sin ella.
+de Ein Befehl mit ?! geht so nicht. Sende noch einmal, um ihn auszulassen.
+en Until which phase does it fire?\nto %s: %d volley, spirit %d
+fr Jusqu'à quelle phase tire-t-il ?\nà %s : %d salve, esprit %d
+es ¿Hasta qué fase dispara?\nhasta %s: %d salva, espíritu %d
+de Bis zu welcher Phase feuert sie?\nbis %s: %d Salve, Spirit %d
+en Until which phase does it fire?\nto %s: %d volleys, spirit %d
+fr Jusqu'à quelle phase tire-t-il ?\nà %s : %d salves, esprit %d
+es ¿Hasta qué fase dispara?\nhasta %s: %d salvas, espíritu %d
+de Bis zu welcher Phase feuert sie?\nbis %s: %d Salven, Spirit %d
+en The winds of the next turn.\nTorpedoes and batteries reach it.
+fr Les vents du tour suivant.\nTorpilles et batteries l'atteignent.
+es Los vientos del próximo turno.\nTorpedos y baterías llegan a él.
+de Die Winde der nächsten Runde.\nTorpedos und Batterien reichen hin.
+en Torpedoes come at you in %s.\nGuard there: they do half.
+fr Des torpilles arrivent en %s.\nGarde à ce moment : moitié moins.
+es Llegan torpedos en %s.\nPon Guardia ahí: harán la mitad.
+de Torpedos treffen dich in %s.\nDeckung dort: nur die Hälfte.
+en A torpedo comes at you in %s.\nGuard there: it does half.
+fr Une torpille arrive en %s.\nGarde à ce moment : moitié moins.
+es Llega un torpedo en %s.\nPon Guardia ahí: hará la mitad.
+de Ein Torpedo trifft dich in %s.\nDeckung dort: nur die Hälfte.
+en %s: your ship carries none.
+fr %s : votre navire n'en porte pas.
+es %s: tu barco no lleva.
+de %s: Dein Schiff hat nichts davon.
+en %s: spirit %d\n%s; needs a star
+fr %s : esprit %d\n%s ; avec étoile
+es %s: espíritu %d\n%s; estrella
+de %s: Spirit %d\n%s; mit Stern
+en Guard: what hits in this phase does half. Costs nothing.
+fr Garde : ce qui touche dans cette phase fait la moitié. Gratuit.
+es Guardia: lo que dé en esta fase hace la mitad. No cuesta nada.
+de Deckung: Was in dieser Phase trifft, wirkt halb. Kostet nichts.
+en Focus +%d: spirit for the phases after. An empty phase is one too.
+fr Focus +%d : esprit pour la suite. Une phase vide en fait autant.
+es Enfoque +%d: espíritu para después. Una fase vacía también lo da.
+de Fokus +%d: Spirit für später. Eine leere Phase zählt auch so.
+en %s, phase %s (%s): %d ready\n%s
+fr %s, phase %s (%s) : %d prêts\n%s
+es %s, fase %s (%s): %d listos\n%s
+de %s, Phase %s (%s): noch %d\n%s
+en Watch the battle above. What each ship does is written here.
+fr Regardez la bataille en haut. Ici s'écrit ce que fait chaque navire.
+es Mira la batalla arriba. Aquí se escribe lo que hace cada barco.
+de Sieh dir oben die Schlacht an. Hier steht, was jedes Schiff tut.
+en The turn is about to begin.
+fr Le tour va commencer.
+es El turno está a punto de empezar.
+de Die Runde beginnt gleich.
+en The other captain is out of reach: waiting for them.
+fr L'autre capitaine ne répond pas : on l'attend.
+es El otro capitán no responde: hay que esperarlo.
+de Der andere Kapitän antwortet nicht: Es wird gewartet.
+en Your orders are sealed. The other captain still plans.
+fr Vos ordres sont scellés. L'autre capitaine réfléchit encore.
+es Tus órdenes están selladas. El otro capitán aún está pensando.
+de Deine Befehle sind versiegelt. Der andere Kapitän plant noch.
+en The battle has been cut short.
+fr La bataille a été interrompue.
+es La batalla se ha interrumpido.
+de Die Schlacht wurde abgebrochen.
+en The battle is over.
+fr La bataille est finie.
+es La batalla ha terminado.
+de Die Schlacht ist vorbei.
+@36
+en In the next turn: they will see it.
+fr Au tour suivant : l'autre la verra.
+es En el próximo turno: el rival lo ve.
+de In der nächsten Runde: gut zu sehen.
+en Where does the torpedo hit?
+fr Où touche la torpille ?
+es ¿Dónde da el torpedo?
+de Wo trifft der Torpedo?
+en what hits here does half
+fr ce qui touche ici fait la moitié
+es lo que dé aquí hace la mitad
+de was hier trifft, wirkt halb
+en gives spirit for what comes after
+fr donne de l'esprit pour la suite
+es da espíritu para lo que siga
+de gibt Spirit für das, was folgt
+en Each gun fires once in a turn.
+fr Chaque canon tire une fois par tour.
+es Cada cañón dispara una vez al turno.
+de Jede Kanone feuert einmal pro Runde.
+en Spells never miss.
+fr Les sorts touchent toujours.
+es Los hechizos nunca fallan.
+de Zauber treffen immer.
+en Things cost no spirit.
+fr Les objets ne coûtent pas d'esprit.
+es Los objetos no gastan espíritu.
+de Gegenstände kosten keinen Spirit.
+en Once each in a battle.
+fr Une fois chacun par bataille.
+es Una vez cada uno por batalla.
+de Jeder einmal pro Schlacht.
+@30
+en hits %d%%, about %d
+fr touche %d%%, env. %d
+es acierta %d%%, unos %d
+de trifft %d%%, etwa %d
+@20
+en empty
+fr vide
+es vacío
+de leer
+@15
+en %d%%  about %d
+fr %d%%  env. %d
+es %d%%  unos %d
+de %d%%  etwa %d
+@16
+en +%d phase
+fr +%d phase
+es +%d fase
+de +%d Phase
+en +%d phases
+fr +%d phases
+es +%d fases
+de +%d Phasen
+en within %d phase
+fr sous %d phase
+es en %d fase
+de in %d Phase
+en within %d phases
+fr sous %d phases
+es hasta %d fases
+de bis %d Phasen
+en one volley
+fr une salve
+es una salva
+de eine Salve
+en moves from %s
+fr vient de %s
+es viene de %s
+de kommt von %s
+@17
+en works by itself
+fr agit tout seul
+es actúa por sí solo
+de wirkt von selbst
+en left: %d
+fr reste : %d
+es quedan: %d
+de übrig: %d
+en once
+fr une fois
+es una vez
+de einmal
+en %d turn
+fr %d tour
+es %d turno
+de %d Runde
+en %d turns
+fr %d tours
+es %d turnos
+de %d Runden
+@8
+en torpedo
+fr torpille
+es torpedo
+de Torpedo
+en battery
+fr batterie
+es batería
+de Batterie
+@43x4
+en Strike your colours? The other captain wins this battle.
+fr Baisser pavillon ? L'autre capitaine gagne cette bataille.
+es ¿Arriar la bandera? El otro capitán gana esta batalla.
+de Die Flagge streichen? Der andere Kapitän gewinnt diese Schlacht.
+@13
+en This turn
+fr Ce tour
+es Este turno
+de Diese Runde
+en Next turn
+fr Tour suivant
+es Turno próximo
+de Nächste Runde
+@6
+en Send
+fr Envoi
+es Enviar
+de Senden
+@13
+en Sealed
+fr Scellé
+es Sellado
+de Versiegelt
+
+# -- the states of a ship
+@12
+en Stronger
+fr Renforcé
+es Más fuerte
+de Gestärkt
+en Weaker
+fr Affaibli
+es Más débil
+de Geschwächt
+en Silenced
+fr Muet
+es Silenciado
+de Stumm
+en Quick
+fr Rapide
+es Veloz
+de Flink
+en First blow
+fr Premier coup
+es Primer golpe
+de Erstschlag
+en Sharp
+fr Affûté
+es Certero
+de Scharf
+en Thrifty
+fr Économe
+es Ahorrador
+de Sparsam
+en Second wind
+fr Regain
+es Nuevo brío
+de Neue Kraft
+en Shell
+fr Carapace
+es Coraza
+de Panzer
+en Ward
+fr Sceau
+es Amparo
+de Bann
+@32x3
+en Your ship hits harder and takes less.
+fr Votre navire frappe plus fort et subit moins.
+es Tu barco pega más fuerte y recibe menos.
+de Dein Schiff trifft härter und steckt weniger ein.
+en The other ship hits softer and takes more.
+fr L'autre navire frappe moins fort et subit plus.
+es El otro barco pega más flojo y recibe más.
+de Das andere Schiff trifft schwächer und steckt mehr ein.
+en The other ship casts no spells.
+fr L'autre navire ne lance plus de sorts.
+es El otro barco no lanza hechizos.
+de Das andere Schiff zaubert nicht.
+en Your ship acts first and is harder to hit.
+fr Votre navire agit en premier et est plus dur à toucher.
+es Tu barco actúa primero y es más difícil darle.
+de Dein Schiff handelt zuerst und ist schwerer zu treffen.
+en Much more damage and aim, and less taken.
+fr Bien plus de dégâts et de précision, et moins de coups subis.
+es Mucho más daño y puntería, y recibe menos.
+de Viel mehr Schaden und Treffer, und weniger eingesteckt.
+en Critical hits come far more often.
+fr Les coups critiques viennent bien plus souvent.
+es Los aciertos críticos salen mucho más.
+de Kritische Treffer kommen viel öfter.
+en Every order costs half the spirit.
+fr Chaque ordre coûte moitié moins d'esprit.
+es Cada orden cuesta la mitad de espíritu.
+de Jeder Befehl kostet nur den halben Spirit.
+en Each turn gives twice the spirit.
+fr Chaque tour donne deux fois plus d'esprit.
+es Cada turno da el doble de espíritu.
+de Jede Runde gibt doppelten Spirit.
+en No gun does damage to your ship.
+fr Aucun canon n'abîme votre navire.
+es Ningún cañón daña tu barco.
+de Keine Kanone schadet deinem Schiff.
+en No spell or moon's bomb does damage to your ship.
+fr Ni sort ni bombe de lune n'abîme votre navire.
+es Ni hechizos ni bombas de luna dañan tu barco.
+de Kein Zauber und keine Mondbombe schadet deinem Schiff.
+
+# -- what a piece is
+@32x3
+en It burns with the green moon: some ships fear it, some do not.
+fr Elle brûle de la lune verte : certains navires la craignent, d'autres non.
+es Arde con la luna verde: unos barcos la temen y otros no.
+de Sie brennt mit dem grünen Mond: Manche Schiffe fürchten ihn, manche nicht.
+en It burns with the red moon: some ships fear it, some do not.
+fr Elle brûle de la lune rouge : certains navires la craignent, d'autres non.
+es Arde con la luna roja: unos barcos la temen y otros no.
+de Sie brennt mit dem roten Mond: Manche Schiffe fürchten ihn, manche nicht.
+en It burns with the purple moon: some ships fear it, some do not.
+fr Elle brûle de la lune mauve : certains navires la craignent, d'autres non.
+es Arde con la luna púrpura: unos barcos la temen y otros no.
+de Sie brennt mit dem Purpurmond: Manche Schiffe fürchten ihn, manche nicht.
+en It burns with the blue moon: some ships fear it, some do not.
+fr Elle brûle de la lune bleue : certains navires la craignent, d'autres non.
+es Arde con la luna azul: unos barcos la temen y otros no.
+de Sie brennt mit dem blauen Mond: Manche Schiffe fürchten ihn, manche nicht.
+en It burns with the yellow moon: some ships fear it, some do not.
+fr Elle brûle de la lune jaune : certains navires la craignent, d'autres non.
+es Arde con la luna amarilla: unos barcos la temen y otros no.
+de Sie brennt mit dem gelben Mond: Manche Schiffe fürchten ihn, manche nicht.
+en It burns with the silver moon: some ships fear it, some do not.
+fr Elle brûle de la lune d'argent : certains navires la craignent, d'autres non.
+es Arde con la luna de plata: unos barcos la temen y otros no.
+de Sie brennt mit dem Silbermond: Manche Schiffe fürchten ihn, manche nicht.
+en The green moon's harm: it never misses, and only magic armour stops it.
+fr Les dégâts de la lune verte : ils touchent toujours, seule la déf. magique les freine.
+es El daño de la luna verde: nunca falla, y solo lo frena la defensa mágica.
+de Der Schaden des grünen Mondes: trifft immer, nur Magie-Abwehr hält ihn auf.
+en The red moon's harm: it never misses, and only magic armour stops it.
+fr Les dégâts de la lune rouge : ils touchent toujours, seule la déf. magique les freine.
+es El daño de la luna roja: nunca falla, y solo lo frena la defensa mágica.
+de Der Schaden des roten Mondes: trifft immer, nur Magie-Abwehr hält ihn auf.
+en The purple moon's harm: it never misses, and only magic armour stops it.
+fr Les dégâts de la lune mauve : ils touchent toujours, seule la déf. magique les freine.
+es El daño de la luna púrpura: nunca falla, y solo lo frena la defensa mágica.
+de Der Schaden des Purpurmondes: trifft immer, nur Magie-Abwehr hält ihn auf.
+en The blue moon's harm: it never misses, and only magic armour stops it.
+fr Les dégâts de la lune bleue : ils touchent toujours, seule la déf. magique les freine.
+es El daño de la luna azul: nunca falla, y solo lo frena la defensa mágica.
+de Der Schaden des blauen Mondes: trifft immer, nur Magie-Abwehr hält ihn auf.
+en The yellow moon's harm: it never misses, and only magic armour stops it.
+fr Les dégâts de la lune jaune : ils touchent toujours, seule la déf. magique les freine.
+es El daño de la luna amarilla: nunca falla, y solo lo frena la defensa mágica.
+de Der Schaden des gelben Mondes: trifft immer, nur Magie-Abwehr hält ihn auf.
+en The silver moon's harm: it never misses, and only magic armour stops it.
+fr Les dégâts de la lune d'argent : ils touchent toujours, seule la déf. magique les freine.
+es El daño de la luna de plata: nunca falla, y solo lo frena la defensa mágica.
+de Der Schaden des Silbermondes: trifft immer, nur Magie-Abwehr hält ihn auf.
+@17
+en Helm
+fr Barre
+es Timón
+de Ruder
+en Gunner
+fr Canonnier
+es Cañonero
+de Kanonier
+en Lookout
+fr Veilleur
+es Vigía
+de Wachposten
+en Hold
+fr Cale
+es Bodega
+de Laderaum
+en Engine room
+fr Machines
+es Sala de máquinas
+de Maschinenraum
+en Galley
+fr Cuisine
+es Cocina
+de Kombüse
+en Sick bay
+fr Infirmerie
+es Enfermería
+de Krankenstation
+en Watch
+fr Quart
+es Vigilancia
+de Wache
+en Signals
+fr Signaux
+es Señales
+de Signale
+@32x4
+en Nothing: the place stays empty and weighs nothing.
+fr Rien : la place reste vide et ne pèse rien.
+es Nada: el sitio queda vacío y no pesa.
+de Nichts: Der Platz bleibt leer und wiegt nichts.
+en A cannon: one strong volley in its phase.
+fr Un canon : une forte salve dans sa phase.
+es Un cañón: una salva fuerte en su fase.
+de Eine Kanone: eine starke Salve in ihrer Phase.
+en A battery: fires in its phase and may go on for %d phase more, paying each time.
+fr Une batterie : tire dans sa phase et peut continuer %d phase de plus, en payant chaque fois.
+es Una batería: dispara en su fase y puede seguir %d fase más, pagando cada vez.
+de Eine Batterie: feuert in ihrer Phase und noch bis zu %d Phase länger, jedes Mal gegen Spirit.
+en A battery: fires in its phase and may go on for %d phases more, paying each time.
+fr Une batterie : tire dans sa phase et peut continuer %d phases de plus, en payant chaque fois.
+es Una batería: dispara en su fase y puede seguir %d fases más, pagando cada vez.
+de Eine Batterie: feuert in ihrer Phase und noch bis zu %d Phasen länger, jedes Mal gegen Spirit.
+en A torpedo: hits in a later phase, at most %d after it leaves.
+fr Une torpille : touche dans une phase d'après, au plus %d après son départ.
+es Un torpedo: da en una fase posterior, como mucho %d después de salir.
+de Ein Torpedo: trifft in einer späteren Phase, höchstens %d nach dem Abschuss.
+en Magic armour: spells and the moons' bombs do less to the ship.
+fr Défense magique : les sorts et les bombes de lune font moins au navire.
+es Defensa mágica: los hechizos y las bombas de luna dañan menos al barco.
+de Magie-Abwehr: Zauber und Mondbomben schaden dem Schiff weniger.
+en An engine: the other captain's guns miss more.
+fr Un moteur : les canons de l'autre capitaine ratent plus.
+es Un motor: los cañones del otro capitán fallan más.
+de Ein Motor: Die Kanonen des anderen Kapitäns treffen seltener.
+en Armour: guns and plain bombs do less to the ship.
+fr Défense : les canons et les bombes simples font moins au navire.
+es Defensa: los cañones y las bombas corrientes dañan menos al barco.
+de Abwehr: Kanonen und einfache Bomben schaden dem Schiff weniger.
+@32x5
+en Gives the orders of one phase in every turn, and lends it these gifts.\nSpells in a battle: %d
+fr Donne les ordres d'une phase à chaque tour, et lui prête ces dons.\nSorts par bataille : %d
+es Da las órdenes de una fase en cada turno y le presta estos dones.\nHechizos por batalla: %d
+de Gibt in jeder Runde die Befehle einer Phase und leiht ihr diese Gaben.\nZauber pro Schlacht: %d
+@32x3
+en Helps the whole battle without an order.
+fr Aide toute la bataille sans ordre.
+es Ayuda toda la batalla sin que se lo ordenes.
+de Hilft die ganze Schlacht ohne Befehl.
+en A bomb: it never misses; armour holds it back.
+fr Une bombe : elle touche toujours ; la défense la freine.
+es Una bomba: nunca falla; la defensa la frena.
+de Eine Bombe: trifft immer, Abwehr dämpft sie.
+en Gives back %d%% of the hull.
+fr Rend %d%% de la coque.
+es Devuelve el %d%% del casco.
+de Stellt %d%% des Rumpfs wieder her.
+en Gives spirit at once.
+fr Donne de l'esprit aussitôt.
+es Da espíritu al momento.
+de Gibt sofort Spirit.
+en Every officer may cast a few spells more.
+fr Chaque officier peut lancer quelques sorts de plus.
+es Cada oficial puede lanzar unos hechizos más.
+de Jeder Offizier darf ein paar Zauber mehr sprechen.
+en Once in a battle, by an order.
+fr Une fois par bataille, sur ordre.
+es Una vez por batalla, con una orden.
+de Einmal pro Schlacht, auf Befehl.
+en Takes one of the officer's spells each time.
+fr Prend un des sorts de l'officier chaque fois.
+es Gasta cada vez uno de los hechizos del oficial.
+de Kostet jedes Mal einen Zauber des Offiziers.
+
+# -- a piece in figures
+@16
+en about %d
+fr environ %d
+es unos %d
+de etwa %d
+en +%d hull
+fr +%d coque
+es +%d casco
+de +%d Rumpf
+en all the spirit
+fr tout l'esprit
+es todo el espíritu
+de voller Spirit
+en +%d spirit
+fr +%d esprit
+es +%d espíritu
+de +%d Spirit
+en +%d magic each
+fr +%d sorts chacun
+es +%d hechizos c/u
+de +%d Zauber je
+@27
+en power %d  aim %d  spirit %d
+fr force %d  visée %d  esp. %d
+es poder %d  mira %d  esp. %d
+de Kraft %d  Ziel %d  Spir. %d
+en magic armour +%d
+fr déf. magique +%d
+es defensa mágica +%d
+de Magie-Abwehr +%d
+en dodge +%d
+fr esquive +%d
+es esquiva +%d
+de Ausweichen +%d
+en armour +%d
+fr défense +%d
+es defensa +%d
+de Abwehr +%d
+en +%d armour
+fr +%d défense
+es +%d defensa
+de +%d Abwehr
+en +%d magic armour
+fr +%d déf. magique
+es +%d defensa mágica
+de +%d Magie-Abwehr
+en +%d dodge
+fr +%d esquive
+es +%d esquiva
+de +%d Ausweichen
+en +%d turns quick
+fr +%d tours rapide
+es +%d turnos veloz
+de +%d Runden flink
+en +%d spirit in focus
+fr +%d esprit au Focus
+es +%d espíritu al enfocar
+de +%d Spirit beim Fokus
+en +%d critical
+fr +%d critique
+es +%d crítico
+de +%d kritisch
+en +%d%% with cannons
+fr +%d%% aux canons
+es +%d%% con cañones
+de +%d%% mit Kanonen
+en +%d%% with batteries
+fr +%d%% aux batteries
+es +%d%% con baterías
+de +%d%% mit Batterien
+en +%d torpedo aim
+fr +%d visée des torpilles
+es +%d mira de torpedos
+de +%d Ziel der Torpedos
+en +%d%% great cannon
+fr +%d%% grand canon
+es +%d%% gran cañón
+de +%d%% große Kanone
+en +%d use of each thing
+fr +%d usage par objet
+es +%d uso de cada cosa
+de +%d Einsatz je Ding
+@13
+en power %d
+fr force %d
+es poder %d
+de Kraft %d
+en spirit %d
+fr esp. %d
+es esp. %d
+de Spirit %d
+en guns %+d%%
+fr canon %+d%%
+es cañón %+d%%
+de Kan. %+d%%
+en magic %+d%%
+fr magie %+d%%
+es magia %+d%%
+de Magie %+d%%
+en crit %+d%%
+fr crit %+d%%
+es crít %+d%%
+de Krit %+d%%
+en harm %+d%%
+fr dég. %+d%%
+es daño %+d%%
+de Schad. %+d%%

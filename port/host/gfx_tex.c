@@ -161,7 +161,8 @@ uint32_t gfx_texture_bytes(unsigned width, unsigned height, unsigned format)
  * - F-WxH-SUM+X+Y+LWxLH.rgba, a layer: LW x LH texels of RGBA8 (alpha not mixed into the colour) laid over the texture
  *   with their top left corner at (X, Y). Only for RGB565, RGB5A3 and RGBA8. The layers' pictures are the port's own
  *   (port/3ds/textures/list.txt): no part of the game's picture is needed. F-WxH-SUM+X+Y+LWxLH=.rgba: the same, but the
- *   layer takes its rectangle's place whole (lay_over).
+ *   layer takes its rectangle's place whole (lay_over). With "en", "fr", "es" or "de" before ".rgba": only while the
+ *   game's text is in that language ("en" for the American text too).
  * When the cache meets a texture of that format and size whose bytes sum to SUM, the pictures are written over it in the
  * game's memory: every way of drawing it then sees them, and the cache takes it for a texture whose contents changed. */
 typedef struct Replacement {
@@ -176,6 +177,16 @@ static int replacement_count = -1;
 
 static uint32_t rgb565(unsigned v);
 static uint32_t rgb5a3(unsigned v);
+
+/* The rest of a layer's name, after its size: "[=][LANGUAGE].rgba", the language the running one. */
+static int for_this_language(const char *rest)
+{
+    static const char *const codes[4] = {"en", "fr", "es", "de"};
+    int language = port_language();
+
+    if (*rest == '=') rest++;
+    return !strcmp(rest, ".rgba") || (!strncmp(rest, codes[language > 0 ? language : 0], 2) && !strcmp(rest + 2, ".rgba"));
+}
 
 static void load_replacements(void)
 {
@@ -197,7 +208,7 @@ static void load_replacements(void)
             if (format >= 8) continue;
         } else if (sscanf(entry->d_name, "%x-%ux%u-%8x+%u+%u+%ux%u%n", &format, &width, &height, &sum, &x, &y,
                           &layer_width, &layer_height, &end) == 8 &&
-                   (!strcmp(entry->d_name + end, ".rgba") || !strcmp(entry->d_name + end, "=.rgba"))) {
+                   for_this_language(entry->d_name + end)) {
             /* a layer: only for the colour formats, inside the texture */
             if ((format != 4 && format != 5 && format != 6) || !layer_width || !layer_height || x >= width ||
                 y >= height || layer_width > width - x || layer_height > height - y)
