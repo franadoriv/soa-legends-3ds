@@ -221,10 +221,9 @@ const uint8_t *gfx_pica_shot_get(uint32_t *bytes, uint16_t *columns, uint16_t *r
 /* With `at` (the top screen only), the first frame shown that the game made at that retrace or later, copied by the
  * drawing thread (gfx_pica.c), waiting a minute at most; the header then ends with the retrace it was made at. */
 /* "burst FROM TO STEP [left]": exact shots of the top screen (as "shot top RETRACE" takes them) of the frames made at FROM,
- * FROM + STEP... up to TO, kept in linear memory while they come (at most 40, as many as it gives) and written after
- * the last to sdmc:/3ds/soal/burst/RETRACE.bin (the shot's header line, then its bytes): the network takes about a
- * second and a half a shot, and the user's SD card several seconds. A frame missed while one is copied is taken at the
- * next frame made (its file says when). remote.py burst asks for one and fetches the files. */
+ * FROM + STEP... up to TO, kept in linear memory while they come (at most 40, as many as it gives) and sent after the
+ * last, each with its header line. A frame missed while one is copied is taken at the next frame made (its header says
+ * when). They do not go through the SD card: it takes several seconds a shot, and the game's reads wait meanwhile. */
 #define BURST_MOST 40
 
 static void burst(int client, const char *from_text, const char *to_text, const char *step_text, const char *eyes)
@@ -232,7 +231,7 @@ static void burst(int client, const char *from_text, const char *to_text, const 
     static const char *const names[] = {"RGBA8", "BGR8", "RGB565", "RGB5A1", "RGBA4"};
     uint32_t from = from_text ? (uint32_t)strtoul(from_text, NULL, 10) : 0;
     uint32_t to = to_text ? (uint32_t)strtoul(to_text, NULL, 10) : 0;
-    uint32_t step = step_text ? (uint32_t)strtoul(step_text, NULL, 10) : 1, wanted, count = 0, written = 0, room, i;
+    uint32_t step = step_text ? (uint32_t)strtoul(step_text, NULL, 10) : 1, wanted, count = 0, room, i;
     uint32_t sizes[BURST_MOST], made[BURST_MOST];
     uint16_t columns[BURST_MOST], rows[BURST_MOST];
     GSPGPU_FramebufferFormat format = gfxGetScreenFormat(GFX_TOP);
@@ -271,36 +270,14 @@ static void burst(int client, const char *from_text, const char *to_text, const 
         count++;
         wanted = (made_at > wanted ? made_at : wanted) + step; /* a frame taken late moves the rest on */
     }
-    mkdir("sdmc:/3ds/soal/burst", 0777);
-    { /* an earlier burst's shots taken away, so that the folder holds only this one's */
-        DIR *old = opendir("sdmc:/3ds/soal/burst");
-        struct dirent *entry;
-        char path[300];
-        while (old && (entry = readdir(old))) {
-            size_t length = strlen(entry->d_name);
-            if (length < 4 || strcmp(entry->d_name + length - 4, ".bin")) continue;
-            snprintf(path, sizeof path, "sdmc:/3ds/soal/burst/%s", entry->d_name);
-            unlink(path);
-        }
-        if (old) closedir(old);
-    }
-    for (i = 0; i < count; i++) {
-        char path[64], header[96];
-        int file;
-        snprintf(path, sizeof path, "sdmc:/3ds/soal/burst/%05lu.bin", (unsigned long)made[i]);
-        snprintf(header, sizeof header, "shot top %u %u %s %lu %lu\n", columns[i], rows[i],
-                 names[format < 5 ? format : 1], (unsigned long)sizes[i], (unsigned long)made[i]);
-        /* two writes, each one call of the file service (newlib's stream wrote 1 KB a call) */
-        if ((file = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666)) >= 0) {
-            if (write(file, header, strlen(header)) > 0 &&
-                write(file, memory + (size_t)i * one, sizes[i]) == (ssize_t)sizes[i])
-                written++;
-            close(file);
-        }
+    snprintf(answer, sizeof answer, "burst %lu taken\n", (unsigned long)count);
+    for (i = 0; i <= count; i++) { /* the count, then each shot: its header line and its bytes */
+        if (!send_text(client, answer) || (i && !send_all(client, memory + (size_t)(i - 1) * one, sizes[i - 1]))) break;
+        if (i < count)
+            snprintf(answer, sizeof answer, "shot top %u %u %s %lu %lu\n", columns[i], rows[i],
+                     names[format < 5 ? format : 1], (unsigned long)sizes[i], (unsigned long)made[i]);
     }
     linearFree(memory);
-    snprintf(answer, sizeof answer, "burst %lu taken, %lu written\n", (unsigned long)count, (unsigned long)written);
-    send_text(client, answer);
 }
 
 static void shot(int client, const char *which, const char *at)

@@ -14,11 +14,12 @@
 ;
 ; Fog (fogon): the console's fog amount comes before its curve as a function of the PICA's clip z alone (both kinds of
 ; vertex, kept meshes too): (p + q z) / (r + s z), already in the coordinates of a ramp texture of the curve that unit 2
-; samples (gfx_pica.c set_fog), clamped to 0..1. The PICA interpolates each vertex's value (perspective-correct), which
-; within a triangle long in depth is not the console's per-pixel value: the fog is a ratio there, not affine.
+; samples (gfx_pica.c set_fog). The PICA interpolates each vertex's value (perspective-correct); it is nearly affine in
+; view space, so that is the console's per-pixel value, and the ramp's edges cut it to 0..1 at each pixel.
 ; When the environment takes all three units, the fog goes in the colour's alpha instead (fogclr: no stage reads it):
 ; the same row gives the amount itself, and its curve is made here per vertex (fogrev 1 - a, fogsq squared, fogexp
-; 2^(-8 x), fogflip 1 - that), a stage after the environment's mixing the colour with the fog's by it.
+; 2^(-8 x), fogflip 1 - that), a stage after the environment's mixing the colour with the fog's by it; gfx_pica.c cuts
+; the triangles of such draws along the distances between which that is nearly straight (fog_cuts).
 
 .fvec projection[4]                       ; the console's clip space to the PICA's
 .fvec final[4]                            ; view space to the PICA's clip space: projection x the console's
@@ -90,6 +91,7 @@
 	; the fog's coordinate from the clip z (r2, kept to the end)
 	mul r2.xy, fog.xz, r0.zz
 	add r2.xy, fog.yw, r2.xy
+	max r2.y, k.w, r2.y                   ; 0 or less only past the far plane: the fog's end is long behind there
 	rcp r2.y, r2.y
 	mul r2.x, r2.x, r2.y
 	ifu fromuv
@@ -110,10 +112,11 @@
 	.end
 	; each output register written once and whole (see above)
 	ifu fogon
-		; 0 to 1: the ramp's edges, and no infinity from a zero denominator. The value first: the PICA's max and min
-		; give their second operand when the first is not a number, the first when the second is not
-		mov r1, k
-		max r2.x, r2.x, r1.x
+		; -255 to 255, no infinity: the ramp's edges hold for each pixel past 0 and 1, and cut here to those a vertex
+		; behind the eye or past the fog's end would bend the value of the whole triangle. The value first: the PICA's
+		; max and min give their second operand when the first is not a number, the first when the second is not
+		mov r1, k2
+		max r2.x, r2.x, -r1.y
 		min r2.x, r2.x, r1.y
 		mov r2.y, k2.z
 		mov r2.zw, k.xy
