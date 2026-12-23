@@ -207,7 +207,7 @@ static void log_turn(void)
                                          results[act->shot[i].result], (int)act->shot[i].damage);
             port_log("naval: turn %d phase %d %s%s: %s %d spirit %d%s%s", naval_session_before()->turn, phase + 1,
                      own ? "mine" : "theirs", turn->wind[phase].first == side(own) ? " first" : "",
-                     act->done ? kinds[act->kind] : "sunk", act->weapon, act->spirit, act->launched ? " torpedo away" : "", shots);
+                     act->done ? kinds[act->kind] : "sunk", act->weapon, act->spirit, act->launched > NAVAL_PHASES ? " torpedo away for the next turn" : act->launched ? " torpedo away" : "", shots);
         }
     }
     naval_match_digest(match, digest);
@@ -227,6 +227,7 @@ static void testing(void)
 {
     static const char *how;
     static int begun, searching, last_stage = -1;
+    static uint32_t first_at, tried_at;
     static int ships[2] = {0, 2};
     NavalStage stage;
 
@@ -250,6 +251,8 @@ static void testing(void)
     }
     if (!begun) {
         begun = 1;
+        tried_at = port_naval_now();
+        if (!first_at) first_at = tried_at | 1;
         b.scene = 1;
         b.practice = !strcmp(how, "practice");
         if (!b.practice) {
@@ -274,7 +277,13 @@ static void testing(void)
             snprintf(told, sizeof told, "%s", naval_link_code());
             port_log("naval: the room's code is %s", told);
         }
-        if (naval_link_state() == NAVAL_LINK_FAILED) port_fatal("naval: no link, problem %d", naval_link_problem());
+        if (naval_link_state() == NAVAL_LINK_FAILED) {
+            /* a console just started can still be waiting for its Wi-Fi: asked again each second, for half a minute */
+            if (naval_link_problem() != NAVAL_PROBLEM_NO_NETWORK || port_naval_now() - first_at > 30000)
+                port_fatal("naval: no link, problem %d", naval_link_problem());
+            if (port_naval_now() - tried_at >= 1000) begun = 0;
+            return;
+        }
         if (naval_link_state() != NAVAL_LINK_LINKED) return;
         naval_session_start(port_setting("SOAL_NAVAL_NAME", "Captain"), 0, 2, naval_battle_ship, port_naval_now());
     }

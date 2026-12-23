@@ -47,8 +47,12 @@ void naval_number(NavalCanvas *c, int x, int y, int value, uint32_t rgb, int how
 /* Text broken at its spaces into lines of at most w pixels; the height it took. */
 int naval_paragraph(NavalCanvas *c, int x, int y, int w, const char *text, uint32_t rgb, int how);
 
+/* The files these need, begun to be read (the first drawing does it too), and whether they are. */
+void naval_canvas_read(void);
+int naval_canvas_ready(void);
+
 /* The ships' portraits (tools/naval/portraits.py, from the player's disc): the class's, large or small; NULL without
- * the file. */
+ * the file or until it is read. */
 const NavalPicture *naval_portrait(int ship, int large);
 
 /* A picture of w x h (multiples of 4) as the game draws it: R5G6B5 in a texture 512 wide, from its column 4 on. */

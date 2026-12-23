@@ -545,6 +545,14 @@ void port_sys_io_wake(void)
     LightEvent_Signal(&io_event);
 }
 
+/* Something to read once beside the game, on the drawing thread's core and below it. */
+static void reader_main(void *run) { ((void (*)(void))run)(); }
+
+int port_sys_reader(void (*run)(void))
+{
+    return threadCreate(reader_main, (void *)run, 0x8000, 0x3B, 2, true) || threadCreate(reader_main, (void *)run, 0x8000, 0x3B, 0, true);
+}
+
 /* For remote_3ds.c: the retraces so far and the time one took over the last 60, in milliseconds. */
 void port_3ds_timing(uint32_t *count, double *ms)
 {

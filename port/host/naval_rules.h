@@ -6,14 +6,15 @@
 
 #include <stdint.h>
 
-#define NAVAL_RULES_VERSION 1
+#define NAVAL_RULES_VERSION 2
 #define NAVAL_PHASES 4
 #define NAVAL_WEAPONS 4
 #define NAVAL_TURNS 12     /* a match's most */
 #define NAVAL_LATE_TURN 8  /* from this one every hit does a fifth more, and more each turn */
 #define NAVAL_REPAIRS 3
+#define NAVAL_REACH 3      /* phases a torpedo may travel, into the next turn too: the story's go two or three */
 #define NAVAL_SEED 16      /* bytes */
-#define NAVAL_SHOTS 6      /* a side's in a phase, at most: its own, the batteries' and the torpedoes that arrive */
+#define NAVAL_SHOTS 8      /* a side's in a phase, at most: its own, the batteries' and the torpedoes that arrive */
 
 typedef enum NavalWeaponKind { NAVAL_CANNON, NAVAL_BATTERY, NAVAL_TORPEDO, NAVAL_GREAT, NAVAL_NO_WEAPON } NavalWeaponKind;
 
@@ -38,7 +39,7 @@ typedef enum NavalOrderKind { NAVAL_FOCUS, NAVAL_GUARD, NAVAL_REPAIR, NAVAL_FIRE
 typedef struct NavalOrder {
     uint8_t kind;   /* NavalOrderKind; NAVAL_FOCUS is 0: a phase left empty */
     uint8_t weapon; /* NAVAL_FIRE: which */
-    uint8_t phase;  /* a torpedo: the phase it hits in, after this one */
+    uint8_t phase;  /* a torpedo: the phase it hits in, after this one; from NAVAL_PHASES on, the next turn's */
 } NavalOrder;
 
 typedef struct NavalOrders {
@@ -57,7 +58,8 @@ typedef enum NavalResult { NAVAL_MISS, NAVAL_HIT, NAVAL_CRITICAL } NavalResult;
 
 typedef struct NavalShot {
     uint8_t weapon, result;
-    uint8_t from; /* the phase it was ordered in: before this one for a battery's repeats and a torpedo */
+    uint8_t from; /* the phase it was ordered in: before this one for a battery's repeats and a torpedo; NAVAL_PHASES
+                   * and that phase for a torpedo of the turn before */
     int32_t damage;
 } NavalShot;
 
@@ -66,7 +68,7 @@ typedef struct NavalAct {
     uint8_t done;     /* 0 when its ship sank before its turn to act */
     uint8_t kind;     /* NavalOrderKind */
     uint8_t weapon;   /* NAVAL_FIRE */
-    uint8_t launched; /* a torpedo leaves in this phase, for launched - 1 */
+    uint8_t launched; /* a torpedo leaves in this phase, for launched - 1 (NavalOrder.phase) */
     uint8_t shots;
     NavalShot shot[NAVAL_SHOTS];
     int16_t spirit;   /* given (focus) or spent (negative) */
@@ -74,12 +76,19 @@ typedef struct NavalAct {
     int32_t hull[2];  /* both ships' after this act */
 } NavalAct;
 
+/* A torpedo launched in the turn before that hits in this one. Both captains know of it. */
+typedef struct NavalComing {
+    uint8_t weapon; /* 1 and its number on its ship; 0 none */
+    uint8_t phase;
+} NavalComing;
+
 typedef struct NavalSide {
     NavalShip ship;
     int32_t hull;
     int16_t spirit;
     uint8_t repairs;
     int32_t dealt; /* damage, over the match */
+    NavalComing coming[NAVAL_PHASES]; /* this side's, by the phase each left in */
 } NavalSide;
 
 typedef enum NavalEnd { NAVAL_GOES_ON, NAVAL_SUNK, NAVAL_ON_POINTS, NAVAL_DRAW } NavalEnd;
@@ -90,7 +99,7 @@ typedef struct NavalMatch {
     uint8_t end;    /* NavalEnd */
     uint8_t winner; /* the side, when end is NAVAL_SUNK or NAVAL_ON_POINTS */
     NavalSide side[2];
-    NavalWind wind[NAVAL_PHASES]; /* this turn's */
+    NavalWind wind[2 * NAVAL_PHASES]; /* this turn's, then the next one's */
 } NavalMatch;
 
 typedef struct NavalTurn {
@@ -113,7 +122,11 @@ void naval_orders_mend(const NavalMatch *match, int side, NavalOrders *orders);
 /* The spirit a side has left before `phase` acts (4: after the turn), with these orders and no misfortune. */
 int naval_spirit_before(const NavalMatch *match, int side, const NavalOrders *orders, int phase);
 
-/* The figures of a shot, for the table: its chance in percent and its damage in the middle of its range, unguarded. */
+/* The last phase a torpedo ordered in this one may hit in (as NavalOrder.phase); `phase` itself when there is none. */
+int naval_reach(const NavalMatch *match, int phase);
+
+/* The figures of a shot, for the table: its chance in percent and its damage in the middle of its range, unguarded. In a
+ * phase of this turn or, from NAVAL_PHASES on, of the next. */
 int naval_chance(const NavalMatch *match, int side, int weapon, int phase);
 int32_t naval_damage(const NavalMatch *match, int side, int weapon, int phase);
 

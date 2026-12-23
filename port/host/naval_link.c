@@ -565,7 +565,8 @@ static unsigned udp_receive(NavalPlace *from, void *packet, unsigned room)
             socklen_t length = sizeof address;
             ssize_t n = recvfrom(s, packet, room, 0, (struct sockaddr *)&address, &length);
             if (n < 0) break;
-            if (n == 0 || length < sizeof address || address.sin_family != AF_INET) continue; /* empty: the next */
+            /* empty, or not from an IPv4 address (the 3DS gives the 8 bytes that say something, a PC all 16): the next */
+            if (n == 0 || length < 8 || address.sin_family != AF_INET) continue;
             from->ip = ntohl(address.sin_addr.s_addr);
             from->port = ntohs(address.sin_port);
 #ifdef NAVAL_LINK_TEST
@@ -818,18 +819,19 @@ static void relay_hang_up(void)
 }
 
 /* The connection is gone. With a place in a room it is made again, for as long as the relay keeps that place. */
-static void relay_dropped(void)
+static void relay_dropped(const char *why, int error)
 {
     static const uint16_t waits[] = {100, 250, 500, 1000, 2000};
     int was_settled = relay.settled;
 
     relay_hang_up();
     if (!relay.has_room) {
+        SAY("the relay: %s (%d)", why, error);
         fail(relay.no_route ? NAVAL_PROBLEM_NO_NETWORK : NAVAL_PROBLEM_NO_SERVICE);
         return;
     }
     if (was_settled) {
-        SAY("the relay's connection dropped: coming back");
+        SAY("the relay's connection dropped, %s (%d): coming back", why, error);
         relay.dropped_at = line.now;
         relay.tries = 0;
         if (line.state == NAVAL_LINK_LINKED) line.state = NAVAL_LINK_AWAY;
@@ -844,7 +846,7 @@ static void relay_flush(void)
         ssize_t n = send(relay.socket, relay_out, relay.out_used, MSG_NOSIGNAL);
         if (n < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) return;
         if (n <= 0) {
-            relay_dropped();
+            relay_dropped("sending", errno);
             return;
         }
         relay.out_used -= (unsigned)n;
@@ -910,7 +912,7 @@ static void relay_connect(void)
 
     relay.socket = socket(AF_INET, SOCK_STREAM, 0);
     if (relay.socket < 0 || !not_blocking(relay.socket)) {
-        relay_dropped();
+        relay_dropped("no socket", errno);
         return;
     }
     setsockopt(relay.socket, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); /* a message is small and waited for */
@@ -920,26 +922,49 @@ static void relay_connect(void)
     if (connect(relay.socket, (struct sockaddr *)&address, sizeof address) != 0 && errno != EINPROGRESS &&
         errno != EWOULDBLOCK && errno != EAGAIN) {
         relay.no_route = errno == ENETUNREACH || errno == ENETDOWN;
-        relay_dropped();
+        relay_dropped("not connected", errno);
     }
+}
+
+/* Whether the connection stands: 1, 0 not yet, -1 refused, with the reason in *problem. */
+static int relay_connected(int *problem)
+{
+    struct pollfd watch = {relay.socket, POLLOUT, 0};
+    socklen_t length = sizeof *problem;
+
+    *problem = 0;
+    if (poll(&watch, 1, 0) == 0) return 0;
+    if (getsockopt(relay.socket, SOL_SOCKET, SO_ERROR, problem, &length) != 0) *problem = errno ? errno : -1;
+#ifdef __3DS__
+    {   /* Its poll says "ready" while the connection is still on its way, and SO_ERROR is then the system's own number for
+         * that, -26 (measured on a New 3DS). Asked to connect again it says how it stands. */
+        struct sockaddr_in address;
+        int option = *problem;
+        address_of(&address, relay.server.ip, relay.server.port);
+        *problem = connect(relay.socket, (struct sockaddr *)&address, sizeof address) == 0 ? 0 : errno;
+        if (!*problem || *problem == EISCONN) return 1;
+        if (*problem == EINPROGRESS || *problem == EALREADY || *problem == EWOULDBLOCK || *problem == EAGAIN) return 0;
+        if (option == -26) return 0;
+        return option ? -1 : 1;
+    }
+#endif
+    return *problem || watch.revents & (POLLERR | POLLNVAL) || !(watch.revents & POLLOUT) ? -1 : 1;
 }
 
 static void relay_shake(void)
 {
     const Service *service = relay_service.host[0] ? &relay_service : &relay_default;
-    struct pollfd watch = {relay.socket, POLLOUT, 0};
-    int problem = 0, n;
-    socklen_t length = sizeof problem;
+    int problem, n, stands = relay_connected(&problem);
     uint8_t bytes[20];
     char key[32], text[96];
 
-    if (poll(&watch, 1, 0) == 0) return;
-    if (getsockopt(relay.socket, SOL_SOCKET, SO_ERROR, &problem, &length) != 0 || problem ||
-        (watch.revents & (POLLERR | POLLNVAL)) || !(watch.revents & POLLOUT)) {
+    if (!stands) return;
+    if (stands < 0) {
         relay.no_route = problem == ENETUNREACH || problem == ENETDOWN;
-        relay_dropped();
+        relay_dropped("refused", problem);
         return;
     }
+    SAY("connected to the relay after %u ms (%d)", (unsigned)since(relay.phase_at), problem);
     random_bytes(bytes, 16);
     base64(bytes, 16, key);
     snprintf(text, sizeof text, "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key);
@@ -1023,7 +1048,7 @@ static void relay_ask(void)
 static void relay_refused(unsigned why)
 {
     if (relay.has_room && why == RELAY_NO_BUSY) {
-        relay_dropped(); /* the place is still ours: again in a moment */
+        relay_dropped("busy", 0); /* the place is still ours: again in a moment */
     } else if (relay.has_room && why != RELAY_NO_VERSION) {
         relay.has_room = 0; /* the room is no more */
         fail(linked() ? NAVAL_PROBLEM_LOST : NAVAL_PROBLEM_NO_ROOM);
@@ -1202,14 +1227,14 @@ static void relay_poll(void)
         break;
     default:
         relay_flush();
-        if (relay.phase != RELAY_OFF && !relay_read()) relay_dropped();
+        if (relay.phase != RELAY_OFF && !relay_read()) relay_dropped("closed, or not understood", errno);
         break;
     }
     if (over() || relay.phase == RELAY_OFF) return;
     if (!relay.settled) {
-        if (since(relay.phase_at) > LONG(CONNECT_GIVE_UP)) relay_dropped();
+        if (since(relay.phase_at) > LONG(CONNECT_GIVE_UP)) relay_dropped("no answer in time, step", relay.phase);
     } else if (since(relay.heard_at) > LONG(RELAY_SILENT)) {
-        relay_dropped();
+        relay_dropped("silent", 0);
     } else if ((since(relay.heard_at) > LONG(PING_AFTER) || since(relay.sent_at) > LONG(PING_AFTER)) &&
                since(relay.sent_at) > LONG(PING_AFTER) / 4) {
         relay_frame(9, NULL, 0, NULL, 0);
@@ -2027,7 +2052,7 @@ void naval_link_test_set(unsigned percent, unsigned loss, unsigned doubled, unsi
 /* The connection cut without a word. */
 void naval_link_test_cut(void)
 {
-    if (line.way == NAVAL_WAY_ROOM && relay.phase != RELAY_OFF) relay_dropped();
+    if (line.way == NAVAL_WAY_ROOM && relay.phase != RELAY_OFF) relay_dropped("cut by a test", 0);
 }
 
 /* A packet as if it had come from where the other is (or could be); with `sign`, its check made right first. */
@@ -2084,17 +2109,17 @@ void naval_link_test_relay(const uint8_t *bytes, unsigned size, int shaking)
         unsigned part = sizeof relay_in - relay.in_used;
         if (part > size) part = size;
         if (!part) {
-            relay_dropped();
+            relay_dropped("too much", 0);
             return;
         }
         memcpy(relay_in + relay.in_used, bytes, part);
         relay.in_used += part, bytes += part, size -= part;
         if (relay.phase == RELAY_SHAKING) {
             int shaken = relay_shaken();
-            if (shaken < 0) relay_dropped();
+            if (shaken < 0) relay_dropped("not a relay", 0);
             if (shaken > 0) relay.phase = RELAY_OPEN;
         }
-        if (relay.phase == RELAY_OPEN && !relay_frames()) relay_dropped();
+        if (relay.phase == RELAY_OPEN && !relay_frames()) relay_dropped("not understood", 0);
     }
 }
 

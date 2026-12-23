@@ -11,7 +11,8 @@ typedef enum NavalMenuNext { NAVAL_MENU_STAYS, NAVAL_MENU_LEAVES /* to the title
 
 void naval_menu_open(void); /* from the title, or after a match: the session says which */
 NavalMenuNext naval_menu_step(const NavalInput *in, uint32_t now_ms);
-int naval_menu_changed(void); /* the pictures are to be drawn again since this was last asked */
+int naval_menu_song(void);    /* the music for the screen shown: port_naval_song */
+int naval_menu_changed(void); /* since this was last asked: 1 both pictures are to be drawn again, 2 only the top one, 0 none */
 void naval_menu_top(NavalCanvas *c);
 void naval_menu_bottom(NavalCanvas *c);
 int naval_menu_sound(void); /* the sound to be played, once: naval_ui.h's */

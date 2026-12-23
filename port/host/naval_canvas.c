@@ -41,40 +41,71 @@ const NavalPicture *naval_picture(const char *name)
     return NULL;
 }
 
-const NavalPicture *naval_portrait(int ship, int large)
-{
-    static NavalPicture portraits[NAVAL_SHIPS][2];
-    static uint8_t *file;
-    static int tried;
+/* What the screens need from files, the ships' portraits (1.6 MB) and the game's big letters: a fifth of a second of reading
+ * on the 3DS, so made there by a thread of its own while the menu comes in. Until then there are no portraits, and the
+ * port's own letters stand for the big ones. */
+static int reading; /* 0 not begun, 1 being read, 2 read */
+static NavalPicture portraits[NAVAL_SHIPS][2];
 
-    if (!tried) {
+static void read_letters(void);
+
+static void read_portraits(void)
+{
 #ifdef __3DS__
-        const char *path = port_setting("SOAL_NAVAL_PORTRAITS", "romfs:/naval/ships.bin");
+    const char *path = port_setting("SOAL_NAVAL_PORTRAITS", "romfs:/naval/ships.bin");
 #else
-        const char *path = port_setting("SOAL_NAVAL_PORTRAITS", "build/naval/ships.bin");
+    const char *path = port_setting("SOAL_NAVAL_PORTRAITS", "build/naval/ships.bin");
 #endif
-        FILE *f = fopen(path, "rb");
-        long size = 0;
-        int i;
-        tried = 1;
-        if (f && !fseek(f, 0, SEEK_END) && (size = ftell(f)) > 8 + 16 * NAVAL_SHIPS && !fseek(f, 0, SEEK_SET) && (file = malloc((size_t)size)))
-            if (fread(file, 1, (size_t)size, f) != (size_t)size || memcmp(file, "NSHP", 4) || le16(file + 4) != 1 || le16(file + 6) != NAVAL_SHIPS)
-                free(file), file = NULL;
-        if (f) fclose(f);
-        if (!file) port_log("naval: no ships' portraits in %s", path);
-        for (i = 0; file && i < NAVAL_SHIPS; i++) {
-            const uint8_t *e = file + 8 + 16 * i;
-            int k;
-            for (k = 0; k < 2; k++) {
-                NavalPicture *p = &portraits[i][k ^ 1];
-                uint32_t at = le32(e + 8 + 4 * k);
-                p->w = (int16_t)le16(e + 4 * k), p->h = (int16_t)le16(e + 2 + 4 * k);
-                p->channels = 4;
-                p->pixels = p->w > 0 && p->h > 0 && at < (uint32_t)size && (uint32_t)(p->w * p->h * 4) <= (uint32_t)size - at ? file + at : NULL;
-            }
+    FILE *f = fopen(path, "rb");
+    uint8_t *data = NULL;
+    size_t size = 0, start = 8 + 16 * NAVAL_SHIPS;
+    int i, k;
+
+    if (f && fseek(f, 0, SEEK_END) == 0) {
+        long end = ftell(f);
+        rewind(f);
+        if (end > (long)start && end < 0x400000 && (data = malloc((size_t)end)) != NULL) size = fread(data, 1, (size_t)end, f);
+    }
+    if (f) fclose(f);
+    if (size <= start || memcmp(data, "NSHP", 4) || le16(data + 4) != 1 || le16(data + 6) != NAVAL_SHIPS) {
+        port_log("naval: no ships' portraits in %s", path);
+        free(data);
+        return;
+    }
+    for (i = 0; i < NAVAL_SHIPS; i++) {
+        const uint8_t *e = data + 8 + 16 * i;
+        for (k = 0; k < 2; k++) { /* the large one, then the small one */
+            NavalPicture *p = &portraits[i][k ^ 1];
+            uint32_t at = le32(e + 8 + 4 * k), bytes;
+            p->w = (int16_t)le16(e + 4 * k), p->h = (int16_t)le16(e + 2 + 4 * k);
+            p->channels = 4;
+            bytes = p->w > 0 && p->h > 0 && p->w <= 400 && p->h <= 240 ? (uint32_t)(p->w * p->h * 4) : 0;
+            if (bytes && at <= size && bytes <= size - at) p->pixels = data + at;
         }
     }
-    return ship >= 0 && ship < NAVAL_SHIPS && portraits[ship][large != 0].pixels ? &portraits[ship][large != 0] : NULL;
+}
+
+static void read_files(void)
+{
+    read_letters();
+    read_portraits();
+    __atomic_store_n(&reading, 2, __ATOMIC_RELEASE);
+}
+
+void naval_canvas_read(void)
+{
+    if (reading) return;
+    reading = 1;
+    if (!port_sys_reader(read_files)) read_files();
+}
+
+int naval_canvas_ready(void) { return __atomic_load_n(&reading, __ATOMIC_ACQUIRE) == 2; }
+
+const NavalPicture *naval_portrait(int ship, int large)
+{
+    if (ship < 0 || ship >= NAVAL_SHIPS) return NULL;
+    naval_canvas_read();
+    return naval_canvas_ready() && portraits[ship][large != 0].pixels ? &portraits[ship][large != 0] : NULL;
 }
 
 /* -- the canvas ----------------------------------------------------------------------------------------- */
@@ -125,6 +156,10 @@ void naval_draw(NavalCanvas *c, const NavalPicture *s, int x, int y, int alpha, 
         uint8_t *p = c->base + (x + from_x) * c->dx + (y + j) * c->dy;
         const uint8_t *q = s->pixels + ((how & NAVAL_FLIP ? s->h - 1 - j : j) * s->w + (how & NAVAL_MIRROR ? s->w - 1 - from_x : from_x)) * s->channels;
         int step = how & NAVAL_MIRROR ? -s->channels : s->channels;
+        if (s->channels == 3 && !how && alpha >= 255) { /* the sheets behind everything: copied */
+            for (i = from_x; i < to_x; i++, p += c->dx, q += 3) p[0] = q[2], p[1] = q[1], p[2] = q[0];
+            continue;
+        }
         for (i = from_x; i < to_x; i++, p += c->dx, q += step) {
             int a = s->channels == 4 ? q[3] : 255, r = q[0], g = q[1], b = q[2];
             if (!a) continue;
@@ -220,42 +255,45 @@ void naval_outline(NavalCanvas *c, int x, int y, int w, int h, uint32_t rgb)
 /* -- letters -------------------------------------------------------------------------------------------- */
 
 /* FontData.US's first 48 cells: 24x24 texels of I4, two letters each, from the space on. */
-static const uint8_t *big_cell(unsigned code)
-{
-    static uint8_t cells[48][288];
-    static int state; /* 1 read, -1 not there */
+static uint8_t cells[48][288];
+static int cells_there;
 
-    if (!state) {
-        char path[512];
-        uint8_t *data = malloc(0x14000);
-        FILE *f;
-        size_t size = 0;
-        unsigned i, j;
-        snprintf(path, sizeof path, "%s/FontData.US", port_setting("SOAL_DISC", "build/disc-extract/files"));
-        f = fopen(path, "rb");
-        if (f && data) size = fread(data, 1, 0x14000, f);
-        if (f) fclose(f);
-        state = -1;
-        if (size > 64 && !memcmp(data, "AFNT", 4) && be32(data + 8) < size - 8) {
-            const uint8_t *group = data + be32(data + 8);
-            uint32_t list = be32(group);
-            state = be32(group + 4) >= 48 && list < size - 8 * 48 ? 1 : -1;
-            for (i = 0; i < 48 && state > 0; i++) {
-                const uint8_t *record = data + list + 8 * i;
-                uint32_t at = be32(record + 4), bytes = be16(record + 2), n = 0;
-                if (at > size || bytes > size - at) { state = -1; break; }
-                if (!be16(record)) memcpy(cells[i], data + at, bytes < 288 ? bytes : 288);
-                else for (j = 0; j + 1 < bytes && n < 288; j += 2) {
-                    unsigned many = data[at + j + 1];
-                    if (many > 288 - n) many = 288 - n;
-                    memset(cells[i] + n, data[at + j], many), n += many;
-                }
+static void read_letters(void)
+{
+    char path[512];
+    uint8_t *data = malloc(0x14000);
+    FILE *f;
+    size_t size = 0;
+    unsigned i, j;
+
+    snprintf(path, sizeof path, "%s/FontData.US", port_setting("SOAL_DISC", "build/disc-extract/files"));
+    f = fopen(path, "rb");
+    if (f && data) size = fread(data, 1, 0x14000, f);
+    if (f) fclose(f);
+    if (size > 64 && !memcmp(data, "AFNT", 4) && be32(data + 8) < size - 8) {
+        const uint8_t *group = data + be32(data + 8);
+        uint32_t list = be32(group);
+        cells_there = be32(group + 4) >= 48 && list < size - 8 * 48;
+        for (i = 0; i < 48 && cells_there; i++) {
+            const uint8_t *record = data + list + 8 * i;
+            uint32_t at = be32(record + 4), bytes = be16(record + 2), n = 0;
+            if (at > size || bytes > size - at) { cells_there = 0; break; }
+            if (!be16(record)) memcpy(cells[i], data + at, bytes < 288 ? bytes : 288);
+            else for (j = 0; j + 1 < bytes && n < 288; j += 2) {
+                unsigned many = data[at + j + 1];
+                if (many > 288 - n) many = 288 - n;
+                memset(cells[i] + n, data[at + j], many), n += many;
             }
         }
-        if (state < 0) port_log("naval: no big letters in %s", path);
-        free(data);
     }
-    return state > 0 && code >= 0x20 && code < 0x80 ? cells[(code - 0x20) >> 1] : NULL;
+    if (!cells_there) port_log("naval: no big letters in %s", path);
+    free(data);
+}
+
+static const uint8_t *big_cell(unsigned code)
+{
+    naval_canvas_read();
+    return naval_canvas_ready() && cells_there && code >= 0x20 && code < 0x80 ? cells[(code - 0x20) >> 1] : NULL;
 }
 
 static void letter(NavalCanvas *c, int x, int y, unsigned code, uint32_t rgb, int big)

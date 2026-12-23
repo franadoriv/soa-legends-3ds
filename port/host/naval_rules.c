@@ -96,10 +96,10 @@ static int below(Luck *s, int most) { return (int)((uint64_t)draw(s) * (uint32_t
 /* -- the wind ------------------------------------------------------------------------------------------- */
 
 /* The phases are paired and what one side has in a phase the other has in its twin, so a turn's wind favours nobody. */
-static void make_wind(NavalMatch *match)
+static void make_wind(const NavalMatch *match, int turn, NavalWind *wind)
 {
     static const uint8_t aims[6] = {40, 60, 75, 90, 100, 100}, harms[6] = {80, 100, 100, 100, 130, 150};
-    Luck luck = luck_of(match->seed, match->turn, 'w');
+    Luck luck = luck_of(match->seed, turn, 'w');
     int order[NAVAL_PHASES] = {0, 1, 2, 3}, i;
 
     for (i = NAVAL_PHASES - 1; i > 0; i--) {
@@ -107,8 +107,8 @@ static void make_wind(NavalMatch *match)
         order[i] = order[k], order[k] = kept;
     }
     for (i = 0; i < NAVAL_PHASES; i += 2) {
-        NavalWind *one = &match->wind[order[i]], *two = &match->wind[order[i + 1]];
-        int great = match->turn > 1 && below(&luck, 100) < 35;
+        NavalWind *one = &wind[order[i]], *two = &wind[order[i + 1]];
+        int great = turn > 1 && below(&luck, 100) < 35;
         one->aim[0] = two->aim[1] = aims[below(&luck, 6)];
         one->aim[1] = two->aim[0] = aims[below(&luck, 6)];
         one->harm[0] = two->harm[1] = harms[below(&luck, 6)];
@@ -136,7 +136,8 @@ void naval_match_start(NavalMatch *match, const uint8_t seed[NAVAL_SEED], const 
         side->spirit = side->ship.spirit_most / 2;
         side->repairs = NAVAL_REPAIRS;
     }
-    make_wind(match);
+    make_wind(match, 1, match->wind);
+    make_wind(match, 2, match->wind + NAVAL_PHASES);
 }
 
 static const NavalWeapon *weapon_of(const NavalMatch *match, int side, int weapon)
@@ -175,6 +176,12 @@ int naval_spirit_before(const NavalMatch *match, int side, const NavalOrders *or
     return spirit;
 }
 
+int naval_reach(const NavalMatch *match, int phase)
+{
+    int last = match->turn < NAVAL_TURNS ? 2 * NAVAL_PHASES - 1 : NAVAL_PHASES - 1;
+    return phase + NAVAL_REACH < last ? phase + NAVAL_REACH : last;
+}
+
 NavalRefusal naval_order_refused(const NavalMatch *match, int side, const NavalOrders *orders, int phase,
                                  const NavalOrder *order)
 {
@@ -185,7 +192,7 @@ NavalRefusal naval_order_refused(const NavalMatch *match, int side, const NavalO
         weapon = weapon_of(match, side, order->weapon);
         if (!weapon) return NAVAL_NOT_ARMED;
         if (weapon->kind == NAVAL_GREAT && !match->wind[phase].great[side]) return NAVAL_NO_WIND;
-        if (weapon->kind == NAVAL_TORPEDO && (order->phase <= phase || order->phase >= NAVAL_PHASES)) return NAVAL_NO_ROOM;
+        if (weapon->kind == NAVAL_TORPEDO && (order->phase <= phase || order->phase > naval_reach(match, phase))) return NAVAL_NO_ROOM;
     } else if (order->kind == NAVAL_REPAIR) {
         for (i = 0; i < phase; i++) repairs -= orders->phase[i].kind == NAVAL_REPAIR;
         if (repairs <= 0) return NAVAL_NO_REPAIRS;
@@ -226,7 +233,7 @@ int naval_chance(const NavalMatch *match, int side, int weapon, int phase)
 static int32_t plain_damage(const NavalMatch *match, int side, const NavalWeapon *weapon, int phase)
 {
     int32_t attack = 2 * weapon->power - match->side[side ^ 1].ship.defence, least = weapon->power / 2;
-    int late = match->turn < NAVAL_LATE_TURN ? 0 : match->turn - NAVAL_LATE_TURN + 1;
+    int turn = match->turn + (phase >= NAVAL_PHASES), late = turn < NAVAL_LATE_TURN ? 0 : turn - NAVAL_LATE_TURN + 1;
 
     if (attack < least) attack = least;
     return attack * 10 * match->wind[phase].harm[side] / 100 * (100 + 20 * late) / 100;
@@ -263,7 +270,7 @@ static void fire(NavalMatch *match, int side, int phase, int from, int weapon, i
     if (target->hull < 0) target->hull = 0;
 }
 
-/* One side's part of a phase: what arrives from its earlier phases, then its own order. */
+/* One side's part of a phase: what arrives from the turn before and from its earlier phases, then its own order. */
 static void act_phase(NavalMatch *match, int side, int phase, const NavalOrders orders[2], Luck *luck, NavalAct *act)
 {
     NavalSide *self = &match->side[side];
@@ -272,6 +279,10 @@ static void act_phase(NavalMatch *match, int side, int phase, const NavalOrders 
 
     act->done = 1;
     act->kind = order->kind, act->weapon = order->weapon;
+    for (i = 0; i < NAVAL_PHASES; i++) {
+        const NavalComing *torpedo = &self->coming[i];
+        if (torpedo->weapon && torpedo->phase == phase) fire(match, side, phase, NAVAL_PHASES + i, torpedo->weapon - 1, guarded, luck, act);
+    }
     for (i = 0; i < phase; i++) {
         const NavalOrder *earlier = &orders[side].phase[i];
         const NavalWeapon *weapon = earlier->kind == NAVAL_FIRE ? weapon_of(match, side, earlier->weapon) : NULL;
@@ -338,9 +349,19 @@ void naval_play(NavalMatch *match, const NavalOrders given[2], NavalTurn *turn)
         NavalSide *side = &match->side[i];
         side->spirit = (int16_t)(side->spirit + side->ship.spirit_gain);
         if (side->spirit > side->ship.spirit_most) side->spirit = side->ship.spirit_most;
+        for (phase = 0; phase < NAVAL_PHASES; phase++) {
+            const NavalOrder *order = &orders[i].phase[phase];
+            NavalComing *torpedo = &side->coming[phase];
+            memset(torpedo, 0, sizeof *torpedo);
+            if (order->kind == NAVAL_FIRE && order->phase >= NAVAL_PHASES) { /* mended: only a torpedo has a phase */
+                torpedo->weapon = (uint8_t)(order->weapon + 1);
+                torpedo->phase = (uint8_t)(order->phase - NAVAL_PHASES);
+            }
+        }
     }
     match->turn++;
-    make_wind(match);
+    memcpy(match->wind, match->wind + NAVAL_PHASES, NAVAL_PHASES * sizeof match->wind[0]);
+    make_wind(match, match->turn + 1, match->wind + NAVAL_PHASES);
 }
 
 static uint8_t *put_bytes(uint8_t *at, uint32_t value, int size)
@@ -366,6 +387,7 @@ void naval_match_digest(const NavalMatch *match, uint8_t digest[32])
         at = put_bytes(at, (uint16_t)ship->id, 2), at = put_bytes(at, (uint16_t)ship->defence, 2);
         at = put_bytes(at, (uint16_t)ship->dodge, 2), at = put_bytes(at, (uint32_t)ship->hull, 4);
         *at++ = ship->spirit_most, *at++ = ship->spirit_gain;
+        for (k = 0; k < NAVAL_PHASES; k++) *at++ = side->coming[k].weapon, *at++ = side->coming[k].phase;
         for (k = 0; k < NAVAL_WEAPONS; k++) {
             const NavalWeapon *weapon = &ship->weapon[k];
             *at++ = weapon->kind, *at++ = weapon->cost, *at++ = weapon->accuracy, *at++ = weapon->slot;
@@ -384,6 +406,20 @@ static uint32_t next_luck(uint32_t *luck)
     return *luck = x;
 }
 
+/* What this side's torpedoes of the turn before may do in this phase. */
+static int32_t coming_harm(const NavalMatch *match, int side, int phase)
+{
+    int32_t harm = 0;
+    int i;
+
+    for (i = 0; i < NAVAL_PHASES; i++) {
+        const NavalComing *torpedo = &match->side[side].coming[i];
+        if (torpedo->weapon && torpedo->phase == phase)
+            harm += naval_damage(match, side, torpedo->weapon - 1, phase) * naval_chance(match, side, torpedo->weapon - 1, phase) / 100;
+    }
+    return harm;
+}
+
 /* What an order is worth in this phase, in hull points: damage by its chance, less what a likely guard takes, spirit at
  * what a cannon makes of it. */
 static int32_t worth(const NavalMatch *match, int side, const NavalOrders *orders, int phase, const NavalOrder *order,
@@ -400,6 +436,8 @@ static int32_t worth(const NavalMatch *match, int side, const NavalOrders *order
         for (i = phase + 1; weapon->kind == NAVAL_BATTERY && i < NAVAL_PHASES; i++)
             value += naval_damage(match, side, order->weapon, i) * naval_chance(match, side, order->weapon, i) / 100 *
                      battery_wear[i - phase] / 100;
+        /* Where a torpedo is seen coming the other captain likely guards. */
+        if (at >= NAVAL_PHASES || coming_harm(match, side, at)) value = value * 7 / 10;
         if (value >= other->hull) value += other->ship.hull / 4; /* it may end the match */
         value -= weapon->cost * spirit_worth;
     } else if (order->kind == NAVAL_GUARD) {
@@ -411,7 +449,7 @@ static int32_t worth(const NavalMatch *match, int side, const NavalOrders *order
             hurt = naval_damage(match, side ^ 1, i, phase) * naval_chance(match, side ^ 1, i, phase) / 100;
             if (hurt > threat) threat = hurt;
         }
-        value = threat * 45 / 100;
+        value = threat * 45 / 100 + coming_harm(match, side ^ 1, phase) / 2;
     } else if (order->kind == NAVAL_REPAIR) {
         int32_t missing = self->ship.hull - self->hull, gives = repair_gives(&self->ship);
         value = (gives < missing ? gives : missing) - repair_costs(&self->ship) * spirit_worth;
@@ -451,7 +489,7 @@ void naval_plan(const NavalMatch *match, int side, int skill, uint32_t *luck, Na
         for (i = 0; i < NAVAL_WEAPONS; i++) {
             if (ship->weapon[i].kind >= NAVAL_NO_WEAPON) continue;
             if (ship->weapon[i].kind != NAVAL_TORPEDO) tried[count++] = (NavalOrder){NAVAL_FIRE, (uint8_t)i, 0};
-            else for (k = phase + 1; k < NAVAL_PHASES; k++) tried[count++] = (NavalOrder){NAVAL_FIRE, (uint8_t)i, (uint8_t)k};
+            else for (k = phase + 1; k <= naval_reach(match, phase); k++) tried[count++] = (NavalOrder){NAVAL_FIRE, (uint8_t)i, (uint8_t)k};
         }
         for (i = 0; i < count; i++) {
             int32_t value, stray;

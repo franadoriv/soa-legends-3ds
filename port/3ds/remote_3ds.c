@@ -843,6 +843,7 @@ static int listen_on_port(void)
         return 0;
     }
     fcntl(server, F_SETFL, fcntl(server, F_GETFL, 0) | O_NONBLOCK);
+    snprintf(where, sizeof where, "%s:%d", inet_ntoa(address.sin_addr), REMOTE_PORT);
     return 1;
 }
 
@@ -920,29 +921,24 @@ static void remove_old_programs(void)
 /* `self`: this program's file (argv[0]). */
 void port_3ds_remote_start(const char *self)
 {
-    struct in_addr address;
     s32 priority = 0x30;
 
     snprintf(self_path, sizeof self_path, "%s", self ? self : "");
     if (!port_setting_number("SOAL_REMOTE", 1) || !port_3ds_sockets()) return;
     remove_old_programs();
-    if (!listen_on_port()) {
-        port_log("remote: cannot listen on port %d", REMOTE_PORT);
-        return;
-    }
+    /* a program just started can find the console without its Wi-Fi yet: the thread goes on asking (watch_network) */
+    if (!listen_on_port()) port_log("remote: cannot listen on port %d yet", REMOTE_PORT);
     wifi_known = R_SUCCEEDED(acInit());
-    address.s_addr = gethostid();
     LightLock_Init(&lock);
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     thread = threadCreate(run, NULL, 0x8000, priority > 0x18 ? priority - 1 : priority, -2, false);
     if (!thread) {
         port_log("remote: no thread");
-        close(server);
+        if (server >= 0) close(server);
         server = -1;
         return;
     }
-    snprintf(where, sizeof where, "%s:%d", inet_ntoa(address), REMOTE_PORT);
-    port_log("remote: listening on %s (remote.py)", where);
+    if (where[0]) port_log("remote: listening on %s (remote.py)", where);
 }
 
 /* Where the server listens (the debug menu shows it), or NULL. */

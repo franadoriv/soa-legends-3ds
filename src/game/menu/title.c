@@ -137,7 +137,7 @@ void titleUpdateMode(void)
 #ifdef PORT_GUEST
     if (MODE==NAVAL_MODE_OPEN) {
         sndLoadBank(titleResourcePaths.soundBank);
-        navalMenuOpen(titleResourcePaths.stream); MODE=NAVAL_MODE_SHOWN;
+        navalMenuOpen(); MODE=NAVAL_MODE_SHOWN;
     }
     if (MODE==NAVAL_MODE_SHOWN) {
         switch (navalMenuUpdate()) {

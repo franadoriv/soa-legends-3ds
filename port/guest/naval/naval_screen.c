@@ -12,10 +12,11 @@ extern void fadeStartIn(f32 frames), fadeStartOut(f32 frames);
 extern void taskUpdateAll(void);
 extern f32 priorityToDepth(f32);
 extern void port_hud_anchor(s32 percent);
-extern u32 sndPlaySequence(s32, s32, s32), sndPrepareDspStreamPairEx(s32, u32, s32, s32, s32, s32, const char *, u32);
-extern void sndStartPreparedStream(u32), sndFadeOutHandle(u32, s32), sndStopHandle(u32);
-extern s32 sndIsHandleActive(u32);
-extern void sndLoadBank(const char *);
+extern u32 sndPlaySequence(s32, s32, s32);
+extern void sndFadeOutHandle(u32, s32);
+extern void sndLoadBank(const char *), sndLoadBankAsync(const char *), sndWaitForBankLoad(void);
+extern void sndUnloadBankAndLaterGroups(s32);
+extern s32 sndIsBankLoaderIdle(void), sndQueueMusicSequence(s32, s32, s32);
 extern void scptClearSavedVariables(void), partyInitNewGameState(void), scptSetSystemVar15(s32);
 extern void partyInsertCharacter(s32);
 extern void mapPrepareWarpByName(const char *), mainSetMode(s32);
@@ -41,8 +42,7 @@ static struct {
     void *memory;
     u8 *picture[2]; /* the one drawn now, and the one the next is made in: the graphics may still read the first */
     s32 now, any, state, next;
-    u32 stream;
-    const char *music;
+    s32 song, playing, quiet; /* the music's bank, 0 none yet; it has been asked for; frames for the one before to fade */
     u32 texture[8]; /* GXTexObj */
 } w;
 
@@ -63,13 +63,35 @@ static void giveNames(void)
     }
 }
 
-static void play(void)
+/* The music, once a frame: the song the screen wants (port_naval_song) is a bank of the disc's own, "m0" and its number, whose
+ * first digit is the place the game gives it (sndBankSlotFromPath). It is read while the screen goes on; one that takes
+ * another's place lets it fade first. */
+enum { MUSIC = 1, FADE_MS = 400, QUIET = 25 }; /* MUSIC: the handle of what sndQueueMusicSequence plays */
+
+static void music(void)
 {
-    w.stream = sndPrepareDspStreamPairEx(1, 0xAC44, 2, 0, 0, 0, w.music, 0x3C000);
-    if (w.stream != 0) sndStartPreparedStream(w.stream);
+    s32 song = port_naval_song();
+
+    if (w.quiet > 0) w.quiet--;
+    if (song == 0) return;
+    if (song != w.song) {
+        char path[24];
+        if (w.playing) {
+            sndFadeOutHandle(MUSIC, FADE_MS);
+            w.playing = 0;
+            w.quiet = QUIET;
+        }
+        if (w.quiet > 0 || !sndIsBankLoaderIdle()) return;
+        sprintf(path, "/sound/m0%03d", song);
+        sndLoadBankAsync(path);
+        w.song = song;
+    } else if (!w.playing && sndIsBankLoaderIdle()) {
+        w.playing = 1;
+        sndQueueMusicSequence(0, song / 100, 0);
+    }
 }
 
-void navalMenuOpen(const char *music)
+void navalMenuOpen(void)
 {
     u32 at;
 
@@ -79,10 +101,9 @@ void navalMenuOpen(const char *music)
     w.picture[0] = (u8 *)at;
     w.picture[1] = (u8 *)(at + PICTURE);
     memZeroFill(w.picture[0], 2 * PICTURE);
-    w.music = music;
     giveNames();
     port_naval_menu_open();
-    play();
+    music();
     fadeInitTasks();
     fadeSetTransparent();
     fadeSetOpaque();
@@ -238,10 +259,11 @@ int navalMenuUpdate(void)
             w.state = CLOSING;
             fadeSetTransparent();
             fadeStartOut((f32)FADE);
-            if (w.stream != 0 && sndIsHandleActive(w.stream)) sndFadeOutHandle(w.stream, 26);
-        } else if (w.stream == 0 || !sndIsHandleActive(w.stream)) play(); /* the piece has ended: again */
+            if (w.playing) sndFadeOutHandle(MUSIC, FADE_MS);
+        } else music();
     } else if (w.state == CLOSING && lbl_80347508 != 1) {
-        if (w.stream != 0) sndStopHandle(w.stream);
+        sndWaitForBankLoad();
+        if (w.song > 0) sndUnloadBankAndLaterGroups(w.song / 100);
         port_naval_menu_close();
         memFree(w.memory);
         w.memory = 0;

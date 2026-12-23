@@ -52,6 +52,12 @@ int port_sys_io_thread(void (*run)(void))
     (void)run;
     return 0;
 }
+
+int port_sys_reader(void (*run)(void))
+{
+    (void)run;
+    return 0;
+}
 void port_time_guest_push(int kind) { (void)kind; }
 void port_time_guest_pop(void) {}
 void port_sys_io_sleep(void) {}

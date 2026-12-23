@@ -35,6 +35,7 @@ static const char *const small_stones[6] = {"stone-0-small", "stone-1-small", "s
 static const char *const stone_names[6] = {"Red", "Green", "Blue", "Yellow", "Purple", "Silver"};
 
 #define PRACTICE 3 /* after the three ways */
+#define MOTION 20u /* frames from one step of what moves to the next */
 
 static struct {
     Screen screen;
@@ -59,6 +60,7 @@ static struct {
     NavalProblem problem;
     NavalTrouble trouble;
     uint32_t now, frames;
+    int moves;      /* the top screen shown has something that moves (MOTION frames a step) */
     int changed;
     int last_seconds;
     char note[4][40];       /* words made for the things of a step */
@@ -537,12 +539,13 @@ static void look_for_changes(void)
 
     all[0] = naval_session_stage(), all[1] = naval_link_state(), all[2] = naval_session_my_ship();
     all[3] = naval_session_their_ship(), all[4] = naval_session_am_ready(), all[5] = naval_session_they_ready();
-    all[6] = m.ui.focus, all[7] = m.ui.touched, all[8] = m.heard, all[9] = m.said, all[10] = (int)(m.frames / 20);
+    all[6] = m.ui.focus, all[7] = m.ui.touched, all[8] = m.heard, all[9] = m.said, all[10] = naval_canvas_ready();
     all[11] = naval_link_code()[0], all[12] = naval_session_rules().all_ships, all[13] = naval_link_wants_other_code();
     all[14] = naval_session_they_again(), all[15] = m.panel * 8 + m.screen;
     for (i = 0; i < 16; i++) sum = (sum ^ (uint32_t)all[i]) * 16777619u;
     if (sum != last) m.changed = 1;
     last = sum;
+    if (!m.changed && m.moves && m.frames % MOTION == 0) m.changed = 2; /* nothing else has */
 }
 
 NavalMenuNext naval_menu_step(const NavalInput *in, uint32_t now_ms)
@@ -601,6 +604,10 @@ int naval_menu_changed(void)
     return changed;
 }
 
+/* The story's own songs: 312 is the one of the crew's meetings ("Let's decide where to go next!"), 370 the one of setting out
+ * ("Prepare for departure!", "Battlestations!"), for a match's result. */
+int naval_menu_song(void) { return m.screen == RESULT ? 370 : 312; }
+
 int naval_menu_sound(void)
 {
     int sound = m.ui.sound;
@@ -616,7 +623,8 @@ static void waiting(NavalCanvas *c, int x, int y, const char *text)
     char line[80];
 
     naval_put(c, "sign-glass", x, y - 4);
-    snprintf(line, sizeof line, "%s%s", text, dots[m.frames / 20 % 4]);
+    snprintf(line, sizeof line, "%s%s", text, dots[m.frames / MOTION % 4]);
+    m.moves = 1;
     naval_text(c, x + 22, y, line, NAVAL_INK, 0);
 }
 
@@ -816,7 +824,9 @@ static void draw_ship(NavalCanvas *c, int ship, int x, int y, int mirror, int gr
     int how = (mirror ? NAVAL_MIRROR : 0) | (grey ? NAVAL_GREY : 0) | (knows(ship) ? 0 : NAVAL_SILHOUETTE);
     int sway[8] = {0, 0, 1, 1, 2, 1, 1, 0}; /* at anchor in the wind */
 
-    if (p && ship >= 0) naval_draw(c, p, x, y + sway[(m.frames / 20 + (mirror ? 3u : 0u)) % 8], 255, how);
+    if (!p || ship < 0) return;
+    naval_draw(c, p, x, y + sway[(m.frames / MOTION + (mirror ? 3u : 0u)) % 8], 255, how);
+    m.moves = 1;
 }
 
 static void top_dock(NavalCanvas *c)
@@ -904,6 +914,7 @@ static const char *what_happened(void)
 
 void naval_menu_top(NavalCanvas *c)
 {
+    m.moves = 0;
     naval_clip_none(c);
     naval_put(c, m.screen == DOCK || m.screen == RESULT ? "sky" : "sheet-top", 0, 0);
     switch (m.screen) {

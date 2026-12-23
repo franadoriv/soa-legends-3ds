@@ -98,6 +98,7 @@ void port_naval_menu_open(void)
     n.menu = 1;
     n.table = 0;
     n.held = ~0u; /* what is held from before opens nothing */
+    naval_canvas_read();
     n.due = 1;
     naval_menu_open();
     port_game_begun(1); /* the bottom screen lit */
@@ -125,12 +126,13 @@ int port_naval_menu_step(void)
 int port_naval_menu_picture(uint8_t *texture)
 {
     NavalCanvas c;
+    int changed;
 
-    if (!naval_menu_changed()) return 0;
+    if (!naval_canvas_ready() || !(changed = naval_menu_changed())) return 0;
     naval_canvas_rows(&c, n.top, 400, 240);
     naval_menu_top(&c);
     naval_to_texture(n.top, 400, 240, texture, ++n.stamp * 2654435761u);
-    n.due = 1;
+    if (changed == 1) n.due = 1; /* else only the top screen moves */
     return 1;
 }
 
@@ -139,6 +141,12 @@ void port_naval_menu_close(void)
     free(n.top);
     n.top = NULL;
     n.menu = 0;
+}
+
+/* None until the menu's own files are read: the game looks its bank up on its own thread, which would wait for that read. */
+int port_naval_song(void)
+{
+    return naval_canvas_ready() ? (int)port_setting_number("SOAL_NAVAL_SONG", naval_menu_song()) : 0;
 }
 
 int port_naval_sound(void) { return n.menu ? naval_menu_sound() : n.table ? naval_table_sound() : NAVAL_SOUND_NONE; }
@@ -199,7 +207,7 @@ int port_naval_plates_picture(uint8_t *texture)
 /* Once a retrace, after the session has gone on (naval_battle.c). */
 void naval_screen_frame(int battle, int piloted)
 {
-    if (battle && !n.table) n.table = 1, n.due = 1, n.held = ~0u, naval_table_open();
+    if (battle && !n.table) n.table = 1, n.due = 1, n.held = ~0u, naval_canvas_read(), naval_table_open();
     if (!battle) n.table = 0;
     if (n.table && !n.menu) {
         NavalInput in;
@@ -214,6 +222,7 @@ int port_naval_bottom(void)
 {
     int due = n.due;
     if (!n.menu && !n.table) return 0;
+    if (!naval_canvas_ready()) return 1; /* the menu opens: its letters and portraits are being read */
     n.due = 0;
     return due ? 2 : 1;
 }

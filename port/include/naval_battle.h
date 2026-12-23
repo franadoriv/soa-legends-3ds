@@ -58,6 +58,7 @@ enum { NAVAL_PLATE_WIDTH = 152, NAVAL_PLATE_HEIGHT = 44 };
 int port_naval_plates(void);                     /* once a frame: how far they have come down, 0 (none) to 12 */
 int port_naval_plates_picture(uint8_t *texture); /* both, the other captain's from column 156 of a texture 512x64: 0 as it was */
 int port_naval_sound(void);       /* the sound the screens ask for, once: -1 none */
+int port_naval_song(void);        /* the music of the screen shown: NNN of the disc's bank m0NNN, 0 not yet */
 
 /* -- for the rest of the program ------------------------------------------------------------------------ */
 

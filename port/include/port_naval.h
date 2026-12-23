@@ -12,7 +12,7 @@ int port_naval_offered(void);
 int port_naval_returns(void);
 void navalDrawPlates(void);   /* main.c: over the scene, before the frame's text */
 void navalForgetPlates(void); /* map_scene.c: the scene is left */
-void navalMenuOpen(const char *music);
+void navalMenuOpen(void);
 int navalMenuUpdate(void); /* 0 it goes on, 1 to the title, 2 the battle's scene is asked for */
 
 /* mld_group.c, map_scene.c */

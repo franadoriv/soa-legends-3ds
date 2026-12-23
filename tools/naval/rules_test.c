@@ -1,7 +1,7 @@
 /* Checks of the naval battles' rules (port/host/naval_rules.c), and the matches their balance comes from. Runs anywhere:
  *   cc -std=gnu99 -O2 -I port/host tools/naval/rules_test.c port/host/naval_rules.c port/host/naval_ships.c -o rules_test
  *   ./rules_test            the checks; the last line is a digest that every build and machine must share
- *   ./rules_test --balance  each ship against each other, and the handicaps that even them out
+ *   ./rules_test --balance [MATCHES]  each ship against each other (60 a pair and round), and the handicaps that even them out
  *   ./rules_test --match A B  one match between two planners, told */
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,7 +71,7 @@ static void check_rules(void)
     uint8_t all[32], digest[32], seed[NAVAL_SEED];
     uint8_t chain[64];
     uint32_t luck = 12345, number;
-    int side, phase, i;
+    int side, phase, i, crossed = 0;
 
     memset(all, 0, sizeof all);
     for (number = 0; number < 3000; number++) {
@@ -85,7 +85,9 @@ static void check_rules(void)
         naval_match_start(&match, seed, &ship[0], &ship[1]);
         while (!match.end) {
             NavalOrders orders[2];
-            int before[2] = {match.side[0].hull, match.side[1].hull};
+            int before[2] = {match.side[0].hull, match.side[1].hull}, from, sent;
+            NavalComing coming[2][NAVAL_PHASES];
+            NavalWind next[NAVAL_PHASES];
             int32_t hurt[2] = {0, 0}, mended[2] = {0, 0};
             for (side = 0; side < 2; side++) { /* the wind's sums are equal */
                 int aim = 0, rival = 0, harm = 0, harm_rival = 0;
@@ -99,7 +101,7 @@ static void check_rules(void)
                 uint8_t *bytes = (uint8_t *)&orders[side];
                 for (i = 0; i < (int)sizeof orders[side]; i++) {
                     luck = luck * 1103515245 + 12345;
-                    bytes[i] = number & 1 ? (uint8_t)(luck >> 24) : (uint8_t)((luck >> 20) % 5);
+                    bytes[i] = number & 1 ? (uint8_t)(luck >> 24) : (uint8_t)((luck >> 20) % (number & 2 ? 5 : 9));
                 }
                 naval_orders_mend(&match, side, &orders[side]);
                 for (phase = 0; phase < NAVAL_PHASES; phase++)
@@ -107,6 +109,8 @@ static void check_rules(void)
                           "seed %u: a mended order is refused", number);
             }
             mirror = match;
+            for (side = 0; side < 2; side++) memcpy(coming[side], match.side[side].coming, sizeof coming[side]);
+            memcpy(next, match.wind + NAVAL_PHASES, sizeof next);
             naval_play(&match, orders, &turn);
             naval_play(&mirror, orders, &other);
             CHECK(!memcmp(&turn, &other, sizeof turn) && !memcmp(&match, &mirror, sizeof match), "seed %u: not repeated", number);
@@ -124,19 +128,36 @@ static void check_rules(void)
                       mended[side], match.side[side].hull);
                 CHECK(match.side[side].spirit >= 0 && match.side[side].spirit <= match.side[side].ship.spirit_most, "spirit");
             }
+            for (side = 0; side < 2; side++) { /* each torpedo of the turn before hits or misses once, in its phase; those of this one are kept */
+                for (from = 0; from < NAVAL_PHASES; from++) {
+                    int told = 0, due = coming[side][from].weapon && coming[side][from].phase < turn.phases &&
+                                         turn.act[coming[side][from].phase][side].done;
+                    for (phase = 0; phase < turn.phases; phase++)
+                        for (i = 0; i < turn.act[phase][side].shots; i++)
+                            if (turn.act[phase][side].shot[i].from == NAVAL_PHASES + from) told += phase == coming[side][from].phase ? 1 : 100;
+                    CHECK(told == due, "seed %u turn %d: a torpedo of the turn before came %d times, not %d", number, match.turn, told, due);
+                    if (match.end) continue;
+                    sent = turn.act[from][side].launched > NAVAL_PHASES ? turn.act[from][side].launched - NAVAL_PHASES : 0;
+                    CHECK(sent ? match.side[side].coming[from].weapon == turn.act[from][side].weapon + 1 && match.side[side].coming[from].phase == sent - 1
+                               : !match.side[side].coming[from].weapon, "seed %u turn %d: a torpedo for the next turn is lost", number, match.turn);
+                    crossed += sent > 0;
+                }
+            }
+            if (!match.end) CHECK(!memcmp(next, match.wind, sizeof next), "seed %u turn %d: the next turn's wind was another", number, match.turn);
             naval_match_digest(&match, digest);
             memcpy(chain, all, 32), memcpy(chain + 32, digest, 32);
             naval_sha256(chain, 64, all);
         }
         CHECK(match.turn <= NAVAL_TURNS, "a match of %d turns", match.turn);
     }
+    CHECK(crossed > 300, "only %d torpedoes into a next turn", crossed);
     for (i = 0; i < 32; i++) printf("%02x", all[i]);
-    printf("  3000 matches\n");
+    printf("  3000 matches, %d torpedoes into a next turn\n", crossed);
 }
 
-static void balance(void)
+static void balance(int each)
 {
-    enum { MATCHES = 60 };
+    
     double power[NAVAL_SHIPS];
     int round, a, b;
 
@@ -148,7 +169,7 @@ static void balance(void)
             for (b = 0; b < a; b++) {
                 double pair = 0;
                 int k;
-                for (k = 0; k < MATCHES; k++) {
+                for (k = 0; k < each; k++) {
                     int turned = k & 1;
                     double both[2] = {power[turned ? b : a], power[turned ? a : b]};
                     int winner = match_of(turned ? b : a, turned ? a : b, (uint32_t)(round * 100000 + a * 5000 + b * 200 + k),
@@ -156,8 +177,8 @@ static void balance(void)
                     double score = winner == 2 ? 0.5 : (winner == turned) ? 1 : 0;
                     pair += score, matches++, draws += winner == 2, first += winner == 0;
                 }
-                won[a] += pair, won[b] += MATCHES - pair, played[a] += MATCHES, played[b] += MATCHES;
-                pair = pair / MATCHES - 0.5;
+                won[a] += pair, won[b] += each - pair, played[a] += each, played[b] += each;
+                pair = pair / each - 0.5;
                 if (pair < 0) pair = -pair;
                 if (pair > worst_pair) worst_pair = pair;
             }
@@ -210,7 +231,7 @@ static void tell(int a, int b, uint32_t number)
 
 int main(int count, char **words)
 {
-    if (count > 1 && !strcmp(words[1], "--balance")) { balance(); return 0; }
+    if (count > 1 && !strcmp(words[1], "--balance")) { balance(count > 2 ? atoi(words[2]) : 60); return 0; }
     if (count > 3 && !strcmp(words[1], "--match")) { tell(atoi(words[2]), atoi(words[3]), count > 4 ? (uint32_t)atoi(words[4]) : 1); return 0; }
     check_sha();
     check_rules();

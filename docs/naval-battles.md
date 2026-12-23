@@ -19,7 +19,7 @@ This file is the design. "State" at the end says what is built and what was chec
 |---|---|---|
 | Cannon | fires in its phase | spirit, by the weapon |
 | Gun battery | fires in its phase and again in each phase left of the turn, weaker each time | spirit, once |
-| Torpedo | launched in its phase, hits in a later one the captain chooses; strong, easy to see coming | spirit |
+| Torpedo | launched in its phase, hits in a later one the captain chooses, one to three phases after, in the next turn too; strong | spirit |
 | Great cannon | one shot, very strong, only in a phase whose wind allows it | most of the spirit |
 | Guard | halves what hits in this phase | none |
 | Focus | gives spirit | none |
@@ -27,12 +27,24 @@ This file is the design. "State" at the end says what is built and what was chec
 
 A ship has the weapons its class has in the game (one to four), so not every ship has every order.
 
+A torpedo's reach is the story's: its table runs over two turns, and most of its torpedoes go two or three phases. One
+launched near the end of a turn hits in the next, together with what its ship does in that phase. A torpedo that hits in
+its own turn is a surprise; one for the next turn is seen: when that turn is planned, both captains know in which phase it
+hits, and a guard there halves it. So it buys a strong blow that costs the next turn no spirit and no phase, and it makes
+the other captain guard where I say. In the last turn there is no next one, and a torpedo has to hit in it.
+
+What the story's battle has and this one does not: a battery may go on into the next turn and is paid for each phase it
+fires (`sbMenuStepWeaponBurstEndColumn`); here it ends with its turn, is paid once and wears out. Nor are there magic,
+items other than the repairs, or the crew's abilities.
+
 ### The wind chart
 
 Each turn has a chart: for each phase, how likely each side's shots hit and how much they hurt. It comes from the match's
 common seed, so both consoles have the same one, and over a turn neither side is favoured (what one side gains in a phase
 it gives back in another). Both captains see the whole chart while they plan. That is the game: the phases where I hit
 well are the phases where a careful rival guards, and the phases where I am exposed are the ones where the rival fires.
+
+The next turn's chart can be looked at too, by both, since a torpedo may be aimed there.
 
 Torpedoes and batteries bind a phase to a later one, focus and guard cost a phase, and the great cannon needs spirit saved
 over turns, which the rival can see on the gauge. There is always something to read in the other captain.
@@ -48,7 +60,8 @@ over turns, which the rival can see on the gauge. There is always something to r
 
 **Fair duel** (the default) brings all ships to one weight: hull, power and defence are drawn together (each figure to the
 power 1/4 of its ratio to the middle ship), then a handicap on the hull, found by playing thousands of matches between
-planners in the test program, makes every ship win about half. **Free battle** uses the game's own figures.
+planners in the test program, makes every ship win about half. **Free battle**, with the game's own figures,
+is designed and not built: the menus offer the fair duel only.
 
 ## The two screens
 
@@ -114,9 +127,14 @@ by buttons; the top one explains or shows what is chosen.
 +----------------------------------------------------------+
 ```
 
-Touch a phase, touch an order; or drag the order onto the phase. A torpedo then asks for the phase it hits in. The line at
-the foot always says what the thing under the stylus does, with this turn's numbers. The spirit gauge shows what is left
-after the orders placed. Buttons: left and right the phase, up and down the order, A places, B takes back, X sends.
+Touch a phase, touch an order; or drag the order onto the phase. A torpedo then asks for the phase it hits in, with the
+numbers of each: left and right go on into the next turn, whose winds then take the columns' place on a blue ground, and by
+touch the SEND plate becomes "Next turn" and "This turn". The line at the foot always says what the thing under the stylus
+does, with this turn's numbers. The spirit gauge shows what is left after the orders placed. Buttons: left and right the
+phase, up and down the order, A places, B takes back, X sends; L or R, or a touch on "Turn", looks at the next turn.
+
+A torpedo of the turn before has the right side of its phase's cell: this captain's in a green frame, the other's in a red
+one, blinking, with a number when there are more. A turn in which one comes begins with that at the foot, in red.
 
 A turn's clock is 60 seconds; phases left empty are Focus, which the table shows as a faint token in them.
 
@@ -195,19 +213,40 @@ stays). Neither is built.
 
 ## State
 
-Built and tried on the PC, two copies of the game against each other on one computer; **nothing of it has run on the
-console yet**.
+Built, tried on the PC (two copies of the game against each other on one computer) and on a New 3DS (against the PC, on
+one home network with a relay of its own).
 
 | Part | Where | Checked how |
 |---|---|---|
-| Rules, 22 ships | `port/host/naval_rules.c`, `naval_ships.c` | `tools/naval/rules_test.c`: 3,000 matches, the same result in 32 and 64 bits |
+| Rules, 22 ships | `port/host/naval_rules.c`, `naval_ships.c` | `tools/naval/rules_test.c`: 3,000 matches, the same result in 32 and 64 bits, each torpedo hitting or missing once, in its phase; between planners every ship wins 48 to 53% (240 matches a pair), and one that aims into the next turn 52% against one that does not |
 | Saved games, which ships were met | `naval_saves.c` | `test_saves.sh`: damaged and noisy cards; a real save from the first hours. Not a save from late in the story |
 | Link: relay, direct, near | `naval_link.c`, `relay.py` | `test_link.sh`: 19 cases with loss, repeats, cuts, restarts, wrong input; all on one computer, not across two routers |
 | The match over the link | `naval_session.c` | `session_test.c`, and the game itself: up to five battles running in each of the three ways, the same states on both sides |
 | The battle in the engine | `naval_battle.c`, `port/guest/naval/` | looked at, turn by turn; eight ship battles of the story, their turns played up to a defeat, and its demo, opening and first rooms draw the same pictures as before (not compared: the captain's own guns, a victory) |
 | Title option, menus, order table | `naval_menu.c`, `naval_table.c`, `naval_screen.c` | every screen looked at; by touch and by buttons |
 
-Not built: the 3DS's local wireless (`uds`; the PC's form of "side by side" uses the local network), a public relay, more
+On the New 3DS (2026-12-23):
+
+- A battle against the PC in each of the three ways, the console opening the room, and in the harbour room also the PC; one
+  or two turns each, the two processors' states the same after every turn. "Side by side" went through a bridge on the PC,
+  whose program ran where a broadcast does not reach.
+- Torpedoes that hit in the next turn, in stereo, against the PC: four turns with one launched in each from III to II of the
+  next, both programs' states the same after each. Three hit in their phase (two halved by a guard), and one of the PC's
+  came with its warning and missed. Looked at: aiming into the next turn, both ships' torpedoes on the table, the hit on the
+  scene, both eyes. A practice battle of the same build in stereo, without screenshots: 53 to 60 retraces a second, no silence.
+- Practice in stereo to its end (7 turns, victory), the result, and once more: 55 to 60 retraces a second.
+- The menus: no retrace over 100 ms from the title to the battle. The ships' portraits and the big letters are read by a
+  thread while the menu comes in (`port_sys_reader`): on the game's thread they held it half a second, the sound silent.
+  Entering the battle holds one of about 400 ms on a black screen, as the story's own ship battles do.
+- The music: the crew's meeting (`m0312`) in the menus, the setting out (`m0370`) at the result, the title's own after
+  leaving. Asked for once the portraits are read: at the same time, the look-up held the menu's opening 270 ms.
+- The title with the European languages, and a player's own card listed and left as it was, byte for byte.
+- What differs from a PC's network: a connection on its way answers -26 to `SO_ERROR` (`relay_connected`), and addresses are
+  8 bytes long (`udp_receive`).
+
+Not tried on it: two consoles, two routers, the installed title, a console without Wi-Fi.
+
+Not built: the free battle, the 3DS's local wireless (`uds`; the PC's form of "side by side" uses the local network), a public relay, more
 than two captains, coming back into a match after closing the program, translations of the mode's own text.
 
 ### Trying it on a PC
@@ -219,4 +258,5 @@ than two captains, coming back into a match after closing the program, translati
 | `SOAL_NAVAL_RELAY`, `SOAL_NAVAL_STUN` | HOST:PORT of the relay and of the STUN server |
 | `SOAL_NAVAL_NAME` | the captain's name; on the 3DS the console's owner |
 | `SOAL_NAVAL_MENU=0` | no third option in the title |
+| `SOAL_NAVAL_SONG=NNN` | one song for every screen, the disc's bank `m0NNN` |
 | `SOAL_NAVAL_PILOT=2`, `SOAL_NAVAL_HULL=PERCENT`, `SOAL_NAVAL_SEED` | testing: orders by the planner, weaker hulls, a fixed seed |

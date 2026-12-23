@@ -169,6 +169,7 @@ void port_sys_sound_mixed_wait(uint64_t ns);
 int port_sys_io_thread(void (*run)(void));
 void port_sys_io_sleep(void);
 void port_sys_io_wake(void);
+int port_sys_reader(void (*run)(void)); /* `run` once, on a thread that reads beside the game; 0 where there is none */
 
 /* live.c, live_sdl.c, port/3ds/live_3ds.c: the port with a window, sound output and a controller */
 typedef struct PortPad {
