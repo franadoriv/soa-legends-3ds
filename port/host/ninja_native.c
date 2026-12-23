@@ -1654,6 +1654,7 @@ int port_nm_tree_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t
     }
     current = NULL;
     externals_made = 0;
+    port_sound_poll();
     if (!trees) return 0;
     if (plist && !port_nm_tree_walkable(plist)) {
         stats.tree_models[2]++;

@@ -140,18 +140,18 @@ static inline void zeroAngles(Angles *value)
 } while (0)
 
 #define groundPoint(work,point,out) do { \
-    s32 valid=0; \
+    s32 groundFound=0; \
     if ((point)) { \
         ZERO_VEC((point)); \
         if (work) { \
             GroundContact *probe; \
             COPY_VEC((point),&work->position); \
             probe=work->groundContact; \
-            if ((point) && probe && collisionSnapPointToSurface((point),probe)==1 && (probe->surfaceFlags&0x2800)!=0x2800) valid=1; \
+            if ((point) && probe && collisionSnapPointToSurface((point),probe)==1 && (probe->surfaceFlags&0x2800)!=0x2800) groundFound=1; \
             (point)->y+=work->unk250; \
         } \
     } \
-    (out)=valid; \
+    (out)=groundFound; \
 } while (0)
 
 #define collisionDamage(work) do { \

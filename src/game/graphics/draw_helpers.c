@@ -579,6 +579,22 @@ void drawTransformedObjectMotionShape(drawObjectData *object, s16 textureIndex, 
     SWAP_RECORD(object, textureIndex);
 }
 
+#ifdef PORT_GUEST
+/* A plain colour over the whole screen, drawn in perspective (no picture: a copy of the screen is widened by the drawing
+ * side, port/host/gfx_draw.c copy_span): it goes on past both edges of the console's 640 pixels by as much as the port's
+ * picture does (port_hud_shift: 0 where the picture is the console's). */
+extern s32 port_hud_shift(s32 percent);
+static void widen_plain(drawScreenQuadData *quad)
+{
+    f32 across = (quad->positions[2][0] - quad->positions[0][0]) * ((f32)port_hud_shift(100) / 640.0f);
+    quad->positions[0][0] -= across; quad->positions[1][0] -= across;
+    quad->positions[2][0] += across; quad->positions[3][0] += across;
+}
+#define WIDEN_PLAIN(quad) widen_plain(quad)
+#else
+#define WIDEN_PLAIN(quad) ((void)0)
+#endif
+
 /* NON_MATCHING: drawScreenCaptureEffect - Scalar-corner and direct-field probes retain different coordinate/color scheduling; both mode queries, rejection, selected drawing and restoration paths were reviewed. */
 void drawScreenCaptureEffect(drawScreenCaptureEffectData *effect)
 {
@@ -613,6 +629,7 @@ void drawScreenCaptureEffect(drawScreenCaptureEffectData *effect)
                 quad.colors[vertexIndex].red = quad.colors[vertexIndex].green = quad.colors[vertexIndex].blue = 128;
             }
         }
+        if (effect->quadMode == 2) WIDEN_PLAIN(&quad);
         if (bIsCaptureBlendEnabled() != 0) {
             if (selected != 0) {
                 drawUnprojectedScreenQuad(&quad, (s8)effect->quadMode, effect->depthDivisor);

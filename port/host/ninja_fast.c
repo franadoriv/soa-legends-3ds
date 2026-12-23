@@ -500,3 +500,272 @@ const uint8_t *port_ninja_strip_set_colour(uint32_t format, uint32_t strips, con
 {
     return strip_set(format, strips, p, v, skip, flip, 7);
 }
+
+/* -- models drawn as one (SOAL_NINJA_JOIN, on by default on a 3DS only) ---------------------------------
+ *
+ * The change to a battle (src/game/battle/battle_transition.c) breaks a copy of the screen into up to 1,536 pieces, each
+ * a model of its own of three or four vertices: ten thousand instructions a piece on the game's thread, nearly all of
+ * them GX calls that set again what the piece before had set, and a draw a piece on the drawing thread. A game frame took
+ * over a tenth of a second on a New 3DS, and the sound, delivered between draws, ran dry in every one. The pieces differ
+ * only in their matrix and vertices. So between port_nj_join_begin and the flush at the end, fn_80287C14 asks
+ * port_nj_join for each model: the first goes through Ninja's code, which sets its texture, material and lights, but its
+ * strips are kept here instead of drawn (fn_802A49F4); the models after it whose lists say the same up to the strips are
+ * only transformed and kept; the flush (fn_802A49F4's file, port_nj_join_flush) draws them all as one strip, in their
+ * order, joined as strip_set joins a chunk's strips. A model that is not so is drawn as always, after those kept.
+ *
+ * With `screen` the models show a copy of the whole screen, which on a picture wider than the console's holds the wider
+ * picture: they are stretched across about the middle column, and their texture coordinates with them, so that the copy
+ * shows at its own scale from edge to edge. */
+enum { JOIN_SLOTS = 1024, JOIN_VERTICES = 2048, JOIN_STRIPS = 512, JOIN_MODELS = 512, JOIN_HEAD = 64 };
+enum { JOIN_NONE, JOIN_FIRST, JOIN_SET }; /* the GX state of the models kept: unknown, being set by the first, set */
+enum { JOIN_ALONE, JOIN_KEPT, JOIN_FLUSH, JOIN_START }; /* port_nj_join's answers */
+
+static int joining, join_state, join_allowed = -1;
+static uint32_t join_slots, join_vertices, join_strips, join_models;
+static uint32_t join_head_bytes, join_type, join_unit;
+static float join_wide;
+static uint8_t join_head[JOIN_HEAD];
+static uint8_t join_slot[JOIN_SLOTS * 24] __attribute__((aligned(32))); /* positions and normals, as Ninja's slots */
+static struct { uint16_t slot; int16_t s, t; } join_vertex[JOIN_VERTICES];
+static int16_t join_strip[JOIN_STRIPS]; /* their lengths, negative as in the lists */
+static struct { const uint8_t *strips; uint32_t slot, first, count; } join_model[JOIN_MODELS];
+static struct { uint32_t since, models, draws, alone; } join_counts;
+
+int port_hud_shift(int percent); /* gfx_fifo.c: what the picture shows more on each side, in the console's pixels */
+
+static inline uint32_t half(const uint8_t *p) { return (uint32_t)(p[0] << 8 | p[1]); }
+
+void port_nj_join_begin(int screen)
+{
+    if (join_allowed < 0) {
+        join_allowed = port_setting_number("SOAL_NINJA_JOIN", FAST_DEFAULT) != 0 && port_ninja_strips();
+        if (join_allowed) port_log("Ninja's models of one material drawn as one in the change to a battle (SOAL_NINJA_JOIN)");
+    }
+    joining = join_allowed;
+    join_state = JOIN_NONE;
+    join_slots = join_vertices = join_strips = join_models = 0;
+    join_wide = screen ? 1.0f + (float)port_hud_shift(100) / 320.0f : 1.0f;
+}
+
+/* The bytes of a poly list before its strips' size when it is colours, blends and one texture without a palette, then a
+ * textured strip chunk: what sets the model's GX state. 0 for any other. */
+static uint32_t join_head_of(const uint8_t *p)
+{
+    uint32_t at = 0;
+    while (at < JOIN_HEAD - 8) {
+        uint32_t c = half(p + at), kind = c & 0xFF;
+        if (kind == 0 || kind == 1) {
+            at += 2;
+        } else if (kind < 8) {
+            return 0;
+        } else if (kind < 0x10) {
+            at += 4;
+            if (half(p + at) & 0x18) return 0;
+        } else if (kind < 0x40) {
+            at += 4 + 2 * half(p + at + 2);
+        } else {
+            return kind == 0x41 || kind == 0x42 ? at + 2 : 0;
+        }
+    }
+    return 0;
+}
+
+/* fn_80287C14's model, `matrix` Ninja's: JOIN_KEPT, nothing left to do; JOIN_START, kept too, but the caller goes on as
+ * always so that its GX state is set (fn_802A49F4 asks port_nj_join_first and draws nothing); JOIN_FLUSH, draw those kept
+ * and ask again; JOIN_ALONE, draw it as always. `passes` is lbl_80346A50: 4 walks a list twice. */
+int port_nj_join(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, uint32_t passes)
+{
+    uint32_t word, count, first, head, strips, vertices = 0, i, k, end;
+    const uint8_t *p, *v;
+    float m[12];
+    int same;
+
+    if (!joining) return JOIN_ALONE;
+    port_sound_poll();
+    if (passes == 4 || !vlist || !plist || !port_gx_native_ready_now()) goto alone;
+    word = load_word(vlist);
+    count = load_word(vlist + 4);
+    first = count & 0xFFFF;
+    count >>= 16;
+    if ((word & 0xFF) != 0x29 || !count || count > JOIN_SLOTS || (load_word(vlist + 4 + 4 * (word >> 16)) & 0xFF) != 0xFF)
+        goto alone;
+    same = join_state == JOIN_SET && (word & 0xFFFF) == join_type && !memcmp(plist, join_head, join_head_bytes);
+    head = same ? join_head_bytes : join_head_of(plist);
+    if (!head) goto alone;
+    strips = half(plist + head + 2);
+    if (!strips || strips > JOIN_STRIPS) goto alone; /* or with halfwords of its own a vertex (the two high bits) */
+    p = plist + head + 4;
+    for (k = 0; k < strips; k++) {
+        int length = (int16_t)half(p);
+        if (length < 0) length = -length;
+        p += 2;
+        vertices += (uint32_t)length;
+        if (!length || vertices > JOIN_VERTICES) goto alone;
+        for (i = 0; i < (uint32_t)length; i++, p += 6) {
+            if (half(p) - first >= count) goto alone;
+        }
+    }
+    for (p = plist + head + 2 + 2 * half(plist + head), end = 0; half(p) == 0 && end < 8; end++) p += 2;
+    if (half(p) != 0xFF) goto alone;
+    if (join_models && !same) {
+        join_state = JOIN_NONE;
+        return JOIN_FLUSH;
+    }
+    if (join_slots + count > JOIN_SLOTS || join_vertices + vertices > JOIN_VERTICES || join_strips + strips > JOIN_STRIPS ||
+        join_models == JOIN_MODELS)
+        return JOIN_FLUSH;
+
+    if (!same) {
+        memcpy(join_head, plist, head);
+        join_head_bytes = head;
+        join_type = word & 0xFFFF;
+        join_unit = (half(plist + head - 2) & 0xFF) == 0x41 ? 4 : 1; /* a coordinate's unit in 1/1024 */
+        join_state = JOIN_FIRST;
+    }
+    join_model[join_models].strips = plist + head + 4;
+    join_model[join_models].slot = join_slots;
+    join_model[join_models].first = first;
+    join_model[join_models++].count = strips;
+    p = plist + head + 4;
+    for (k = 0; k < strips; k++) {
+        int length = (int16_t)half(p);
+        join_strip[join_strips++] = (int16_t)length;
+        if (length < 0) length = -length;
+        p += 2;
+        for (i = 0; i < (uint32_t)length; i++, p += 6) {
+            int s = (int16_t)half(p + 2) * (int)join_unit;
+            if (join_wide != 1.0f) {
+                float wide = 320.0f + ((float)s - 320.0f) * join_wide;
+                s = (int)(wide < 0.0f ? wide - 0.5f : wide + 0.5f);
+            }
+            join_vertex[join_vertices].slot = (uint16_t)(join_slots + half(p) - first);
+            join_vertex[join_vertices].s = (int16_t)s;
+            join_vertex[join_vertices++].t = (int16_t)((int16_t)half(p + 4) * (int)join_unit);
+        }
+    }
+    load_matrix(m, matrix);
+    v = vlist + 8;
+    for (i = 0; i < count; i++, v += 24) { /* port_ninja_pairs' arithmetic */
+        uint8_t *d = join_slot + 24 * join_slots++;
+        float x = load_float(v), y = load_float(v + 4), z = load_float(v + 8);
+        float nx = load_float(v + 12), ny = load_float(v + 16), nz = load_float(v + 20);
+        float px = position(m, x, y, z);
+        store_float(d, join_wide != 1.0f ? px * join_wide : px);
+        store_float(d + 4, position(m + 4, x, y, z));
+        store_float(d + 8, position(m + 8, x, y, z));
+        store_float(d + 12, normal(m, nx, ny, nz));
+        store_float(d + 16, normal(m + 4, nx, ny, nz));
+        store_float(d + 20, normal(m + 8, nx, ny, nz));
+    }
+    join_counts.models++;
+    return same ? JOIN_KEPT : JOIN_START;
+
+alone:
+    if (join_models) {
+        join_state = JOIN_NONE;
+        return JOIN_FLUSH;
+    }
+    join_state = JOIN_NONE;
+    join_counts.alone++;
+    return JOIN_ALONE;
+}
+
+/* fn_802A49F4, before its strips: 1 when they are those of the model port_nj_join answered JOIN_START for, kept already.
+ * `culls`: they can be joined (one culling, or a flip of both faces); else that model is drawn as always. */
+int port_nj_join_first(int culls)
+{
+    if (join_state != JOIN_FIRST) return 0;
+    if (culls) {
+        join_state = JOIN_SET;
+        return 1;
+    }
+    join_state = JOIN_NONE;
+    join_slots = join_vertices = join_strips = join_models = 0;
+    return 0;
+}
+
+/* After that model's lists: its strips were not met (a pass that leaves them out draws nothing), so it is not kept. */
+void port_nj_join_started(void)
+{
+    port_nj_join_first(0);
+}
+
+/* The models kept, for the flush: their number (0, nothing to do; `end` also stops the joining), and each model's strips,
+ * slots and count for a draw one by one. */
+uint32_t port_nj_join_pending(int end)
+{
+    if (end) joining = 0;
+    return join_models;
+}
+
+const uint8_t *port_nj_join_strips(uint32_t model) { return join_model[model].strips; }
+uint32_t port_nj_join_count(uint32_t model) { return join_model[model].count; }
+uint32_t port_nj_join_coarse(void) { return join_unit == 4; }
+
+const uint8_t *port_nj_join_slots(uint32_t model)
+{
+    return join_slot + 24 * (int32_t)(join_model[model].slot - join_model[model].first);
+}
+
+void port_nj_join_empty(void)
+{
+    join_slots = join_vertices = join_strips = join_models = 0;
+}
+
+static inline uint8_t *join_put(uint8_t *out, uint8_t **refs, uint32_t vertex, uint32_t number)
+{
+    const unaligned_word *q = (const unaligned_word *)(join_slot + 24 * join_vertex[vertex].slot);
+    unaligned_word *to = (unaligned_word *)out;
+    uint8_t *r = *refs;
+    to[0] = q[0], to[1] = q[1], to[2] = q[2], to[3] = q[3], to[4] = q[4], to[5] = q[5];
+    out[24] = (uint8_t)(number >> 8), out[25] = (uint8_t)number;
+    r[0] = (uint8_t)(join_vertex[vertex].s >> 8), r[1] = (uint8_t)join_vertex[vertex].s;
+    r[2] = (uint8_t)(join_vertex[vertex].t >> 8), r[3] = (uint8_t)join_vertex[vertex].t;
+    *refs = r + 4;
+    return out + 26;
+}
+
+/* The strips kept as one draw in `format` (position and normal as they are, the coordinate by index, S16 with 10
+ * fraction bits): the culling of a strip of positive length is set. Their vertices, and 1 << 31 if the last was negative
+ * (port_ninja_strip_result's); 0, with nothing drawn, when the draw cannot carry its coordinates with it. */
+uint32_t port_nj_join_draw(uint32_t format, int flip)
+{
+    uint32_t base = (uint32_t)(uintptr_t)(join_model[0].strips + 4) & ~0xC0000000u, count = 0, number = 0, at = 0, k;
+    uint8_t array[12] = {0x08, 0xA4, (uint8_t)(base >> 24), (uint8_t)(base >> 16), (uint8_t)(base >> 8), (uint8_t)base,
+                         0x08, 0xB4, 0, 0, 0, 6};
+    uint8_t *out, *refs;
+
+    for (k = 0; k < join_strips; k++) {
+        uint32_t odd = flip && join_strip[k] < 0;
+        if (k == 0) count = odd;
+        else if (((count += 2) & 1) != odd) count++;
+        count += (uint32_t)(join_strip[k] < 0 ? -join_strip[k] : join_strip[k]);
+    }
+    port_gx_write(array, sizeof array);
+    __GXBeginState();
+    out = port_gx_draw_open(0x98 | format, count, count * 26);
+    refs = port_gx_draw_references(24, 4, 4, base, 6);
+    if (!refs) {
+        port_gx_draw_cancel();
+        return 0;
+    }
+    for (k = 0; k < join_strips; k++) {
+        uint32_t odd = flip && join_strip[k] < 0, length = (uint32_t)(join_strip[k] < 0 ? -join_strip[k] : join_strip[k]);
+        if (k == 0) {
+            if (odd) out = join_put(out, &refs, at, number++);
+        } else {
+            out = join_put(out, &refs, at - 1, number++);
+            out = join_put(out, &refs, at, number++);
+            if ((number & 1) != odd) out = join_put(out, &refs, at, number++);
+        }
+        while (length--) out = join_put(out, &refs, at++, number++);
+    }
+    port_gx_draw_close();
+    if (!join_counts.draws++) join_counts.since = port_frame;
+    if (port_frame - join_counts.since >= 600) {
+        port_log("Ninja models joined, retraces %u-%u: %u models in %u draws, %u drawn alone", join_counts.since, port_frame,
+                 join_counts.models, join_counts.draws, join_counts.alone);
+        memset(&join_counts, 0, sizeof join_counts);
+    }
+    return join_vertices | (join_strip[join_strips - 1] < 0 ? 1u << 31 : 0);
+}

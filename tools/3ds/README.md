@@ -60,6 +60,8 @@ of command-list bytes between submissions (32768 by default, 0 submits at the en
 state or use the generic vertex path, respectively. `SOAL_NINJA_STRIPS=0` has the game's code write the
 models' triangle strips to the pipe store by store, as it does on the PC, instead of host code writing
 each strip whole straight into the drawing thread's ring (on by default).
+`SOAL_NINJA_JOIN` draws the pieces the screen breaks into before a battle a few hundred at a time instead of
+one by one, across the whole picture.
 `SOAL_FIXED_STRIPS` writes the two-point lighting drawer's fixed-normal strips whole and skips the
 hardware flush strip between them. `SOAL_SKY_CULL` tests static scenery on the sky map before recording
 a queued pass, so trees entirely outside the view need no display list. `SOAL_SKY_SCRATCH` leaves the

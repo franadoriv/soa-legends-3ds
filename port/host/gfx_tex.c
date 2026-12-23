@@ -742,6 +742,12 @@ void gfx_copy_to_texture(uint32_t address, int left, int top, int width, int hei
     if (row_bytes < columns * bytes) row_bytes = columns * bytes;
     base = gfx_ram(address, (rows - 1) * row_bytes + columns * bytes);
     if (!base) return;
+#ifndef __3DS__
+    { /* SOAL_WIDE_VIEW (gfx_draw.c): where a colour copy of the whole frame is */
+        extern uint32_t gfx_wide_copied;
+        if (texture_format >= 4 && w == 640) gfx_wide_copied = address & 0x1FFFFFFF;
+    }
+#endif
     for (ty = 0; ty < (unsigned)h; ty += th) {
         out = base + ty / th * row_bytes;
         for (tx = 0; tx < (unsigned)w; tx += tw, out += bytes) {

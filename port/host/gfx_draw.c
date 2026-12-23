@@ -417,6 +417,29 @@ static void generate(const Raw *raw, GfxVertex *out, unsigned generators, unsign
     }
 }
 
+#ifndef __3DS__
+#ifndef __3DS__
+int gfx_pica_depth; /* gfx.h */
+
+/* A row of a matrix with a position, as the PICA's shader makes it. */
+static float row24(const float m[4], const float at[3])
+{
+    float sum = gfx_float24(gfx_float24(m[0]) * gfx_float24(at[0]));
+    sum = gfx_float24(sum + gfx_float24(gfx_float24(m[1]) * gfx_float24(at[1])));
+    sum = gfx_float24(sum + gfx_float24(gfx_float24(m[2]) * gfx_float24(at[2])));
+    return gfx_float24(sum + gfx_float24(m[3]));
+}
+#endif
+
+/* SOAL_WIDE_VIEW=1, a testing aid of the PC's: the 3DS's picture of 400 pixels (gfx_pica.c picture_begin) squeezed into
+ * the console's 640, to see what the game draws at the sides that its own picture does not show. Models get the wider
+ * view; flat draws keep their size in it, but those gfx_pica.c stretches (no picture, or a copy of the frame). */
+static float wide_view = 1.0f; /* this draw's: 0.8 squeezed */
+static int wide_copy = -1;      /* this draw's: the coordinate that reads a copy of the squeezed frame, -1 none */
+static float wide_scale, wide_move; /* that coordinate's s: times this, plus this */
+uint32_t gfx_wide_copied;      /* gfx_tex.c: where the last copy of the frame went */
+#endif
+
 static void transform(const Raw *raw, GfxVertex *out)
 {
     const uint32_t *matrix = &gfx.xf_memory[raw->matrix[0] * 4];
@@ -430,6 +453,13 @@ static void transform(const Raw *raw, GfxVertex *out)
         view[k] = gfx_float(matrix[4 * k]) * raw->pos[0] + gfx_float(matrix[4 * k + 1]) * raw->pos[1] +
                   gfx_float(matrix[4 * k + 2]) * raw->pos[2] + gfx_float(matrix[4 * k + 3]);
     }
+#ifndef __3DS__
+    for (k = 0; gfx_pica_depth && !(projection[6] & 1) && k < 3; k++) {
+        float row[4] = {gfx_float(matrix[4 * k]), gfx_float(matrix[4 * k + 1]), gfx_float(matrix[4 * k + 2]),
+                        gfx_float(matrix[4 * k + 3])};
+        view[k] = row24(row, raw->pos);
+    }
+#endif
     if (lit.normal) { /* only lighting reads it */
         for (k = 0; k < 3; k++) {
             normal[k] = gfx_float(normal_matrix[3 * k]) * raw->nrm[0] +
@@ -453,6 +483,9 @@ static void transform(const Raw *raw, GfxVertex *out)
         out->z = gfx_float(projection[4]) * view[2] + gfx_float(projection[5]);
         out->w = -view[2];
     }
+#ifndef __3DS__
+    out->x *= wide_view;
+#endif
 
     for (i = 0; i < 2; i++) {
         float material[4], ambient[4];
@@ -472,6 +505,9 @@ static void transform(const Raw *raw, GfxVertex *out)
 
     out->untransformed = 0;
     generate(raw, out, generators, ~0u);
+#ifndef __3DS__
+    if (wide_copy >= 0) out->tex[wide_copy][0] = wide_scale * out->tex[wide_copy][0] + wide_move * out->tex[wide_copy][2];
+#endif
 }
 
 /* The vertex for a back end that transforms and lights it on the graphics card (gfx.h): `gpu` is what
@@ -759,6 +795,12 @@ static void native_on_cpu(const NmBatch *batch, const float *m, unsigned flags, 
         if ((flags & NM_FLIP) && batch->negative[t] && corner) corner = 3 - corner;
         v = &batch->vertices[batch->indices[3 * t + corner]];
         nm_vertex_after(batch, v, m, p, n);
+#ifndef __3DS__
+        if (gfx_pica_depth && !v->terms) { /* one bone: its matrix in the shader's palette */
+            unsigned k;
+            for (k = 0; k < 3; k++) p[k] = row24(m + 12 * v->bone + 4 * k, v->position);
+        }
+#endif
         if (colours) memcpy(out + 24, colours + 4 * (uint32_t)(v - batch->vertices), 4);
         put_slot_float(out, p[0]);
         put_slot_float(out + 4, p[1]);
@@ -867,6 +909,56 @@ static void native_swap(void)
     native_changed();
 }
 
+typedef struct GfxSpan Span;
+#define COPY_SPAN_MOST 256
+static float copy_points[COPY_SPAN_MOST][5]; /* copy_span: each vertex's x and y on the screen, its distance, s, t */
+#ifdef __3DS__
+static int copy_point(float *point, const uint32_t *m, const float pos[3], const float st[3]);
+static int copy_points_span(unsigned count, unsigned coord, Span *out);
+static int copy_read(float *texels);
+
+/* A batch of Ninja's that draws a copy of the frame over the screen (copy_span): the effects' models of a rectangle. */
+static int native_copy_span(const NmBatch *batch, const float *matrices, unsigned flags, Span *out)
+{
+    const uint32_t *m = &gfx.xf_memory[(gfx.matrix_index_a & 63) * 4];
+    float scale = flags & NM_FORMAT3 ? 1.0f / 1024.0f : 1.0f / 256.0f;
+    unsigned i, across, down;
+    int coord = 0;
+
+    if ((flags & NM_UNTEXTURED) || (gfx.xf_register[0x26] & 1) || batch->vertex_count < 3) return 0;
+    if (flags & NM_NATIVE_STATE) {
+        uint32_t image = native_state.given & NM_GIVEN_TEXTURE ? native_state.image3 : gfx.bp[0x94];
+        if (!gfx_gl_copy_texels((image & 0xFFFFFF) << 5, &across, &down)) return 0;
+    } else {
+        coord = copy_read(NULL);
+        if (coord < 0) return 0;
+    }
+    if (batch->vertex_count > COPY_SPAN_MOST) return 0;
+    for (i = 0; i < batch->vertex_count; i++) {
+        const NmVertex *v = &batch->vertices[i];
+        float p[3], n[3], st[3] = {(float)v->uv[0] * scale, (float)v->uv[1] * scale, 1.0f};
+        nm_vertex_after(batch, v, matrices, p, n);
+        if (!(flags & NM_NATIVE_STATE)) { /* the registers' generator */
+            GfxVertex made;
+            Raw raw;
+            unsigned k;
+            memset(&raw, 0, sizeof raw);
+            memset(&made, 0, sizeof made);
+            raw.matrix[0] = gfx.matrix_index_a & 63;
+            for (k = 0; k < 4; k++) raw.matrix[1 + k] = gfx.matrix_index_a >> (6 + 6 * k) & 63;
+            for (k = 0; k < 4; k++) raw.matrix[5 + k] = gfx.matrix_index_b >> (6 * k) & 63;
+            memcpy(raw.pos, p, sizeof raw.pos);
+            memcpy(raw.nrm, n, sizeof raw.nrm);
+            raw.tex[0][0] = st[0], raw.tex[0][1] = st[1];
+            generate(&raw, &made, gfx.xf_register[0x3F] & 15, ~0u);
+            memcpy(st, made.tex[coord], sizeof st);
+        }
+        if (!copy_point(copy_points[i], m, p, st)) return 0;
+    }
+    return copy_points_span(batch->vertex_count, (unsigned)coord, out);
+}
+#endif
+
 /* ninja_native.h: NM_DRAW. On the PICA when it can; otherwise the CPU's way, as above. */
 void gfx_native_draw(const uint8_t *command)
 {
@@ -887,7 +979,8 @@ void gfx_native_draw(const uint8_t *command)
 #ifdef __3DS__
     if (gfx_pica_spans && gfx.gl) { /* a model, not a flat draw across the picture */
         static const GfxSpan none;
-        gfx_gl_span(&none);
+        Span span;
+        gfx_gl_span(native_copy_span(batch, m, flags, &span) ? &span : &none); /* but for a copy of the frame */
     }
     /* NM_STATE's state straight onto the PICA, the registers left as they are */
     if ((flags & NM_NATIVE_STATE) && !gfx.skip_drawing && gfx.gl && gfx_pica_native_state) {
@@ -924,7 +1017,6 @@ void gfx_native_draw(const uint8_t *command)
 /* `out` (when given) also gets, for each texture coordinate that follows the screen's axes (s with the column alone, t
  * with the row alone, q 1: a picture square to the screen), its s at the middle column, so that gfx_pica.c can show
  * more of the picture at its own scale. */
-typedef struct GfxSpan Span;
 #define SPAN_MESH_MOST 1024 /* the most vertices of a flat draw looked at: a layer of haze has a few hundred */
 
 static int spans_width(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data, Span *out)
@@ -1032,6 +1124,116 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
     return kind;
 }
 
+/* A copy of the frame drawn back over the screen in perspective: battle effects shake, zoom or blur the picture so
+ * (Drachma's steps in his victory), as a rectangle or a model of one, square to the eye, a little larger than the
+ * console's picture. The copy clears the frame, so what the draw does not cover stays black: the picture turned 4:3 for as
+ * long as the effect lasted. Such a draw is given to gfx_pica.c as a flat one of the console's width that reads the
+ * copy (spans_width): stretched, its coordinates scaled back, it shows the rest of the copy at the sides, the middle as
+ * it was. Not when it reaches the wider picture's edges by itself, nor when it does not cover the console's (a picture
+ * made smaller), nor when it is turned or bent (its s does not go with the column alone). */
+
+/* The coordinate (0 to 7) of the first stage that reads a copy of the whole frame, -1 when none does. */
+static int copy_read(float *texels)
+{
+    unsigned stages = (gfx.bp[0x00] >> 10 & 15) + 1, i;
+    for (i = 0; i < stages; i++) {
+        uint32_t order = gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0), base, address;
+        if (!(order >> 6 & 1)) continue;
+        base = (order & 7) < 4 ? (order & 7) : 0x20 + (order & 7) - 4;
+        address = (gfx.bp[0x94 + base] & 0xFFFFFF) << 5;
+#ifdef __3DS__
+        {
+            unsigned across, down;
+            if (!gfx_gl_copy_texels(address, &across, &down)) continue;
+        }
+#else
+        if (!gfx_wide_copied || (address & 0x1FFFFFFF) != gfx_wide_copied) continue;
+#endif
+        if (texels) *texels = (float)((gfx.bp[0x88 + base] & 0x3FF) + 1);
+        return (int)(order >> 3 & 7);
+    }
+    return -1;
+}
+
+/* A vertex given in the game's coordinates (a position before the matrix `m` of the console's), its s, t and q. */
+static int copy_point(float *point, const uint32_t *m, const float pos[3], const float st[3])
+{
+    const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
+    float view[3];
+    int k;
+    for (k = 0; k < 3; k++) {
+        view[k] = gfx_float(m[4 * k]) * pos[0] + gfx_float(m[4 * k + 1]) * pos[1] + gfx_float(m[4 * k + 2]) * pos[2] +
+                  gfx_float(m[4 * k + 3]);
+    }
+    if (!(view[2] < 0.0f) || st[2] != 1.0f) return 0; /* behind the eye */
+    point[0] = gfx_float(viewport[0]) * (gfx_float(p[0]) * view[0] + gfx_float(p[1]) * view[2]) / -view[2] +
+               gfx_float(viewport[3]) - (float)((gfx.bp[0x59] & 0x3FF) * 2);
+    point[1] = gfx_float(viewport[1]) * (gfx_float(p[2]) * view[1] + gfx_float(p[3]) * view[2]) / -view[2] +
+               gfx_float(viewport[4]) - (float)((gfx.bp[0x59] >> 10 & 0x3FF) * 2);
+    point[2] = -view[2], point[3] = st[0], point[4] = st[1];
+    return 1;
+}
+
+static int copy_points_span(unsigned count, unsigned coord, Span *out)
+{
+    unsigned i, lo = 0, hi = 0, top = 0, bottom = 0;
+    float near = copy_points[0][2], far = near, ds, dt, tol;
+    float reach = 400.0f;
+#ifdef __3DS__
+    reach = gfx_pica_span_reach;
+#endif
+    for (i = 1; i < count; i++) {
+        const float *v = copy_points[i];
+        if (v[0] < copy_points[lo][0]) lo = i;
+        if (v[0] > copy_points[hi][0]) hi = i;
+        if (v[1] < copy_points[top][1]) top = i;
+        if (v[1] > copy_points[bottom][1]) bottom = i;
+        if (v[2] < near) near = v[2];
+        if (v[2] > far) far = v[2];
+    }
+    if (far - near > 1.0e-3f * far) return 0;
+    if (copy_points[lo][0] > 1.0f || copy_points[hi][0] < 639.0f) return 0;
+    if (copy_points[lo][0] <= 321.0f - reach && copy_points[hi][0] >= 319.0f + reach) return 0;
+    if (copy_points[bottom][1] - copy_points[top][1] < 1.0f) return 0;
+    ds = (copy_points[hi][3] - copy_points[lo][3]) / (copy_points[hi][0] - copy_points[lo][0]);
+    dt = (copy_points[bottom][4] - copy_points[top][4]) / (copy_points[bottom][1] - copy_points[top][1]);
+    tol = 4.0e-3f * (fabsf(ds) * 640.0f + fabsf(dt) * 480.0f) + 1.0e-5f; /* a model's coordinates are 1/256 or 1/1024 */
+    for (i = 0; i < count; i++) {
+        const float *v = copy_points[i];
+        if (fabsf(copy_points[lo][3] + ds * (v[0] - copy_points[lo][0]) - v[3]) > tol ||
+            fabsf(copy_points[top][4] + dt * (v[1] - copy_points[top][1]) - v[4]) > tol)
+            return 0;
+    }
+    memset(out, 0, sizeof *out);
+    out->kind = 1;
+    out->square = 1u << coord;
+    out->s_middle[coord] = copy_points[lo][3] + ds * (320.0f - copy_points[lo][0]);
+    return 1;
+}
+
+static int copy_span(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data, Span *out)
+{
+    const uint8_t *references = given;
+    unsigned i, generators = gfx.xf_register[0x3F] & 15;
+    int coord, good = 1;
+    Raw raw;
+
+    if ((gfx.xf_register[0x26] & 1) || count < 3 || count > COPY_SPAN_MOST || primitive > 4 || !layout->pos) return 0;
+    coord = copy_read(NULL);
+    if (coord < 0 || (unsigned)coord >= generators) return 0;
+    reference_mode = given ? GIVEN : FROM_MEMORY;
+    for (i = 0; i < count && good; i++) {
+        GfxVertex v;
+        data = decode(data, layout, &raw);
+        memset(&v, 0, sizeof v);
+        generate(&raw, &v, generators, ~0u);
+        good = copy_point(copy_points[i], &gfx.xf_memory[raw.matrix[0] * 4], raw.pos, v.tex[coord]);
+    }
+    reference_mode = FROM_MEMORY;
+    given = references;
+    return good && copy_points_span(count, (unsigned)coord, out);
+}
+
 /* A measuring aid (SOAL_SPAN_CENSUS=1): the flat draws across the console's whole width that read a texture larger than
  * 16 texels a side, which gfx_pica.c keeps 4:3 (so a wider picture shows what is behind them at its sides). Each texture
  * is logged once, with the retrace, its size and format, the blend, and the draw's extent in console pixels and its
@@ -1130,6 +1332,52 @@ static void span_census(const Layout *layout, unsigned count, const uint8_t *dat
         }
 #endif
     }
+}
+
+/* A measuring aid (SOAL_SPAN_NEAR=1): the flat draws of 3 to 8 vertices at least 480 console pixels wide, each time their
+ * extent across, its place in the frame or its kind (spans_width: 0 is not stretched) is not the one logged last for
+ * that place: a full-screen draw that moves with a shaking camera changes its kind from frame to frame. */
+static void span_near(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data)
+{
+    static struct { float x0, x1; int kind; } last[16];
+    static uint32_t frame;
+    static unsigned place;
+    const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
+    float sx = gfx_float(viewport[0]), x0 = 1e30f, x1 = -1e30f;
+    float ox = gfx_float(viewport[3]) - (float)((gfx.bp[0x59] & 0x3FF) * 2);
+    const uint8_t *q = data;
+    unsigned i;
+    int kind;
+    Raw raw;
+
+    if (!(p[6] & 1) || count < 3 || count > 8 || layout->pos != DIRECT || layout->nrm > DIRECT ||
+        layout->col[0] > DIRECT || layout->col[1] > DIRECT)
+        return;
+    for (i = 0; i < 8; i++) {
+        if (layout->tex[i] > DIRECT) return;
+    }
+    for (i = 0; i < count; i++) {
+        const uint32_t *m;
+        float x;
+        q = decode(q, layout, &raw);
+        m = &gfx.xf_memory[raw.matrix[0] * 4];
+        x = gfx_float(m[0]) * raw.pos[0] + gfx_float(m[1]) * raw.pos[1] + gfx_float(m[2]) * raw.pos[2] + gfx_float(m[3]);
+        x = sx * (gfx_float(p[0]) * x + gfx_float(p[1])) + ox;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+    }
+    if (x1 - x0 < 480.0f) return;
+    if (port_frame != frame) frame = port_frame, place = 0;
+    if (place == 16) return;
+    kind = spans_width(primitive, layout, count, data, NULL);
+    if (last[place].x0 != x0 || last[place].x1 != x1 || last[place].kind != kind) {
+        last[place].x0 = x0, last[place].x1 = x1, last[place].kind = kind;
+        port_log("span near: retrace %u, place %u: x %.2f to %.2f, kind %d, %u vertices, textures %u, map 0 %08X, "
+                 "blend %06X, colour %g %g %g %g", port_frame, place, x0, x1, kind, count, gfx.xf_register[0x3F] & 15,
+                 (gfx.bp[0x94] & 0xFFFFFF) << 5, gfx.bp[0x41] & 0xFFFFFF, raw.col[0][0], raw.col[0][1], raw.col[0][2],
+                 raw.col[0][3]);
+    }
+    place++;
 }
 
 /* GXGeometry.c, GXBegin: the primitive is the opcode's bits 3-5. */
@@ -1413,6 +1661,44 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
         static int census = -1;
         if (census < 0) census = port_setting_number("SOAL_SPAN_CENSUS", 0) != 0;
         if (census && spans_width(primitive, layout, count, data, NULL)) span_census(layout, count, data);
+        static int near = -1;
+        if (near < 0) near = port_setting_number("SOAL_SPAN_NEAR", 0) != 0;
+        if (near) span_near(primitive, layout, count, data);
+#ifndef __3DS__
+        static int wide = -1;
+        if (wide < 0) {
+            gfx_pica_depth = (int)port_setting_number("SOAL_PICA_DEPTH", 0);
+            wide = port_setting_number("SOAL_WIDE_VIEW", 0) != 0;
+            if (wide) port_nm_cull_wide = 80.0f; /* the game's own code asks it too (port_hud_shift) */
+        }
+        if (wide) {
+            Span across;
+            int stretched = 0, coord;
+            float middle = 0.0f, texels;
+            if (!spans_width(primitive, layout, count, data, &across)) copy_span(primitive, layout, count, data, &across);
+            coord = copy_read(&texels);
+            if (across.kind && coord >= 0) { /* gfx_pica.c find_units: a copy of the frame at its own scale */
+                stretched = across.square >> coord & 1;
+                middle = across.s_middle[coord];
+            } else if (across.kind) {
+                unsigned stages = (gfx.bp[0x00] >> 10 & 15) + 1;
+                stretched = 1;
+                for (i = 0; i < stages; i++) {
+                    uint32_t order = gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0), base, image;
+                    if (!(order >> 6 & 1)) continue;
+                    base = (order & 7) < 4 ? (order & 7) : 0x20 + (order & 7) - 4, image = gfx.bp[0x88 + base];
+                    if ((image & 0x3FF) >= 16 || (image >> 10 & 0x3FF) >= 16) stretched = 0;
+                }
+            }
+            wide_view = stretched ? 1.0f : 0.8f;
+            wide_copy = coord;
+            if (coord >= 0) { /* s about the draw's middle column when stretched, then into the squeezed copy */
+                float k = stretched ? 1.25f : 1.0f, copy_middle = 320.0f / texels;
+                wide_scale = 0.8f * k;
+                wide_move = 0.8f * (1.0f - k) * middle + 0.2f * copy_middle;
+            }
+        }
+#endif
     }
     if (gfx.skip_drawing) return;
     { /* A measuring aid (SOAL_NJ_PROBE=14, ninja_native.c): the drawing thread draws nothing. */
@@ -1456,7 +1742,7 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     copy_outside = gfx.gl && copy_outside_of(layout, count, data);
     if (copy_outside) gfx_gl_copy_outside(1);
     if (gfx_pica_spans && gfx.gl) {
-        spans_width(primitive, layout, count, data, &span);
+        if (!spans_width(primitive, layout, count, data, &span)) copy_span(primitive, layout, count, data, &span);
         if (gfx_gl_span(&span)) { /* its pictures plain at the console's edges: bands of them beyond (edge_draw) */
             const uint8_t *first = data, *references = given;
             prepare_lighting();

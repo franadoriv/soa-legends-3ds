@@ -131,6 +131,13 @@ static void start_scene(const char *name)
     scptClearSavedVariables();
     partyInitNewGameState();
     partyInsertCharacter(0);
+    { /* SOAL_PARTY=N[N...]: more of the characters by their digit (1 Aika, 2 Fina, 3 Drachma, 4 Enrique, 5 Gilder) */
+        const char *more = port_setting("SOAL_PARTY", "");
+        int most = 3;
+        for (; *more && most > 0; more++) {
+            if (*more > '0' && *more < '6') partyInsertCharacter(*more - '0'), most--;
+        }
+    }
     port_game_begun(1); /* a game played: the bottom screen lit */
     port_log("retrace %u: starting in scene me%03ld%c instead (SOAL_SCENE), a new game with Vyse in the party", port_frame, number, part);
 }
@@ -271,20 +278,24 @@ static void sky_warp(const char *place)
  * retrace, once the field runs (state 8): the main script's cursor is moved to it, as scptStartEventByName
  * (scpt_overlay_event.c) does for the game's own events. The labels are the script's (scptRuntimeState.labels: each
  * an offset into the bytecode and a name of 16 bytes). A testing aid, to reach a scene's cutscenes without playing up
- * to them; nothing of the story they expect is set up. */
-static void start_event(const char *spec)
+ * to them; nothing of the story they expect is set up. Several, one after another: LABEL@RETRACE;LABEL@RETRACE... */
+static void start_event(const char *events)
 {
-    static int done;
+    static const char *next;
+    static int begun;
     char name[17];
-    const char *at_text = strchr(spec, '@');
-    size_t length = at_text ? (size_t)(at_text - spec) : strlen(spec);
+    const char *spec, *at_text;
+    size_t whole, length;
     uint32_t labels, count, i;
 
-    if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    if (!begun) begun = 1, next = events;
+    if (!next || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    spec = next, whole = strcspn(spec, ";"), at_text = memchr(spec, '@', whole);
+    length = at_text ? (size_t)(at_text - spec) : whole;
     if (at_text && (long)port_frame < strtol(at_text + 1, NULL, 10)) return;
-    done = 1;
+    next = spec[whole] ? spec + whole + 1 : NULL;
     if (length == 0 || length > 16) {
-        port_log("SOAL_EVENT=%s is not LABEL[@RETRACE]", spec);
+        port_log("SOAL_EVENT=%s is not LABEL[@RETRACE][;LABEL@RETRACE...]", spec);
         return;
     }
     memcpy(name, spec, length);
@@ -298,6 +309,78 @@ static void start_event(const char *spec)
         return;
     }
     port_log("retrace %u: SOAL_EVENT: the script has no label %s (%u labels)", port_frame, name, count);
+}
+
+/* Testing aids for a scene's objects (their work: position at 0x38, angles at 0x44, the last position at 0x104; the task's
+ * state at 0x19). SOAL_ACTORS=ID[,ID...] logs these objects at every retrace where one of them moved or changed its
+ * state, and the player ("player", lbl_80347450) with them. SOAL_PLACE=GROUND,X,Y,Z,YAW@RETRACE[;...] puts the player on
+ * that ground object at that place (YAW in degrees), as the scripts' command player_place does, once at each of those
+ * retraces, where the field's scene runs. */
+#define PLAYER_WORK 0x80347450u
+void *mldFindTaskById(uint32_t id);
+void fldPlayerRequestPlacement(uint32_t ground, float x, float y, float z, float yaw);
+
+static float real(uint32_t address)
+{
+    uint32_t bits = word(address);
+    float value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static void actors_log(const char *list)
+{
+    static char last[17][160];
+    char now[160];
+    int i = 0;
+
+    if (word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    for (;;) {
+        char *end = NULL;
+        uint32_t id = i ? (uint32_t)strtoul(list, &end, 10) : 0, work = i ? 0 : word(PLAYER_WORK);
+        int state = -1;
+        if (i && end == list) break;
+        if (i) {
+            const uint8_t *task = mldFindTaskById(id);
+            list = *end == ',' ? end + 1 : end;
+            if (task) work = be32(task + 0x24), state = task[0x19];
+        }
+        if (work && port_ram(work, 0x110)) {
+            snprintf(now, sizeof now, "state %d/%d.%d at %.2f, %.2f, %.2f angles %d, %d, %d", state, (int)(word(work + 0x170) >> 16),
+                     (int)(word(work + 0x170) & 0xFFFF), real(work + 0x38), real(work + 0x3C), real(work + 0x40),
+                     (int)word(work + 0x44), (int)word(work + 0x48), (int)word(work + 0x4C));
+        } else {
+            snprintf(now, sizeof now, "none");
+        }
+        if (strcmp(now, last[i]) != 0) {
+            if (i) port_log("actor %u: %u %s", port_frame, id, now);
+            else port_log("actor %u: player %s", port_frame, now);
+            strcpy(last[i], now);
+        }
+        if (++i > 16) break;
+    }
+}
+
+static void place_player(const char *spec)
+{
+    static uint32_t done;
+    int i;
+
+    if (word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    for (i = 0; spec && i < 32; i++) {
+        unsigned ground;
+        float x, y, z, yaw;
+        const char *at = strchr(spec, '@');
+        if (!at) return;
+        if (!(done & (1u << i)) && (long)port_frame >= strtol(at + 1, NULL, 10) &&
+            sscanf(spec, "%u,%f,%f,%f,%f", &ground, &x, &y, &z, &yaw) == 5) {
+            done |= 1u << i;
+            fldPlayerRequestPlacement(ground, x, y, z, yaw);
+            port_log("retrace %u: the player to %.1f, %.1f, %.1f on %u (SOAL_PLACE)", port_frame, x, y, z, ground);
+        }
+        spec = strchr(at, ';');
+        if (spec) spec++;
+    }
 }
 
 /* SOAL_NO_ENCOUNTERS=1: battleUpdateFieldEncounter (battle_encounter.c) starts no random encounter, so a test can fly the
@@ -524,7 +607,7 @@ void port_debug_frame(void)
 {
     static int select = -1, rand_trace, mld_trace, command_trace;
     static long heap_every, minimap_every;
-    static const char *scene, *watched, *warp, *event;
+    static const char *scene, *watched, *warp, *event, *actors, *places;
 
     if (select < 0) rand_trace = port_trace("rand"), mld_trace = port_trace("mld"), command_trace = port_trace("commands"), watched = port_setting("SOAL_WATCH", NULL);
     if (rand_trace) trace_rand();
@@ -536,6 +619,8 @@ void port_debug_frame(void)
         scene = port_setting("SOAL_SCENE", NULL);
         warp = port_setting("SOAL_SKY_WARP", NULL);
         event = port_setting("SOAL_EVENT", NULL);
+        actors = port_setting("SOAL_ACTORS", NULL);
+        places = port_setting("SOAL_PLACE", NULL);
         heap_every = port_setting_number("SOAL_HEAP_LOG", 0);
         minimap_every = port_setting_number("SOAL_MINIMAP_LOG", 0);
         port_fast = scene != NULL;
@@ -544,6 +629,8 @@ void port_debug_frame(void)
     if (select) scene_select();
     if (warp) sky_warp(warp);
     if (event) start_event(event);
+    if (places) place_player(places);
+    if (actors) actors_log(actors);
     if (heap_every > 0) heap_log((uint32_t)heap_every);
     if (minimap_every > 0) minimap_log((uint32_t)minimap_every);
 }

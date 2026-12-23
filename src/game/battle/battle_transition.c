@@ -58,6 +58,11 @@ extern void njCalcPoint(void *, const BattleTransitionVec *, BattleTransitionVec
 extern f32 njCos(s32), njSin(s32);
 extern void fn_80299040(BattleTransitionTextureList *), fn_80287B38(BattleTransitionModel *);
 extern void njSetConstantMaterial(const f32 *);
+#ifdef PORT_GUEST
+/* The pieces drawn as one (port/host/ninja_fast.c, SOAL_NINJA_JOIN; the flush is Ninja's, ninja_802A44F0.c). */
+extern void port_nj_join_begin(s32 screen);
+extern void port_nj_join_flush(s32 end);
+#endif
 
 /* Keep the two private states outside the first-use data pool. */
 BattleTransitionCamera battleTransitionCamera;
@@ -474,6 +479,9 @@ void battleTransitionDrawParticles(BattleTransitionParticle *root)
     register f32 particleAngleX, particleAngleY, particleAngleZ;
     s32 particleIndex;
     f32 x, y, z, scale;
+#ifdef PORT_GUEST
+    s32 lightsPlaced = 0;
+#endif
     cameraApplyView(&battleTransitionCamera);
     njPushMatrixEx();
     fn_80286EE8();
@@ -502,6 +510,9 @@ void battleTransitionDrawParticles(BattleTransitionParticle *root)
         opacity[3] = 1.0f;
         njSetConstantMaterial(opacity);
     }
+#ifdef PORT_GUEST
+    port_nj_join_begin(1);
+#endif
     if (object->particleCount != 0) {
         particle = object->particles;
         for (particleIndex = 0; particleIndex < object->particleCount; particleIndex++, particle++) {
@@ -514,8 +525,17 @@ void battleTransitionDrawParticles(BattleTransitionParticle *root)
                     particle->active = 0;
                 } else {
                     njPushMatrixEx();
-                    fn_80286EE8();
-                    fn_8028B498();
+#ifdef PORT_GUEST
+                    /* The lights by the root's matrix: the same for every piece, so placed once. */
+                    if (!lightsPlaced)
+#endif
+                    {
+                        fn_80286EE8();
+                        fn_8028B498();
+                    }
+#ifdef PORT_GUEST
+                    lightsPlaced = 1;
+#endif
                     if (particle->delay <= 0) {
                         njTranslate(0, particle->values[0], particle->values[1], particle->values[2]);
                         particleAngleX = particle->values[3];
@@ -544,6 +564,9 @@ void battleTransitionDrawParticles(BattleTransitionParticle *root)
             }
         }
     }
+#ifdef PORT_GUEST
+    port_nj_join_flush(1);
+#endif
     njPopMatrixEx();
 }
 

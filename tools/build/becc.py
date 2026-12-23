@@ -458,6 +458,7 @@ def signature_lines(text):
 LOAD = re.compile(r"(\s*)(%\S+) = load (atomic )?(volatile )?(.*)$")
 STORE = re.compile(r"(\s*)store (atomic )?(volatile )?(.*)$")
 VA_CALL = re.compile(r"call void @llvm\.va_(?:start|end|copy)[.\w]*\(([^)]*)\)")
+DIVIDE = re.compile(r"(\s*)(%\S+) = ([su])(div|rem) i32 (\S+), (%\S+)\s*$")  # by a value, not a constant
 FP_TO_INT = re.compile(r"(\s*)(%\S+) = fpto([su])i (float|double) (\S+) to i(\d+)\s*$")
 
 
@@ -600,6 +601,11 @@ class Module:
             elif "call " in line and "@" in line:
                 out.extend(self.call(line))
                 continue
+            elif "div i32 " in line or "rem i32 " in line:
+                match = DIVIDE.match(line)
+                if match:
+                    out.extend(self.divide(match))
+                    continue
             elif " = fpto" in line:
                 match = FP_TO_INT.match(line)
                 if match and int(match.group(6)) <= 32:
@@ -610,6 +616,23 @@ class Module:
             at = 2 if len(out) > 1 and out[1].endswith(":") else 1
             out[at:at] = ["  %s = alloca [%d x i8], align 8" % copy for copy in self.copies]
             self.copies = []
+        return out
+
+    def divide(self, match):
+        """A division by a number that may be 0, the way the console does it. There it does not fault: the
+        quotient is 0, or -1 for a negative number divided as signed, and the original compiler's remainder,
+        n - q * d, is then n itself. x86 faults, and the ARM's library gives other numbers. The game does it:
+        a ship battle's first frames take a remainder by a count still 0."""
+        indent, result, sign, kind, value, divisor = match.groups()
+        zero, safe, whole = self.temp(), self.temp(), self.temp()
+        out = ["%s%s = icmp eq i32 %s, 0" % (indent, zero, divisor),
+               "%s%s = select i1 %s, i32 1, i32 %s" % (indent, safe, zero, divisor),
+               "%s%s = %s%s i32 %s, %s" % (indent, whole, sign, kind, value, safe)]
+        by_zero = value if kind == "rem" else "0"
+        if kind == "div" and sign == "s":
+            by_zero = self.temp()
+            out.append("%s%s = ashr i32 %s, 31" % (indent, by_zero, value))
+        out.append("%s%s = select i1 %s, i32 %s, i32 %s" % (indent, result, zero, by_zero, whole))
         return out
 
     def fp_to_int(self, match):

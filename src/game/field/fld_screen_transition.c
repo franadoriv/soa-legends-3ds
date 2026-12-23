@@ -17,6 +17,11 @@ extern void njScale(f32 (*matrix)[4], f32 x, f32 y, f32 z);
 extern s32 fn_80299040(fldTransitionTextureList *textures);
 extern void fn_80287B38(fldTransitionObject *object);
 extern s32 njPopMatrixEx(void);
+#ifdef PORT_GUEST
+/* The screen's copy across the whole picture, as its pieces after it (port/host/ninja_fast.c, SOAL_NINJA_JOIN). */
+extern void port_nj_join_begin(s32 screen);
+extern void port_nj_join_flush(s32 end);
+#endif
 
 extern fldTransitionObject lbl_802F60B0;
 extern fldTransitionCamera lbl_8030A318;
@@ -58,7 +63,13 @@ s32 fldUpdateScreenTransition(s32 effectSelection)
         njTranslate(0, 0.0f, 0.0f, -1.0f * lbl_80345878.projectionDistance);
         njScale(0, 0.9090909f, 1.0f, 1.0f);
         fn_80299040(&lbl_80347568);
+#ifdef PORT_GUEST
+        port_nj_join_begin(1);
+#endif
         fn_80287B38(&lbl_802F60B0);
+#ifdef PORT_GUEST
+        port_nj_join_flush(1);
+#endif
         njPopMatrixEx();
         drawStatePop(0);
         lbl_803473F8 = 2;

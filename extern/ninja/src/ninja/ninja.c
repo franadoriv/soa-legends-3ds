@@ -612,6 +612,11 @@ static inline s32 TreeVtxChunksSkipped(u32* v, u8* base) {
     }
     return flags;
 }
+/* Models of one material kept and drawn as one (port/host/ninja_fast.c, SOAL_NINJA_JOIN): only between
+ * port_nj_join_begin and port_nj_join_end, which the change to a battle calls. */
+extern s32 port_nj_join(u32* vlist, s16* plist, f32* matrix, u32 passes);
+extern void port_nj_join_started(void);
+extern void port_nj_join_flush(s32 end); /* ninja_802A44F0.c */
 /* SOAL_NJ_PROBE=23 (a measuring aid): fn_80287C14's poly lists not walked, the pass set as always. */
 #define TREE_WALK(p, n, base)                                                                                              (NJ_PROBE(23) ? (void)0 : port_nm_walk_tree((p), (n), (base)) ? (void)0 : fn_80287F00((p), (n), (base)))
 #else
@@ -623,12 +628,21 @@ s32 fn_80287C14(NjModel* m) {
     void* base;
 #ifdef PORT_GUEST
     s32 native;
+    s32 join;
 #endif
     if ((_nj_control_3d_flag_ & 0x100) && m->r > 0.0f) {
         if (fn_80288C68(m)) {
             return -1;
         }
     }
+#ifdef PORT_GUEST
+    while ((join = port_nj_join(m->vlist, m->plist, lbl_80347EB4, lbl_80346A50)) == 2) port_nj_join_flush(0);
+    if (join == 1) { /* kept: Ninja's counts of vertices as fn_80287D98 leaves them */
+        lbl_80347EF4 += m->vlist[1] >> 16;
+        lbl_80347EF8 += m->vlist[1] >> 16;
+        return 0;
+    }
+#endif
     base = lbl_80347EFC;
     v = m->vlist;
     if (NJ_PROBE(20)) return 0; /* measuring aids: the model left out, or only its poly list */
@@ -686,6 +700,7 @@ s32 fn_80287C14(NjModel* m) {
     }
 #ifdef PORT_GUEST
     if (v || m->plist) port_nm_model_end(); /* native or not: what port_nm_tree_model set up ends with the model */
+    if (join == 3) port_nj_join_started();
 #endif
 }
 

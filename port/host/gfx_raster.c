@@ -601,6 +601,18 @@ static void to_screen(const GfxVertex *in, Screen *out)
     out->x = gfx_float(viewport[3]) + gfx_float(viewport[0]) * in->x * iw - (float)state.offset_x - shift;
     out->y = gfx_float(viewport[4]) + gfx_float(viewport[1]) * in->y * iw - (float)state.offset_y - shift;
     out->z = gfx_float(viewport[5]) + gfx_float(viewport[2]) * in->z * iw;
+#ifndef __3DS__
+    if (gfx_pica_depth && !(gfx.xf_register[0x26] & 1)) { /* gfx_pica.c set_projection, set_final_projection */
+        const float units = 16777216.0f, w = gfx_float24(in->w);
+        float sz = gfx_float(viewport[2]) / units, oz = gfx_float(viewport[5]) / units;
+        float p4 = gfx_float(gfx.xf_register[0x24]), p5 = gfx_float(gfx.xf_register[0x25]), a, b, z;
+        if (gfx_pica_depth == 2) a = sz * p4 - (oz - 1.0f), b = sz * p5;
+        else a = -sz * p4 + oz, b = -sz * p5;
+        z = gfx_float24(gfx_float24(gfx_float24(a) * -w) + gfx_float24(b));
+        z = gfx_float24(z * gfx_float24(1.0f / w)); /* Z - 1, or -Z */
+        out->z = gfx_pica_depth == 2 ? units + units * z : -units * z;
+    }
+#endif
     out->iw = iw;
     for (n = 0; n < 2; n++) {
         for (k = 0; k < 4; k++) out->color[n][k] = in->color[n][k] * iw;

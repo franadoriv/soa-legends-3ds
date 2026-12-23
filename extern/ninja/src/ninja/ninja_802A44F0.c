@@ -28,6 +28,15 @@ extern void __GXBeginState(void);
  * not set again when they are set already. */
 extern s32 port_nj_vertex_same(u32 fmt);
 extern void port_nj_vertex_set(u32 fmt);
+/* Models of one material drawn as one (port/host/ninja_fast.c, SOAL_NINJA_JOIN). */
+extern s32 port_nj_join_first(s32 culls);
+extern u32 port_nj_join_pending(s32 end);
+extern s16* port_nj_join_strips(u32 model);
+extern NjPosNrm* port_nj_join_slots(u32 model);
+extern u32 port_nj_join_count(u32 model);
+extern u32 port_nj_join_coarse(void);
+extern u32 port_nj_join_draw(u32 format, s32 flip);
+extern void port_nj_join_empty(void);
 #define NJ_VERTEX_SAME(fmt) port_nj_vertex_same(fmt)
 #define NJ_VERTEX_SET(fmt) port_nj_vertex_set(fmt)
 #else
@@ -186,6 +195,31 @@ void fn_802A4884(s16* p, NJS_POINT3* v, u32 hdr, s32 side) {
     lbl_80347EF0 += total;
 }
 
+/* fn_802A49F4's vertex descriptor and format: position and normal as they are, the coordinate by index. */
+static inline void StripFormat(GXVtxFmt fmt) {
+    if (!NJ_VERTEX_SAME(fmt)) {
+        fn_8029B1E0(GX_DIRECT, GX_DIRECT, GX_INDEX16);
+        if (fmt == GX_VTXFMT2) {
+            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
+        } else {
+            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
+            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_TEX0, GX_TEX_ST, GX_S16, 10);
+        }
+        NJ_VERTEX_SET(fmt);
+    }
+}
+
+#ifdef PORT_GUEST
+/* The culling of a chunk's strips lets them be one draw: the same for both signs of length, or each a face's. */
+static inline s32 JoinCulls(s32 side) {
+    u32 front = lbl_803008C0[side][lbl_80347E20], back = lbl_80300898[side][lbl_80347E20];
+    return front == back || ((front ^ back) == 3 && front != 0 && back != 0);
+}
+#endif
+
 void fn_802A49F4(s16* p, NjPosNrm* v, s32 hdr, s32 side, f32 scale) {
     u32 mode;
     s32 nuv;
@@ -202,19 +236,10 @@ void fn_802A49F4(s16* p, NjPosNrm* v, s32 hdr, s32 side, f32 scale) {
     if (port_nj_probe() == 12 && !port_gx_native_ready()) return;
 #endif
     fmt = scale == 65.0f ? GX_VTXFMT2 : GX_VTXFMT3;
-    if (!NJ_VERTEX_SAME(fmt)) {
-        fn_8029B1E0(GX_DIRECT, GX_DIRECT, GX_INDEX16);
-        if (fmt == GX_VTXFMT2) {
-            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
-            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
-            GXSetVtxAttrFmt(GX_VTXFMT2, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
-        } else {
-            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
-            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
-            GXSetVtxAttrFmt(GX_VTXFMT3, GX_VA_TEX0, GX_TEX_ST, GX_S16, 10);
-        }
-        NJ_VERTEX_SET(fmt);
-    }
+#ifdef PORT_GUEST
+    if (port_nj_join_first(port_ninja_strips() && JoinCulls(side))) return; /* kept, to be drawn with others */
+#endif
+    StripFormat(fmt);
     nuv = (hdr >> 14) & 3;
     hdr &= 0x3fff;
     total = 0;
@@ -295,3 +320,30 @@ void fn_802A49F4(s16* p, NjPosNrm* v, s32 hdr, s32 side, f32 scale) {
     } while (--hdr);
     lbl_80347EF0 += total;
 }
+
+#ifdef PORT_GUEST
+/* The models port_nj_join kept, drawn with the state the first of them set (fn_80287C14, side 0): one draw, or one by
+ * one when the draw cannot go straight to the drawing thread. */
+void port_nj_join_flush(s32 end) {
+    u32 count = port_nj_join_pending(end);
+    u32 front, back, drawn, i;
+
+    if (!count) return;
+    front = lbl_803008C0[0][lbl_80347E20];
+    back = lbl_80300898[0][lbl_80347E20];
+    fn_8029C8A0();
+    StripFormat(GX_VTXFMT3);
+    GXSetCullMode(front);
+    drawn = port_nj_join_draw(GX_VTXFMT3, front != back);
+    if (drawn) {
+        if ((drawn >> 31) && front != back) GXSetCullMode(back);
+        lbl_80347EF0 += drawn & 0x7FFFFFFF;
+    } else {
+        for (i = 0; i < count; i++) {
+            fn_802A49F4(port_nj_join_strips(i), port_nj_join_slots(i), port_nj_join_count(i), 0,
+                        port_nj_join_coarse() ? 65.0f : 66.0f);
+        }
+    }
+    port_nj_join_empty();
+}
+#endif

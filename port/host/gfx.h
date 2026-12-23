@@ -239,6 +239,20 @@ void gfx_gl_span_edges(int on);
 int gfx_pica_span_more(void);
 #endif
 
+#ifndef __3DS__
+/* SOAL_PICA_DEPTH, a testing aid of the PC's: the 3DS's precision in models' places and depths. The PICA works in floats
+ * of 24 bits (17 of them the fraction, with the leading one): 1 takes the depth as the port did before the sky map's
+ * was reversed (gfx_pica.c reverse_z), near 1 far away, where a step is 128 of the console's units; 2 reversed, near 0
+ * far away. 0 (default): the console's. Only perspective draws. */
+extern int gfx_pica_depth;
+static inline float gfx_float24(float value)
+{
+    union { float f; uint32_t u; } n = {value};
+    n.u = (n.u + 0x40) & ~0x7Fu;
+    return n.f;
+}
+#endif
+
 unsigned gfx_vertex_size(unsigned format);
 void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t *data);
 const uint8_t *gfx_draw_references(unsigned format, unsigned count, const uint8_t *data, uint32_t *size);
