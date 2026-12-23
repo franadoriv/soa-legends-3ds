@@ -6,6 +6,7 @@
 #include "naval_battle.h"
 #include "naval_link.h"
 #include "naval_menu.h"
+#include "naval_prepare.h"
 #include "naval_saves.h"
 #include "naval_session.h"
 #include "port_host.h"
@@ -18,7 +19,7 @@ typedef enum Screen {
     ENTERING, /* the code to join with (or, for a direct host, the other captain's) */
     JOINING,  /* on the way */
     NEAR,     /* local: the captains near */
-    DOCK, RESULT, TROUBLE
+    DOCK, PREPARE, RESULT, TROUBLE
 } Screen;
 
 typedef enum Panel { NO_PANEL, PHRASES, ASKING } Panel; /* over the screen */
@@ -26,7 +27,7 @@ typedef enum Question { ASK_REVEAL, ASK_LEAVE } Question;
 
 enum { /* the things' ids; the lists' go from their first */
     ID_BACK = 1, ID_GO, ID_ERASE, ID_OTHER, ID_READY, ID_SAY, ID_SHIPS, ID_SKILL, ID_PREVIOUS, ID_NEXT, ID_AGAIN, ID_DOCK, ID_ROOM,
-    ID_YES, ID_NO, ID_UP, ID_DOWN, ID_LIST = 100, ID_KEY = 200, ID_PHRASE = 300
+    ID_YES, ID_NO, ID_UP, ID_DOWN, ID_PREPARE, ID_LIST = 100, ID_KEY = 200, ID_PHRASE = 300
 };
 
 static const char ALPHABET[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -62,6 +63,7 @@ static struct {
     uint32_t now, frames;
     int moves;      /* the top screen shown has something that moves (MOTION frames a step) */
     int changed;
+    int wanted;         /* the focus a screen opened with, while its button cannot be chosen yet */
     int last_seconds;
     char note[4][40];       /* words made for the things of a step */
     char title[NAVAL_SAVES][20], detail[NAVAL_SAVES][28];
@@ -85,6 +87,25 @@ static uint32_t known_ships(void)
 }
 
 static int knows(int ship) { return ship >= 0 && (known_ships() >> ship & 1); }
+
+/* The pieces this captain may put on a ship. */
+static const NavalKnown *known_pieces(void)
+{
+    static NavalKnown known;
+    size_t i;
+
+    naval_known_common(&known);
+    for (i = 0; i < sizeof known.bits; i++) known.bits[i] |= m.reveal ? 0xFF : m.save >= 0 ? m.saves[m.save].pieces.bits[i] : 0;
+    return &known;
+}
+
+/* The ship, with what it was last prepared with. */
+static void take_ship(int ship)
+{
+    NavalFit fit;
+    naval_prepared(ship, known_pieces(), &fit);
+    naval_session_choose(ship, &fit);
+}
 
 /* The ships the dock offers: the known ones, or all when the host's rules allow them and this captain has asked to see
  * them. A ship not known stands as a shadow without a name. */
@@ -125,12 +146,13 @@ static void go(Screen screen, int focus)
     m.ui.focus = focus;
     m.ui.touched = -1;
     m.changed = 1;
+    m.wanted = focus;
 }
 
 static void begin_match(int practice)
 {
     naval_battle_prepare(practice);
-    naval_session_start(captain_name(), practice, m.skill, naval_battle_ship, port_naval_now());
+    naval_session_start(captain_name(), practice, m.skill, port_naval_now());
 }
 
 static int first_ship(void)
@@ -294,19 +316,22 @@ static void things(void)
         int ready = naval_session_am_ready();
         t = naval_ui_add(ui, ID_PREVIOUS, NAVAL_SQUARE, 6, 8, 38, 38, NULL), t->icon = "left", t->off = ready;
         t = naval_ui_add(ui, ID_NEXT, NAVAL_SQUARE, 276, 8, 38, 38, NULL), t->icon = "right", t->off = ready;
-        if (m.way == PRACTICE) naval_ui_add(ui, ID_SKILL, NAVAL_PLATE, 6, 158, 152, 36, skill_name())->off = ready;
+        t = naval_ui_add(ui, ID_PREPARE, NAVAL_PLATE, 6, 158, 122, 36, naval_word("Prepare")), t->icon = "load-small", t->off = ready;
+        t->note = naval_prepared_name(naval_session_my_ship());
+        if (m.way == PRACTICE) naval_ui_add(ui, ID_SKILL, NAVAL_PLATE, 130, 158, 104, 36, skill_name())->off = ready;
         else {
             NavalRules rules = naval_session_rules();
-            t = naval_ui_add(ui, ID_SHIPS, NAVAL_PLATE, 6, 158, 152, 36, naval_word(rules.all_ships ? "Every ship" : "Ships we met"));
+            t = naval_ui_add(ui, ID_SHIPS, NAVAL_PLATE, 130, 158, 104, 36, naval_word(rules.all_ships ? "Every ship" : "Ships we met"));
             t->off = ready || (!naval_session_is_host() && (!rules.all_ships || m.reveal));
         }
-        t = naval_ui_add(ui, ID_SAY, NAVAL_PLATE, 162, 158, 152, 36, naval_word("Say...")), t->icon = "sign-speak";
+        t = naval_ui_add(ui, ID_SAY, NAVAL_PLATE, 236, 158, 78, 36, naval_word("Say...")), t->icon = "sign-speak";
         t->off = m.way == PRACTICE;
         naval_ui_add(ui, ID_BACK, NAVAL_PLATE, 6, 198, 110, 38, naval_word("Leave"));
         t = naval_ui_add(ui, ID_READY, NAVAL_PLATE, 120, 198, 194, 38, naval_word(ready ? "Not yet..." : "Ready!"));
         t->off = !may_take(naval_session_my_ship());
         break;
     }
+    case PREPARE: break; /* naval_prepare.c's */
     case RESULT: {
         int broken = naval_session_stage() == NAVAL_STAGE_BROKEN;
         t = naval_ui_add(ui, ID_AGAIN, NAVAL_PLATE, 40, 24, 240, 46, naval_word("Once more")), t->off = broken;
@@ -343,7 +368,7 @@ static void change_ship(int step)
         ship = (ship + step + NAVAL_SHIPS) % NAVAL_SHIPS;
         if (may_take(ship)) break;
     }
-    naval_session_choose(ship);
+    take_ship(ship);
 }
 
 static void say(int phrase)
@@ -405,7 +430,7 @@ static NavalMenuNext chosen(int id)
         m.way = id - ID_LIST;
         if (m.way == PRACTICE) {
             begin_match(1);
-            naval_session_choose(first_ship());
+            take_ship(first_ship());
             go(DOCK, ID_READY);
         } else go(ROLE, ID_LIST);
         break;
@@ -462,6 +487,7 @@ static NavalMenuNext chosen(int id)
         else if (id == ID_NEXT) change_ship(1);
         else if (id == ID_READY) naval_session_ready(!naval_session_am_ready());
         else if (id == ID_SAY) m.panel = PHRASES, m.ui.focus = ID_PHRASE;
+        else if (id == ID_PREPARE) naval_prepare_open(naval_session_my_ship(), known_pieces()), go(PREPARE, ID_PREPARE);
         else if (id == ID_SKILL) naval_session_practice_skill(m.skill = m.skill % 3 + 1);
         else if (id == ID_SHIPS) {
             NavalRules rules = naval_session_rules();
@@ -469,13 +495,14 @@ static NavalMenuNext chosen(int id)
                 rules.all_ships = 0;
                 m.reveal = 0;
                 naval_session_set_rules(rules);
-                if (!may_take(naval_session_my_ship())) naval_session_choose(first_ship());
+                take_ship(may_take(naval_session_my_ship()) ? naval_session_my_ship() : first_ship()); /* the pieces shown go too */
             } else ask(ASK_REVEAL);
         } else if (id == ID_BACK) {
             if (m.way == PRACTICE) return leave_match();
             ask(ASK_LEAVE);
         }
         break;
+    case PREPARE: break;
     case RESULT:
         if (id == ID_AGAIN) naval_session_again();
         else if (id == ID_DOCK) naval_session_to_dock();
@@ -521,7 +548,7 @@ static NavalMenuNext goes_on(void)
         trouble(naval_session_trouble());
         return NAVAL_MENU_STAYS;
     }
-    if (stage == NAVAL_STAGE_DOCK && naval_session_my_ship() < 0) naval_session_choose(first_ship());
+    if (stage == NAVAL_STAGE_DOCK && naval_session_my_ship() < 0) take_ship(first_ship());
     if (stage == NAVAL_STAGE_DOCK && m.screen == RESULT) go(DOCK, ID_READY);
     if (stage >= NAVAL_STAGE_PLANNING && stage < NAVAL_STAGE_OVER) return NAVAL_MENU_SAILS;
     while ((heard = naval_session_heard()) >= 0) m.heard = heard, m.heard_at = m.now, m.ui.sound = NAVAL_SOUND_MOVE;
@@ -561,26 +588,52 @@ NavalMenuNext naval_menu_step(const NavalInput *in, uint32_t now_ms)
         snprintf(m.title[i], sizeof m.title[i], "%s", m.saves[i].captain);
         snprintf(m.detail[i], sizeof m.detail[i], "%s %d  %d:%02d", naval_word("Lv"), m.saves[i].level, m.saves[i].hours, m.saves[i].minutes);
     }
+    if (m.screen == PREPARE) {
+        int done = naval_prepare_step(in);
+        m.ui.sound = naval_prepare_sound();
+        if (naval_prepare_changed()) m.changed = 1;
+        if (done) { /* the same press is not the dock's too */
+            take_ship(naval_session_my_ship());
+            go(DOCK, ID_READY);
+            things();
+            m.changed = 1;
+        }
+        look_for_changes();
+        return NAVAL_MENU_STAYS;
+    }
     things();
+    if (in->pressed || in->down) m.wanted = 0;
+    if (m.wanted && m.panel == NO_PANEL) /* the dock opens before the captains have told each other their ships */
+        for (i = 0; i < m.ui.count; i++)
+            if (m.ui.item[i].id == m.wanted && !m.ui.item[i].off) {
+                if (m.ui.focus != m.wanted) m.ui.focus = m.wanted, m.changed = 1;
+                m.wanted = 0;
+            }
     /* The buttons' own ways, besides the focus. */
     if (m.panel == NO_PANEL && m.screen == DOCK && in->pressed & (NAVAL_KEY_L | NAVAL_KEY_R) && !naval_session_am_ready()) {
         change_ship(in->pressed & NAVAL_KEY_L ? -1 : 1);
         m.ui.sound = NAVAL_SOUND_MOVE;
         m.changed = 1;
+        things(); /* what is drawn next */
         return NAVAL_MENU_STAYS;
     }
     if (m.panel == NO_PANEL && m.screen == ENTERING && in->pressed & NAVAL_KEY_Y && m.code[0]) {
         m.ui.sound = NAVAL_SOUND_BACK;
-        return chosen(ID_ERASE);
+        next = chosen(ID_ERASE);
+        things();
+        look_for_changes();
+        return next;
     }
     if (m.screen == WHO && m.panel == NO_PANEL) { /* the list goes on past what is shown */
         int at = m.ui.focus - ID_LIST;
         if (in->pressed & NAVAL_KEY_DOWN && at == m.first + LIST_SHOWN - 1 && at < m.saves_count) {
             m.first++, m.ui.focus++, m.ui.sound = NAVAL_SOUND_MOVE, m.changed = 1;
+            things();
             return NAVAL_MENU_STAYS;
         }
         if (in->pressed & NAVAL_KEY_UP && at == m.first && m.first > 0) {
             m.first--, m.ui.focus--, m.ui.sound = NAVAL_SOUND_MOVE, m.changed = 1;
+            things();
             return NAVAL_MENU_STAYS;
         }
     }
@@ -662,16 +715,19 @@ static void draw_code(NavalCanvas *c, int y, const char *code, int sockets)
 
 static void top_who(NavalCanvas *c)
 {
-    int at = m.ui.focus - ID_LIST, i, x, y, n = 0;
+    int at = m.ui.focus - ID_LIST, i, x, y, n = 0, pieces = 0;
     uint32_t ships = guest_ships();
+    NavalKnown known;
     char line[64];
 
     naval_heading(c, 0, 14, naval_word("Who sails?"));
     if (at < 0 || at > m.saves_count) at = m.save < 0 ? m.saves_count : m.save;
     naval_card(c, 20, 54, 360, 58);
+    naval_known_common(&known);
     if (at < m.saves_count) {
         const NavalSave *s = &m.saves[at];
         ships |= s->ships;
+        known = s->pieces;
         naval_text(c, 34, 60, s->captain, NAVAL_INK, NAVAL_BIG);
         snprintf(line, sizeof line, "%s %d", naval_word("Lv"), s->level);
         naval_text(c, 366, 62, line, NAVAL_INK, NAVAL_RIGHT);
@@ -685,8 +741,9 @@ static void top_who(NavalCanvas *c)
     }
     for (i = 0; i < NAVAL_SHIPS; i++) n += ships >> i & 1;
     naval_card(c, 20, 118, 360, 108);
+    for (i = 1; i < NAVAL_PIECES; i++) pieces += naval_knows(&known, i);
     naval_text(c, 34, 124, naval_word("Ships to choose from"), NAVAL_INK, 0);
-    snprintf(line, sizeof line, "%d", n);
+    snprintf(line, sizeof line, "%d, %s %d %s", n, naval_word("and"), pieces, naval_word("things to put on them"));
     naval_text(c, 366, 124, line, NAVAL_INK, NAVAL_RIGHT);
     {   /* as large as they fit */
         int columns = 1, rows, shown = 0, w, h, k, best = 0;
@@ -856,7 +913,7 @@ static void top_dock(NavalCanvas *c)
     if (naval_session_away()) waiting(c, 88, 209, naval_word("The other captain is out of reach"));
     else if (meeting) waiting(c, 88, 209, naval_word("The captains greet each other"));
     else if (naval_session_am_ready() && !naval_session_they_ready() && m.way != PRACTICE) waiting(c, 88, 209, naval_word("Waiting for the other captain"));
-    else naval_text(c, 200, 209, naval_word("Fair duel: all ships weigh the same."), NAVAL_INK, NAVAL_CENTRE);
+    else naval_text(c, 200, 209, naval_word("Fair duel: every ship bears the same."), NAVAL_INK, NAVAL_CENTRE);
 }
 
 static void top_result(NavalCanvas *c)
@@ -926,6 +983,10 @@ void naval_menu_top(NavalCanvas *c)
     case JOINING: top_joining(c); break;
     case NEAR: top_near(c); break;
     case DOCK: top_dock(c); break;
+    case PREPARE:
+        naval_prepare_top(c);
+        if (m.heard >= 0) bubble(c, 392, 206, naval_phrase(m.heard), 1);
+        break;
     case RESULT: top_result(c); break;
     case TROUBLE:
         naval_heading(c, 0, 14, naval_word("No battle"));
@@ -946,8 +1007,7 @@ static void figure(NavalCanvas *c, int y, const char *name, int value, int least
 
 static void bottom_dock(NavalCanvas *c)
 {
-    static const char *const icons[] = {"order-cannon-small", "order-battery-small", "order-torpedo-small", "order-great-small"};
-    int ship = naval_session_my_ship(), i, y = 58;
+    int ship = naval_session_my_ship(), i, y = 56;
     NavalShip figures;
 
     naval_card(c, 48, 8, 224, 38);
@@ -955,26 +1015,32 @@ static void bottom_dock(NavalCanvas *c)
                (naval_text_width(ship_name(ship), NAVAL_BIG) < 212 ? NAVAL_BIG : 0) | NAVAL_CENTRE);
     naval_card(c, 6, 50, 308, 102);
     if (ship < 0) return;
-    naval_battle_ship(ship, 0, &figures);
-    figure(c, 58, "Hull", figures.hull, 10000, 26500, figures.hull);
-    figure(c, 76, "Armour", figures.defence, 20, 78, figures.defence);
-    figure(c, 94, "Dodge", figures.dodge, 0, 22, figures.dodge);
-    figure(c, 112, "Spirit", figures.spirit_most, 14, 30, figures.spirit_most);
-    naval_text(c, 16, 130, naval_word("a turn gives"), NAVAL_INK_SOFT, 0);
-    naval_number(c, 156, 130, figures.spirit_gain, NAVAL_INK_SOFT, NAVAL_RIGHT);
+    naval_fit_ship(ship, naval_session_my_fit(), &figures);
+    figure(c, 57, "Hull", figures.hull, 10000, 26500, figures.hull);
+    figure(c, 75, "Armour", figures.defence, 20, 100, figures.defence);
+    figure(c, 93, "Magic", figures.shield, 0, 100, figures.shield); /* the armour against it */
+    figure(c, 111, "Dodge", figures.dodge, 0, 34, figures.dodge);
+    figure(c, 129, "Spirit", figures.spirit_most, 14, 30, figures.spirit_most);
     naval_fill(c, 164, 58, 1, 86, 0x8A6C40, 255);
     for (i = 0; i < NAVAL_WEAPONS; i++) {
         const NavalWeapon *w = &figures.weapon[i];
+        const char *name = i < NAVAL_MOUNTS ? naval_piece_name(w->piece, ship) : naval_great_name(ship);
         if (w->kind == NAVAL_NO_WEAPON) continue;
-        naval_put(c, icons[w->kind], 170, y - 3);
-        naval_text(c, 192, y, naval_weapon_name(ship, i), NAVAL_INK, 0);
-        naval_number(c, 306, y, w->power, NAVAL_INK_SOFT, NAVAL_RIGHT);
-        y += 22;
+        naval_put(c, naval_weapon_icon(w->kind, 1), 168, y - 3);
+        naval_clip(c, 188, y, 101, 14);
+        naval_text(c, 188, y, name, NAVAL_INK, 0);
+        naval_clip_none(c);
+        naval_number(c, 308, y, w->power, NAVAL_INK_SOFT, NAVAL_RIGHT);
+        y += 19;
     }
 }
 
 void naval_menu_bottom(NavalCanvas *c)
 {
+    if (m.screen == PREPARE && m.panel == NO_PANEL) {
+        naval_prepare_bottom(c);
+        return;
+    }
     naval_clip_none(c);
     naval_put(c, "sheet-bottom", 0, 0);
     if (m.panel == PHRASES) naval_text(c, 160, 10, naval_word("What do you say?"), NAVAL_CREAM, NAVAL_CENTRE | NAVAL_SHADOW);

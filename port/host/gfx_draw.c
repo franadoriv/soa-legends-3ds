@@ -435,6 +435,7 @@ static float row24(const float m[4], const float at[3])
  * the console's 640, to see what the game draws at the sides that its own picture does not show. Models get the wider
  * view; flat draws keep their size in it, but those gfx_pica.c stretches (no picture, or a copy of the frame). */
 static float wide_view = 1.0f; /* this draw's: 0.8 squeezed */
+static float wide_shift;       /* and what an anchored widget moves by (gfx.h gfx_anchor) */
 static int wide_copy = -1;      /* this draw's: the coordinate that reads a copy of the squeezed frame, -1 none */
 static float wide_scale, wide_move; /* that coordinate's s: times this, plus this */
 static uint32_t wide_copied[4]; /* where the last copies of the frame went: Ninja's shadows make two in a round */
@@ -493,7 +494,7 @@ static void transform(const Raw *raw, GfxVertex *out)
         out->w = -view[2];
     }
 #ifndef __3DS__
-    out->x *= wide_view;
+    out->x = out->x * wide_view + wide_shift;
 #endif
 
     for (i = 0; i < 2; i++) {
@@ -1036,7 +1037,7 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
     int kind, mesh = count > 8; /* a mesh: only its extent across is found (see GfxSpan) */
     Raw raw;
 
-    if (out) out->kind = 0, out->mesh = 0, out->rect = 0, out->beyond = 0;
+    if (out) out->kind = 0, out->mesh = 0, out->rect = 0, out->beyond = 0, out->glow = 0;
     if (!(p[6] & 1) || count < 3 || count > SPAN_MESH_MOST || primitive > 4 || layout->pos != DIRECT) return 0;
     if (layout->nrm > DIRECT || layout->col[0] > DIRECT || layout->col[1] > DIRECT) return 0;
     for (i = 0; i < 8; i++) {
@@ -1067,7 +1068,12 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
             for (k = 0; k < generators; k++) memcpy(st[i][k], v.tex[k], sizeof st[i][k]);
         }
     }
-    if (low > 1.0f || high < 639.0f) return 0;
+    if (low > 1.0f || high < 639.0f) {
+        /* blended, not subtracted, all of what is there kept (its factor one), with a picture */
+        if (out && generators && (gfx.bp[0x41] & 0x8E3) == 0x21)
+            out->glow = (low < -1.0f && high > 1.0f) || (high > 641.0f && low < 639.0f);
+        return 0;
+    }
     kind = 1;
 #ifdef __3DS__
     if (low <= 320.0f - gfx_pica_span_reach + 1.0f && high >= 320.0f + gfx_pica_span_reach - 1.0f) kind = 2;
@@ -1702,6 +1708,7 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
                 }
             }
             wide_view = stretched ? 1.0f : 0.8f;
+            wide_shift = !stretched && (gfx.xf_register[0x26] & 1) ? (float)gfx_anchor * 0.01f * port_nm_cull_wide / 320.0f * 0.8f : 0.0f;
             wide_copy = coord;
             if (coord >= 0) { /* s about the draw's middle column when stretched, then into the squeezed copy */
                 float k = stretched ? 1.25f : 1.0f, copy_middle = 320.0f / texels;

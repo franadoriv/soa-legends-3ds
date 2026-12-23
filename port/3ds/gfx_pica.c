@@ -274,6 +274,7 @@ static int span_units;              /* the span changed: the units' coordinates 
 static int span_extend;             /* find_units: the draw shows more of its pictures at their scale (see above) */
 static int span_edges;              /* gfx_gl_span: the draw's pictures are plain at the console's edges (see below) */
 static int span_whole;              /* gfx_gl_span: such a draw goes on past the console's width: drawn whole */
+static int span_glow;               /* gfx_gl_span: a flash over the console's edge (GfxSpan.glow): drawn whole */
 /* The log names the first few pictures each rule above takes (a texture once, sixteen in all). */
 static void span_note(const char *what, uint32_t address)
 {
@@ -782,6 +783,7 @@ int gfx_gl_span(const GfxSpan *given)
     if (edges != span_edges) span_edges = edges, gfx.state_changed = 1;
     if ((edges && s->beyond) != span_whole) span_whole = edges && s->beyond, gfx.state_changed = 1;
     if (span_whole) span_note("a draw past the console's width drawn whole, its pictures plain at its edges: draw", 0);
+    if ((given->glow && gfx_pica_span_more()) != span_glow) span_glow = !span_glow, gfx.state_changed = 1;
     if (s->kind == span_draw &&
         (!s->kind || (s->square == span.square && s->mesh == span.mesh &&
                       !memcmp(s->s_middle, span.s_middle, sizeof span.s_middle))))
@@ -3069,7 +3071,7 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
     set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]),
                    gfx_float(viewport[3]) - (float)state->offset_x + shift, gfx_float(viewport[4]) - (float)state->offset_y,
                    gfx_float(viewport[2]), gfx_float(viewport[5]), stretch);
-    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !span_whole &&
+    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !span_whole && !span_glow &&
                         !anchored && !sides_on
                     ? FRAME_LEFT
                     : picture_side);

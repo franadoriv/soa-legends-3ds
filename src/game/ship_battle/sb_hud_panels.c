@@ -20,6 +20,20 @@ extern void sbHudMenuUpdateNextSlotColors(void);
 extern void sbHudMenuUpdateSlotColors(void);
 extern void menuDrawNumber(sbHudNumberParams *number, s32 spacing);
 
+#ifdef PORT_GUEST
+/* The port: the rows with what each ship does go to the edges of the wider picture (port/host/gfx_fifo.c), as far from
+ * them as the ships' panels, and a row's number, which the console draws over the end of its text, beside it: the
+ * captain's to the right of the text, the rival's to its left. */
+extern void port_hud_anchor(s32 percent);
+extern s32 port_hud_shift(s32 percent);
+enum { ROW_LEFT = -91, ROW_RIGHT = 100, NUMBER_LEFT = -12, NUMBER_RIGHT = -136, ROOM = 80 };
+#define ROW_ANCHOR(row) ((row) < 4 ? ROW_LEFT : ROW_RIGHT)
+#define NUMBER_BESIDE (port_hud_shift(100) >= ROOM)
+#define NUMBER_MOVED(row) (NUMBER_BESIDE ? (row) < 4 ? NUMBER_LEFT : NUMBER_RIGHT : 0)
+#else
+#define NUMBER_MOVED(row) 0
+#endif
+
 sbHudPanelTask *sbHudMessageTasks[2];
 sbHudPanelTask *sbHudResultsTasks[2];
 
@@ -137,6 +151,9 @@ void sbHudResultsTask(UnkTask *task)
         if (ROWS->hidden == 0) {
             for (rowIndex = 0; rowIndex < 8; rowIndex++) {
                 if (ROWS->hiddenRows[rowIndex] == 0) {
+#ifdef PORT_GUEST
+                    port_hud_anchor(ROW_ANCHOR(rowIndex));
+#endif
                     sbHudResultsDrawRowBackground((s8)rowIndex);
                     if (ROWS->rowText[rowIndex] != 0) {
                         if (rowIndex >= 0 && rowIndex < 4) {
@@ -151,9 +168,15 @@ void sbHudResultsTask(UnkTask *task)
                         textQueueString(x, y, ROWS->rowText[rowIndex]);
                         textSetPriority(textDepth);
                     }
+#ifdef PORT_GUEST
+                    if (NUMBER_BESIDE) port_hud_anchor(0);
+#endif
                     if (ROWS->indicatorModes[rowIndex] != -1) {
                         sbHudResultsDrawRowIndicator((s8)rowIndex);
                     }
+#ifdef PORT_GUEST
+                    port_hud_anchor(0);
+#endif
                 }
             }
         }
@@ -186,7 +209,7 @@ void sbHudResultsDrawRowIndicator(s8 row)
     }
     image = spriteImageArchiveGetImage(lbl_80346EFC, 0x24);
     draw.image = (s32)image;
-    image->x = (f32)x;
+    image->x = (f32)(x + NUMBER_MOVED(row));
     image->y = (f32)y;
     draw.depth = -1.098f;
     draw.angle = 1.0f;
@@ -219,7 +242,7 @@ void sbHudResultsDrawRowIndicator(s8 row)
             y = 423 - (row - 4) * 32;
         }
         image = (sbHudSpriteView *)draw.image;
-        image->x = (f32)x;
+        image->x = (f32)(x + NUMBER_MOVED(row));
         image->y = (f32)y;
         draw.depth = -1.097f;
         draw.angle = 1.0f;
@@ -246,7 +269,7 @@ void sbHudResultsDrawRowIndicator(s8 row)
             x = 580;
             y = 423 - (row - 4) * 32;
         }
-        number.x = x + numberWidth;
+        number.x = x + numberWidth + NUMBER_MOVED(row);
         number.y = y;
         number.value = ROWS->indicatorValues[row];
         number.depth = -1.097f;

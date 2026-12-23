@@ -216,6 +216,9 @@ typedef struct GfxSpan {
     /* A mesh: more than 8 vertices (a layer of haze made of a grid of triangles); only kind is known of it, not square
      * or rect. */
     int mesh;
+    /* Not across the console's width (kind 0), but over one of its edges, and it only adds light to what is there: a flash,
+     * whose light goes on in the wider picture. What the menus park at the edges is not such. */
+    int glow;
 } GfxSpan;
 
 #ifdef __3DS__

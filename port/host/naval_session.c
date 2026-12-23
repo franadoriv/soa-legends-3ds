@@ -5,7 +5,7 @@
 #include "naval_link.h"
 #include "naval_session.h"
 
-#define PROTOCOL 1
+#define PROTOCOL 2
 
 enum { HELLO = 1, ROOM, SHIP, START, SEED_HASH, SEED, ORDERS_HASH, ORDERS, STATE, PHRASE, AGAIN, SURRENDER, DOCK };
 
@@ -17,7 +17,6 @@ typedef struct Promise { /* what the other captain promised, and what kept it */
 typedef struct Session {
     NavalStage stage;
     NavalTrouble trouble;
-    NavalShipMaker maker;
     int practice, skill, host;
     uint32_t now, since, luck;
     char name[NAVAL_NAME], their_name[NAVAL_NAME];
@@ -25,6 +24,9 @@ typedef struct Session {
     NavalRules rules;
     uint8_t edition; /* of the rules: a "ready" said to an earlier one does not count */
     int ship[2], ready[2]; /* mine, theirs */
+    NavalFit fit[2], chosen[NAVAL_SHIPS]; /* what this captain last put on each ship: the host may start with one already changed for another */
+    int rival_fitted; /* practice: fit[1] was given */
+    uint32_t offered; /* bit i: chosen[i] is there */
     Promise mine, theirs;
     uint8_t seed[NAVAL_SEED];
     NavalOrders draft, orders[2]; /* mine, theirs */
@@ -45,6 +47,7 @@ static Session s;
 int naval_random(void *out, unsigned size); /* naval_random.c */
 
 uint32_t naval_session_test_seed;
+int (*naval_session_test_rival)(NavalOrders *orders);
 
 static void fresh_bytes(uint8_t *out, unsigned size)
 {
@@ -92,18 +95,17 @@ static void send_ship(void)
 
 static void send_rules(void)
 {
-    uint8_t body[3] = {s.rules.free, s.rules.all_ships, s.edition};
+    uint8_t body[2] = {s.rules.all_ships, s.edition};
     send(ROOM, body, sizeof body);
 }
 
-void naval_session_start(const char *name, int practice, int skill, NavalShipMaker maker, uint32_t now_ms)
+void naval_session_start(const char *name, int practice, int skill, uint32_t now_ms)
 {
     unsigned i;
 
     memset(&s, 0, sizeof s);
     s.now = s.since = now_ms;
     s.luck = now_ms * 2654435761u | 1;
-    s.maker = maker;
     s.practice = practice, s.skill = skill;
     s.host = practice || naval_link_is_host();
     s.ship[0] = s.ship[1] = -1;
@@ -121,14 +123,27 @@ static void to_dock(void)
     memset(&s.mine, 0, sizeof s.mine), memset(&s.theirs, 0, sizeof s.theirs);
 }
 
-/* -- the seed, made by both ----------------------------------------------------------------------------- */
+/* -- the seed, made by both, and what is on both ships ---------------------------------------------------- */
+
+/* A captain's half of the seed and the ship's fit, promised together and opened together: neither chooses a gun knowing
+ * the other's. */
+#define OPENING (16 + NAVAL_FIT_PLACES)
+
+static void opening_text(uint8_t text[OPENING])
+{
+    memcpy(text, s.mine.secret, 16);
+    memcpy(text + 16, s.fit[0].place, NAVAL_FIT_PLACES);
+}
 
 static void cast(void)
 {
+    uint8_t text[OPENING];
+
     s.stage = NAVAL_STAGE_CASTING;
     memset(&s.mine, 0, sizeof s.mine), memset(&s.theirs, 0, sizeof s.theirs);
     fresh_bytes(s.mine.secret, sizeof s.mine.secret);
-    naval_sha256(s.mine.secret, sizeof s.mine.secret, s.mine.hash);
+    opening_text(text);
+    naval_sha256(text, sizeof text, s.mine.hash);
     send(SEED_HASH, s.mine.hash, 32);
     s.mine.sent_hash = 1;
 }
@@ -151,8 +166,8 @@ static void begin_match(void)
     memcpy(both + 16 * (me ^ 1), s.theirs.secret, 16);
     naval_sha256(both, sizeof both, digest);
     memcpy(s.seed, digest, NAVAL_SEED);
-    s.maker(s.ship[0], s.rules.free, &ship[me]);
-    s.maker(s.ship[1], s.rules.free, &ship[me ^ 1]);
+    naval_fit_ship(s.ship[0], &s.fit[0], &ship[me]);
+    naval_fit_ship(s.ship[1], &s.fit[1], &ship[me ^ 1]);
     naval_match_start(&s.match, s.seed, &ship[0], &ship[1]);
     s.again[0] = s.again[1] = 0;
     s.state_turn = s.their_state_turn = 0;
@@ -163,7 +178,7 @@ static void begin_match(void)
  * has said it too late. */
 static void host_starts(void)
 {
-    uint8_t body[4] = {(uint8_t)s.ship[0], (uint8_t)s.ship[1], s.rules.free, s.rules.all_ships};
+    uint8_t body[3] = {(uint8_t)s.ship[0], (uint8_t)s.ship[1], s.rules.all_ships};
 
     if (!s.host || s.stage != NAVAL_STAGE_DOCK || !s.ready[0] || !s.ready[1] || s.ship[1] < 0) return;
     send(START, body, sizeof body);
@@ -172,8 +187,10 @@ static void host_starts(void)
 
 static void open_seed(void)
 {
+    uint8_t text[OPENING];
+
     if (s.stage != NAVAL_STAGE_CASTING) return;
-    if (s.theirs.have_hash && !s.mine.sent_open) send(SEED, s.mine.secret, 16), s.mine.sent_open = 1;
+    if (s.theirs.have_hash && !s.mine.sent_open) opening_text(text), send(SEED, text, sizeof text), s.mine.sent_open = 1;
     if (s.mine.sent_open && s.theirs.have_open) begin_match();
 }
 
@@ -184,7 +201,7 @@ static void orders_text(const NavalOrders *orders, const uint8_t secret[16], int
     int i;
 
     for (i = 0; i < NAVAL_PHASES; i++) {
-        text[3 * i] = orders->phase[i].kind, text[3 * i + 1] = orders->phase[i].weapon, text[3 * i + 2] = orders->phase[i].phase;
+        text[3 * i] = orders->phase[i].kind, text[3 * i + 1] = orders->phase[i].what, text[3 * i + 2] = orders->phase[i].phase;
     }
     memcpy(text + 3 * NAVAL_PHASES, secret, 16);
     text[3 * NAVAL_PHASES + 16] = (uint8_t)turn; /* the promise of one turn is worth nothing in another */
@@ -234,9 +251,12 @@ void naval_session_practice_skill(int skill)
     s.skill = skill;
 }
 
-void naval_session_practice_rival(int ship)
+void naval_session_practice_rival(int ship, const NavalFit *fit)
 {
-    if (s.practice && s.stage == NAVAL_STAGE_DOCK && ship >= 0 && ship < NAVAL_SHIPS) s.ship[1] = ship;
+    if (!s.practice || s.stage != NAVAL_STAGE_DOCK || ship < 0 || ship >= NAVAL_SHIPS) return;
+    s.ship[1] = ship;
+    s.rival_fitted = fit != NULL;
+    if (fit) s.fit[1] = *fit;
 }
 
 void naval_session_order(const NavalOrders *orders)
@@ -254,7 +274,8 @@ void naval_session_order(const NavalOrders *orders)
     s.stage = NAVAL_STAGE_SEALED;
     s.since = s.now;
     if (s.practice) {
-        naval_plan(&s.match, naval_session_side() ^ 1, s.skill, &s.luck, &s.orders[1]);
+        if (!naval_session_test_rival || !naval_session_test_rival(&s.orders[1]))
+            naval_plan(&s.match, naval_session_side() ^ 1, s.skill, &s.luck, &s.orders[1]);
         s.theirs.have_hash = s.theirs.have_open = 1;
     }
     open_orders();
@@ -300,8 +321,8 @@ static void take(const uint8_t *message, unsigned size)
         s.greeted = 1;
         break;
     case ROOM:
-        if (length != 3 || s.host || s.stage == NAVAL_STAGE_CASTING) break;
-        s.rules.free = body[0] != 0, s.rules.all_ships = body[1] != 0, s.edition = body[2];
+        if (length != 2 || s.host || s.stage == NAVAL_STAGE_CASTING) break;
+        s.rules.all_ships = body[0] != 0, s.edition = body[1];
         s.ready[0] = s.ready[1] = 0;
         break;
     case SHIP:
@@ -311,12 +332,13 @@ static void take(const uint8_t *message, unsigned size)
         host_starts();
         break;
     case START:
-        if (length != 4 || s.host || body[0] >= NAVAL_SHIPS || body[1] >= NAVAL_SHIPS || s.stage != NAVAL_STAGE_DOCK) {
+        if (length != 3 || s.host || body[0] >= NAVAL_SHIPS || body[1] >= NAVAL_SHIPS || !(s.offered >> body[1] & 1) || s.stage != NAVAL_STAGE_DOCK) {
             broken(NAVAL_TROUBLE_CHEAT);
             return;
         }
         s.ship[1] = body[0], s.ship[0] = body[1];
-        s.rules.free = body[2] != 0, s.rules.all_ships = body[3] != 0;
+        s.fit[0] = s.chosen[s.ship[0]];
+        s.rules.all_ships = body[2] != 0;
         cast();
         break;
     case SEED_HASH:
@@ -327,10 +349,11 @@ static void take(const uint8_t *message, unsigned size)
         break;
     case SEED:
         if (s.stage != NAVAL_STAGE_CASTING) break;
-        if (length != 16 || !s.theirs.have_hash || s.theirs.have_open) { broken(NAVAL_TROUBLE_CHEAT); return; }
+        if (length != OPENING || !s.theirs.have_hash || s.theirs.have_open) { broken(NAVAL_TROUBLE_CHEAT); return; }
         memcpy(s.theirs.secret, body, 16);
-        naval_sha256(body, 16, digest);
-        if (memcmp(digest, s.theirs.hash, 32)) { broken(NAVAL_TROUBLE_CHEAT); return; }
+        memcpy(s.fit[1].place, body + 16, NAVAL_FIT_PLACES);
+        naval_sha256(body, OPENING, digest);
+        if (memcmp(digest, s.theirs.hash, 32) || !naval_fit_right(s.ship[1], &s.fit[1])) { broken(NAVAL_TROUBLE_CHEAT); return; }
         s.theirs.have_open = 1;
         open_seed();
         break;
@@ -422,6 +445,7 @@ void naval_session_poll(uint32_t now_ms)
     case NAVAL_STAGE_CASTING:
         if (!s.practice) break;
         fresh_bytes(s.theirs.secret, sizeof s.theirs.secret);
+        if (!s.rival_fitted) naval_harbour_fit(s.ship[1], s.theirs.secret[0] % NAVAL_FITS, &s.fit[1]);
         begin_match();
         break;
     case NAVAL_STAGE_PLANNING:
@@ -450,6 +474,8 @@ int naval_session_my_ship(void) { return s.ship[0]; }
 int naval_session_their_ship(void) { return s.ship[1]; }
 int naval_session_am_ready(void) { return s.ready[0]; }
 int naval_session_they_ready(void) { return s.ready[1]; }
+const NavalFit *naval_session_my_fit(void) { return &s.fit[0]; }
+const NavalFit *naval_session_their_fit(void) { return &s.fit[1]; }
 NavalRules naval_session_rules(void) { return s.rules; }
 const NavalMatch *naval_session_match(void) { return &s.match; }
 const NavalMatch *naval_session_before(void) { return &s.before; }
@@ -463,9 +489,12 @@ uint32_t naval_session_left_ms(void)
     return s.stage != NAVAL_STAGE_PLANNING || gone >= NAVAL_PLAN_MS ? 0 : NAVAL_PLAN_MS - gone;
 }
 
-void naval_session_choose(int ship)
+void naval_session_choose(int ship, const NavalFit *fit)
 {
     if (s.stage != NAVAL_STAGE_DOCK || ship < 0 || ship >= NAVAL_SHIPS) return;
+    s.fit[0] = *fit;
+    if (!naval_fit_right(ship, &s.fit[0])) naval_fit_mend(ship, &s.fit[0]);
+    s.chosen[ship] = s.fit[0], s.offered |= 1u << ship;
     if (ship == s.ship[0] && !s.ready[0]) return;
     s.ship[0] = ship, s.ready[0] = 0;
     send_ship();

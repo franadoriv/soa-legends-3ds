@@ -9,12 +9,13 @@
 #include "naval_battle.h"
 #include "naval_menu.h"
 #include "naval_session.h"
-#include "naval_ships.h"
+#include "naval_words.h"
 #include "port_host.h"
 
 #define PAD_STATE 0x80311A60u /* lbl_80311A60[0]: where the first controller's state is */
 
-static char ship_names[NAVAL_SHIPS][17], weapon_names[NAVAL_SHIPS][NAVAL_WEAPONS][17];
+#define NAME_ROOM 24
+static char ship_names[NAVAL_SHIPS][NAME_ROOM], great_names[NAVAL_SHIPS][NAME_ROOM], piece_names[NAVAL_PIECES][2][NAME_ROOM];
 static struct {
     int menu;      /* its screens are shown */
     int table;     /* the captain's table is */
@@ -37,23 +38,37 @@ int port_naval_class(int ship, int what)
     return ship >= 0 && ship < NAVAL_SHIPS && what == NAVAL_ASK_DEFINITION ? naval_classes[ship].definition : 0;
 }
 
-int port_naval_class_slot(int ship, int weapon)
+int port_naval_class_slot(int ship)
 {
-    const NavalWeapon *w = ship >= 0 && ship < NAVAL_SHIPS && weapon >= 0 && weapon < NAVAL_WEAPONS ? &naval_classes[ship].fair.weapon[weapon] : NULL;
-    return w && w->kind != NAVAL_NO_WEAPON ? w->slot : -1;
+    const NavalGun *great = ship >= 0 && ship < NAVAL_SHIPS ? &naval_classes[ship].gun[NAVAL_GREAT] : NULL;
+    return great && great->power ? great->slot : -1;
 }
 
-void port_naval_name(int ship, int weapon, const char *name)
+int port_naval_piece(int piece, int what)
 {
-    if (ship < 0 || ship >= NAVAL_SHIPS || weapon >= NAVAL_WEAPONS) return;
-    snprintf(weapon < 0 ? ship_names[ship] : weapon_names[ship][weapon], 17, "%.16s", name);
+    const NavalPiece *p = &naval_pieces[piece > 0 && piece < NAVAL_PIECES ? piece : 0];
+
+    if (piece < 0 || piece >= NAVAL_PIECES) return -1; /* past the last */
+    return what == NAVAL_ASK_SORT ? p->sort : what == NAVAL_ASK_SMALL ? p->small : what == NAVAL_ASK_GREAT ? p->great : 0;
+}
+
+void port_naval_name(int ship, int great, const char *name)
+{
+    if (ship >= 0 && ship < NAVAL_SHIPS) snprintf(great ? great_names[ship] : ship_names[ship], NAME_ROOM, "%s", name);
+}
+
+void port_naval_piece_name(int piece, int great, const char *name)
+{
+    if (piece > 0 && piece < NAVAL_PIECES) snprintf(piece_names[piece][great != 0], NAME_ROOM, "%s", name);
 }
 
 const char *naval_ship_name(int ship) { return ship >= 0 && ship < NAVAL_SHIPS ? ship_names[ship] : ""; }
+const char *naval_great_name(int ship) { return ship >= 0 && ship < NAVAL_SHIPS ? great_names[ship] : ""; }
 
-const char *naval_weapon_name(int ship, int weapon)
+const char *naval_piece_name(int piece, int ship)
 {
-    return ship >= 0 && ship < NAVAL_SHIPS && weapon >= 0 && weapon < NAVAL_WEAPONS ? weapon_names[ship][weapon] : "";
+    int great = ship >= 0 && ship < NAVAL_SHIPS && naval_classes[ship].great;
+    return piece > 0 && piece < NAVAL_PIECES ? piece_names[piece][great] : "";
 }
 
 /* -- what the captain does ------------------------------------------------------------------------------ */
@@ -168,15 +183,29 @@ int port_naval_plates(void)
     return down;
 }
 
+/* The pair of a ship's lasting states shown now, of all it has: -1 none there. */
+static void states_shown(int side, int shown[2])
+{
+    const uint8_t *state = naval_session_match()->side[side].state;
+    int has[NAVAL_STATES], count = 0, i, first;
+
+    for (i = 0; i < NAVAL_STATES; i++) if (state[i]) has[count++] = i;
+    first = count > 2 ? (int)(port_frame / 128 % ((unsigned)(count + 1) / 2)) * 2 : 0;
+    for (i = 0; i < 2; i++) shown[i] = first + i < count ? has[first + i] : -1;
+}
+
 static void plate(NavalCanvas *c, int x, int side, const char *name, int sealed)
 {
     const NavalMatch *match = naval_session_match();
-    int hull = match->side[side].hull, most = match->side[side].ship.hull;
+    int hull = match->side[side].hull, most = match->side[side].ship.hull, shown[2], i;
 
     naval_put(c, "nameplate", x, 0);
     naval_text(c, x + 19, 9, name, side == naval_session_side() ? 0x9CF0A0 : 0xFFA088, 0);
     if (sealed) naval_put(c, "sign-check", x + NAVAL_PLATE_WIDTH - 40, 5);
-    naval_bar(c, x + 10, 25, 92, 9, hull, most, hull * 4 > most ? 0x38C040 : 0xE04020);
+    states_shown(side, shown);
+    naval_bar(c, x + 10, 25, shown[0] < 0 ? 92 : shown[1] < 0 ? 76 : 60, 9, hull, most, hull * 4 > most ? 0x38C040 : 0xE04020);
+    for (i = 0; i < 2; i++)
+        if (shown[i] >= 0) naval_put(c, naval_state_icon(shown[i]), x + (shown[1] < 0 ? 89 : 73) + i * 16, 23);
     naval_number(c, x + NAVAL_PLATE_WIDTH - 10, 24, hull, NAVAL_CREAM, NAVAL_RIGHT);
 }
 
@@ -185,13 +214,15 @@ int port_naval_plates_picture(uint8_t *texture)
     static uint32_t drawn;
     const NavalMatch *match = naval_session_match();
     int me = naval_session_side(), mine = naval_session_stage() == NAVAL_STAGE_SEALED, theirs = naval_session_they_sealed();
-    uint32_t now[4], sum = 2166136261u;
+    uint32_t now[6], sum = 2166136261u;
     NavalCanvas c;
-    int i;
+    int i, shown[2];
 
     now[0] = (uint32_t)match->side[0].hull, now[1] = (uint32_t)match->side[1].hull, now[2] = (uint32_t)(mine + theirs * 2 + 4);
     now[3] = (uint32_t)(naval_session_my_ship() * 64 + naval_session_their_ship());
-    for (i = 0; i < 4; i++) sum = (sum ^ now[i]) * 16777619u;
+    states_shown(me, shown), now[4] = (uint32_t)(shown[0] + 1) * 16 + shown[1] + 1;
+    states_shown(me ^ 1, shown), now[5] = (uint32_t)(shown[0] + 1) * 16 + shown[1] + 1;
+    for (i = 0; i < 6; i++) sum = (sum ^ now[i]) * 16777619u;
     if (!texture) drawn = 0; /* the picture is lost */
     if (!texture || sum == drawn || naval_session_stage() > NAVAL_STAGE_SEALED) return 0; /* a turn's end is seen first */
     drawn = sum;

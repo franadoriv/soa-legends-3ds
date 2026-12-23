@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "naval_gear.h"
+
 #define NAVAL_SAVES 7 /* the most the game keeps on a card */
 
 typedef struct NavalSave {
@@ -14,6 +16,7 @@ typedef struct NavalSave {
     int level;
     int hours, minutes; /* as the game's own list shows them: 9999:59 at most */
     uint32_t ships;     /* bit i: the ship naval_classes[i] has been met */
+    NavalKnown pieces;  /* what the captain has had for a ship, has learned or has been joined by */
 } NavalSave;
 
 /* The sound saved games of the card, the newest first; those without a date last, by their number. Gives how many it
@@ -25,5 +28,10 @@ int naval_saves_read(NavalSave *out, int most);
 
 /* The ships met by a captain whose story stands there. */
 uint32_t naval_ships_from_flags(const uint8_t *flags, const uint8_t *variables);
+
+#define NAVAL_STATE_BYTES 0x16A0 /* the game's state as a save holds it, big-endian */
+
+/* The pieces known to a captain whose game stands there. */
+void naval_pieces_from_state(const uint8_t *state, const uint8_t *flags, NavalKnown *known);
 
 #endif

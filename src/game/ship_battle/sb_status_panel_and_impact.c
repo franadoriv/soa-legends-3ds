@@ -16,6 +16,10 @@ extern void texLoadTexList(void *resource);
 extern void texListRelease(void *resource, s32 mode);
 extern sbStatusIconMldResource *mldLoadFile(const char *path);
 extern void hudDrawStatusPanel(sbStatusPanelWork *work, void *resource, s16 mode);
+#ifdef PORT_GUEST
+extern void port_hud_anchor(s32 percent);
+s32 sbStatusPanelAnchor(const void *panel);
+#endif
 extern void drawStateInitDefault(sbStatusPanelDrawState *state);
 extern s32 drawStatePush(sbStatusPanelDrawState *state);
 extern void drawStatePop(s32 state);
@@ -221,6 +225,20 @@ void sbStatusPanelCreate(sbStatusPanelCreateParams *init)
     work->icons[8].panelIndex = init->panelIndex;
 }
 
+#ifdef PORT_GUEST
+/* Where a ship's panel goes in the wider picture (port/host/gfx_fifo.c port_hud_anchor), at the edge on its side; 0 for
+ * what is not one of these panels: the battles on foot share what draws on them. */
+s32 sbStatusPanelAnchor(const void *panel)
+{
+    s32 i;
+
+    for (i = 0; i < 8; i++) {
+        if (SLOT(i) != 0 && SLOT(i) == panel) return i == 0 ? -100 : 100;
+    }
+    return 0;
+}
+#endif
+
 void sbStatusPanelUpdate(UnkTask *task)
 {
     sbStatusPanelWork *work = task->unk24;
@@ -240,8 +258,14 @@ void sbStatusPanelUpdate(UnkTask *task)
         if (enabled != 0) {
             work->drawTextures = work->portraitTextures;
             work->drawTextureIndex = work->portraitTextureIndex;
+#ifdef PORT_GUEST
+            port_hud_anchor(sbStatusPanelAnchor(work));
+#endif
             hudDrawStatusPanel(work, sbStatusPanelActiveTextures, work->mode);
             sbStatusPanelDrawPortrait(work);
+#ifdef PORT_GUEST
+            port_hud_anchor(0);
+#endif
         }
     }
 }

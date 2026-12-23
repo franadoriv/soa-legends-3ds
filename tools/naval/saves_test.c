@@ -283,6 +283,49 @@ static void case_ships(void)
     CHECK(read_all(saves) == 3 && saves[0].ships == 0x119);
 }
 
+static int known_of(const NavalKnown *known, int sort, int number)
+{
+    int i;
+    for (i = 1; i < NAVAL_PIECES; i++)
+        if (naval_pieces[i].sort == sort && (naval_pieces[i].small == number || naval_pieces[i].great == number)) return naval_knows(known, i);
+    return -1;
+}
+
+/* What a captain has had: each kind of thing from its own place in the state, and those before it in its line. */
+static void case_pieces(void)
+{
+    static uint8_t state[NAVAL_STATE_BYTES], flags[NAVAL_FLAG_BYTES];
+    NavalKnown known, common;
+    int i, count = 0;
+
+    naval_known_common(&common);
+    for (i = 0; i < 8; i++) state[0x328 + i] = 0xFF;
+    naval_pieces_from_state(state, flags, &known);
+    CHECK(!memcmp(&known, &common, sizeof known));
+    for (i = 0; i < NAVAL_PIECES; i++) count += naval_knows(&common, i);
+    CHECK(count > 30 && count < 70);
+    CHECK(!known_of(&known, NAVAL_GUN_PIECE, 403) && !known_of(&known, NAVAL_GUN_PIECE, 404) && !known_of(&known, NAVAL_GUN_PIECE, 435));
+    put16(state + 0x354 + 430 * 4, 408), state[0x354 + 430 * 4 + 2] = 1; /* in the hold: the large ship's fourth gun */
+    put16(state + 0x354 + 431 * 4, 435), state[0x354 + 431 * 4 + 2] = 0; /* none left of it */
+    put16(state + 0xC74 + 400 * 4, 493), state[0xC74 + 400 * 4 + 2] = 2; /* the other half's */
+    put16(state + 0x1580 + 4, 413);                                      /* mounted */
+    put16(state + 0x158A, 452);
+    state[2 * 0x5C + 0x2C + 1] = 1 << (9 - 8), state[5 * 0x5C + 0x2C + 4] = 1 << (35 - 32); /* learned: 9 by the third, 35 by the sixth */
+    state[4 * 0x5C + 0x2C] = 1 << 5, state[0x328 + 3] = 2, state[0x328 + 4] = 5; /* the third and the sixth have joined, the fifth not */
+    set_flag(flags, 0x40F + 21);
+    naval_pieces_from_state(state, flags, &known);
+    CHECK(known_of(&known, NAVAL_GUN_PIECE, 403) == 1 && known_of(&known, NAVAL_GUN_PIECE, 402) == 1);
+    CHECK(!known_of(&known, NAVAL_GUN_PIECE, 404) && !known_of(&known, NAVAL_GUN_PIECE, 435) && !known_of(&known, NAVAL_GUN_PIECE, 423));
+    CHECK(known_of(&known, NAVAL_ITEM, 493) == 1 && known_of(&known, NAVAL_ITEM, 491) == 1 && !known_of(&known, NAVAL_ITEM, 495));
+    CHECK(known_of(&known, NAVAL_GUN_PIECE, 413) == 1 && known_of(&known, NAVAL_ENGINE, 452) == 1 && !known_of(&known, NAVAL_ENGINE, 453));
+    CHECK(known_of(&known, NAVAL_SPELL, 9) == 1 && known_of(&known, NAVAL_SPELL, 7) == 1 && known_of(&known, NAVAL_SPELL, 34) == 1 && !known_of(&known, NAVAL_SPELL, 5) && !known_of(&known, NAVAL_SPELL, 22));
+    CHECK(known_of(&known, NAVAL_MATE, 21) == 1 && !known_of(&known, NAVAL_MATE, 20));
+    CHECK(known_of(&known, NAVAL_OFFICER_PIECE, 5) == 1 && !known_of(&known, NAVAL_OFFICER_PIECE, 4));
+    set_flag(flags, 0x104);
+    naval_pieces_from_state(state, flags, &known);
+    CHECK(known_of(&known, NAVAL_OFFICER_PIECE, 4) == 1 && known_of(&known, NAVAL_SPELL, 5) == 1);
+}
+
 static void case_copies(void)
 {
     NavalSave saves[NAVAL_SAVES];
@@ -406,7 +449,10 @@ static void show(const NavalSave *saves, int count)
         for (ship = 0; ship < NAVAL_SHIPS; ship++) {
             if (saves[i].ships >> ship & 1) printf(" %d", ship);
         }
-        printf("%s\n", saves[i].ships ? "" : " none");
+        printf("%s; pieces no guest has:", saves[i].ships ? "" : " none");
+        for (ship = 1; ship < NAVAL_PIECES; ship++)
+            if (naval_knows(&saves[i].pieces, ship) && !naval_pieces[ship].common) printf(" %d/%d", naval_pieces[ship].sort, naval_pieces[ship].small);
+        printf("\n");
     }
 }
 
@@ -450,7 +496,7 @@ int main(int argc, char **argv)
     static const struct {
         const char *name;
         void (*run)(void);
-    } cases[] = {{"empty", case_empty}, {"fields", case_fields}, {"ships", case_ships},
+    } cases[] = {{"empty", case_empty}, {"fields", case_fields}, {"ships", case_ships}, {"pieces", case_pieces},
                  {"copies", case_copies}, {"damage", case_damage}, {"noise", case_noise}};
     unsigned i;
 

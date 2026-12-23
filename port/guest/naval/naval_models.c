@@ -87,6 +87,7 @@ void navalSortGroup(mldGroup *group, const char *path)
     for (at = path; *at; at++) {
         if (*at == '/') name = at + 1;
     }
+    if ((name[0] == 'b' || name[0] == 'k') && name[1] >= '0' && name[1] <= '9') navalSortSpecial(group);
     if (name[0] != 'a' && name[0] != 'A') return;
     scene = (name[1] - '0') * 100 + (name[2] - '0') * 10 + (name[3] - '0');
     for (i = 0; i <= FILES && tables[i].group != 0; i++) {}
@@ -224,6 +225,7 @@ void navalRequestModels(void)
         sprintf(paths[i], lbl_802B2374, lbl_8034746C, scene, 'a');
         files[i] = mldRequestGroupLoad(paths[i], 0x7FFF);
     }
+    navalLoadSpecials();
 }
 
 s32 navalModelsLoaded(void)

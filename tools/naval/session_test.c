@@ -2,7 +2,7 @@
  * keep messages whole, each captain a planner that also changes its mind, surrenders, asks for another match or goes
  * back to the dock. Both must come to the same matches; the lines they print are compared.
  *   cc -std=gnu99 -O2 -I port/host tools/naval/session_test.c port/host/naval_session.c port/host/naval_rules.c \
- *      port/host/naval_ships.c port/host/naval_random.c -o session_test && ./session_test [MATCHES] [SEED] [practice]
+ *      port/host/naval_ships.c port/host/naval_gear.c port/host/naval_random.c -o session_test && ./session_test [MATCHES] [SEED] [practice]
  * With -DREAL_LINK and port/host/naval_link.c: ./session_test MATCHES SEED WAY host|CODE, over the real link. */
 #include <errno.h>
 #include <stdio.h>
@@ -45,10 +45,15 @@ static unsigned chance(unsigned most)
     return (luck >> 4) % most;
 }
 
-static void maker(int id, int free, NavalShip *ship)
+/* Any ship with anything on it: the session takes off what it cannot bear. */
+static void choose(void)
 {
-    naval_fair_ship(id, ship);
-    if (free) ship->hull = ship->hull * 9 / 10;
+    NavalFit fit;
+    int i, ship = (int)chance(NAVAL_SHIPS);
+
+    if (chance(3)) naval_harbour_fit(ship, (int)chance(NAVAL_FITS), &fit);
+    else for (i = 0; i < NAVAL_FIT_PLACES; i++) fit.place[i] = (uint8_t)chance(NAVAL_PIECES);
+    naval_session_choose(ship, &fit);
 }
 
 static uint32_t real_ms(void)
@@ -64,13 +69,15 @@ static void pause_a_little(void)
     nanosleep(&wait, NULL);
 }
 
+#define CHECK_FIT(ship, fit) if (!naval_fit_right(ship, fit)) { fprintf(stderr, "a fit that is not right was played\n"); return 1; }
+
 /* 0 when all went well. Prints a line a match: how it ended, the digest and both ships. */
 static int captain(int matches, int practice, FILE *out)
 {
     uint32_t start = real_ms();
     int done = 0, fresh = 1, wait = 0;
 
-    naval_session_start(host_here ? "Host" : "Guest", practice, 2, maker, real_ms());
+    naval_session_start(host_here ? "Host" : "Guest", practice, 2, real_ms());
     while (done < matches) {
         NavalStage stage;
         naval_session_poll(real_ms());
@@ -89,10 +96,10 @@ static int captain(int matches, int practice, FILE *out)
         switch (stage) {
         case NAVAL_STAGE_DOCK:
             switch (chance(6)) {
-            case 0: naval_session_choose((int)chance(NAVAL_SHIPS)); break;
+            case 0: choose(); break;
             case 1: naval_session_ready(!naval_session_am_ready()); break;
             case 2:
-                if (naval_session_is_host() && !chance(3)) naval_session_set_rules((NavalRules){(uint8_t)chance(2), (uint8_t)chance(2)});
+                if (naval_session_is_host() && !chance(3)) naval_session_set_rules((NavalRules){(uint8_t)chance(2)});
                 break;
             default: naval_session_ready(1); break;
             }
@@ -112,6 +119,8 @@ static int captain(int matches, int practice, FILE *out)
                 uint8_t digest[32];
                 int i;
                 naval_match_digest(match, digest);
+                CHECK_FIT(naval_session_my_ship(), naval_session_my_fit());
+                CHECK_FIT(naval_session_their_ship(), naval_session_their_fit());
                 fprintf(out, "%d %d %d-%d ", match->end, match->winner, match->side[0].ship.id, match->side[1].ship.id);
                 for (i = 0; i < 8; i++) fprintf(out, "%02x", digest[i]);
                 fprintf(out, " turn %d\n", match->turn);

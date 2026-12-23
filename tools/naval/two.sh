@@ -25,8 +25,9 @@ python3 tools/naval/relay.py --port "$port" --stun-port $((port + 2)) > "$run/re
 trap 'kill $(jobs -p) 2> /dev/null' EXIT
 
 open() { # NAME X CARD
-    cp "${3:-$empty}" "$run/$1.raw"
-    env SOAL_DOL="$dol" SOAL_CARD="$run/$1.raw" SOAL_NINJA_FAST=1 SOAL_WINDOW=1 SOAL_WIDE_VIEW=1 SOAL_SCALE="$scale" \
+    mkdir -p "$run/$1" # a folder each: what a captain prepares is kept beside the card
+    cp "${3:-$empty}" "$run/$1/card.raw"
+    env SOAL_DOL="$dol" SOAL_CARD="$run/$1/card.raw" SOAL_NINJA_FAST=1 SOAL_WINDOW=1 SOAL_WIDE_VIEW=1 SOAL_SCALE="$scale" \
         SOAL_WINDOW_AT="$2,40" SOAL_WINDOW_TITLE="$1" SOAL_NAVAL_NAME="$1" SOAL_TEXTURES=build/naval/textures \
         SOAL_NAVAL_RELAY="127.0.0.1:$port" SOAL_NAVAL_STUN="127.0.0.1:$((port + 2))" \
         ${4:+SOAL_MUTE=1} "$program" > "$run/$1.log" 2>&1 &

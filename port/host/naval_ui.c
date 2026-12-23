@@ -26,12 +26,12 @@ static const NavalItem *find(const NavalUi *ui, int id)
 
 int naval_ui_lit(const NavalUi *ui, int id) { return ui->touched >= 0 ? ui->touched == id : ui->focus == id; }
 
-/* The nearest thing that way; what lies across counts less than what lies ahead. Past the edge: the farthest one on the
- * other side. */
+/* The nearest thing straight that way, the best in line of those as near; with none, the nearest askew. Past the edge: the
+ * farthest one on the other side. */
 static int toward(const NavalUi *ui, int dx, int dy)
 {
     const NavalItem *from = find(ui, ui->focus);
-    int best = -1, least = 0, round = -1, most = 0, i, x, y;
+    int best = -1, least = 0, askew = -1, least_askew = 0, round = -1, most = 0, i, x, y;
 
     if (!from) return -1;
     x = 2 * from->x + from->w, y = 2 * from->y + from->h;
@@ -39,15 +39,16 @@ static int toward(const NavalUi *ui, int dx, int dy)
         const NavalItem *to = &ui->item[i];
         int ahead = dx * (2 * to->x + to->w - x) + dy * (2 * to->y + to->h - y);
         int across = dx ? 2 * to->y + to->h - y : 2 * to->x + to->w - x;
-        int size = dx ? to->h + from->h : to->w + from->w, far;
+        int size = dx ? to->h + from->h : to->w + from->w, beside, far;
         if (to == from || to->off) continue;
         if (across < 0) across = -across;
-        across = across > size ? across - size : 0; /* beside each other in part: straight ahead */
-        far = ahead + 3 * across;
-        if (ahead > 0 && (best < 0 || far < least)) best = to->id, least = far;
-        if (ahead < 0 && !across && (round < 0 || -ahead > most)) round = to->id, most = -ahead;
+        beside = across < size; /* in part: straight ahead */
+        far = beside ? 8 * ahead + across : ahead + 3 * (across - size);
+        if (ahead > 0 && beside && (best < 0 || far < least)) best = to->id, least = far;
+        if (ahead > 0 && !beside && (askew < 0 || far < least_askew)) askew = to->id, least_askew = far;
+        if (ahead < 0 && beside && (round < 0 || -ahead > most)) round = to->id, most = -ahead;
     }
-    return best >= 0 ? best : round;
+    return best >= 0 ? best : askew >= 0 ? askew : round;
 }
 
 int naval_ui_step(NavalUi *ui, const NavalInput *in)

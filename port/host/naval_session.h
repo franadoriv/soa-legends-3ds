@@ -6,12 +6,11 @@
 #ifndef NAVAL_SESSION_H
 #define NAVAL_SESSION_H
 
-#include "naval_rules.h"
-#include "naval_ships.h"
+#include "naval_gear.h"
 
 #define NAVAL_NAME 16      /* a captain's name, its end included */
 #define NAVAL_PHRASES 8
-#define NAVAL_PLAN_MS 60000u
+#define NAVAL_PLAN_MS 90000u
 #define NAVAL_SILENCE_MS 120000u /* the other captain's orders are waited for this long after one's own */
 
 typedef enum NavalStage {
@@ -31,19 +30,15 @@ typedef enum NavalTrouble {
     NAVAL_TROUBLE_LINK,    /* naval_link_problem says more */
     NAVAL_TROUBLE_VERSION, /* the two programs do not share the rules */
     NAVAL_TROUBLE_STATE,   /* the two consoles came to different results */
-    NAVAL_TROUBLE_CHEAT,   /* orders that do not fit their promise, or nonsense */
+    NAVAL_TROUBLE_CHEAT,   /* orders or a fit that do not keep their promise, a ship over its load, or nonsense */
     NAVAL_TROUBLE_LEFT     /* the other captain left */
 } NavalTrouble;
 
 typedef struct NavalRules { /* the host's to set */
-    uint8_t free;           /* the game's own figures; 0 the fair duel */
     uint8_t all_ships;      /* ships neither captain need have met */
 } NavalRules;
 
-/* `fair` ships come from naval_ships.c; for a free battle the game's figures are asked of this (the program's part). */
-typedef void (*NavalShipMaker)(int id, int free, NavalShip *ship);
-
-void naval_session_start(const char *name, int practice, int skill, NavalShipMaker maker, uint32_t now_ms);
+void naval_session_start(const char *name, int practice, int skill, uint32_t now_ms);
 void naval_session_poll(uint32_t now_ms); /* polls the link too */
 void naval_session_leave(void);
 
@@ -56,14 +51,18 @@ int naval_session_side(void); /* mine: 0 the host */
 /* The dock */
 const char *naval_session_my_name(void);
 const char *naval_session_their_name(void);
-void naval_session_choose(int ship); /* takes back "ready" */
+void naval_session_choose(int ship, const NavalFit *fit); /* the ship and what is on it; takes back "ready". A fit that is not right is
+                                                          * mended first. The other captain learns the ship, not the fit */
 void naval_session_ready(int ready);
 int naval_session_my_ship(void);
 int naval_session_their_ship(void); /* -1 not chosen yet */
 int naval_session_am_ready(void);
 int naval_session_they_ready(void);
+const NavalFit *naval_session_my_fit(void);
+const NavalFit *naval_session_their_fit(void); /* from the first turn on: both lie open then */
 NavalRules naval_session_rules(void);
-void naval_session_practice_rival(int ship); /* practice: the planner's ship, else one drawn */
+void naval_session_practice_rival(int ship, const NavalFit *fit); /* practice: the planner's ship, else one drawn; and its fit, NULL one of the
+                                                                  * harbour's */
 void naval_session_practice_skill(int skill); /* practice: how well it plans, 0 to 3 */
 void naval_session_set_rules(NavalRules rules); /* the host; takes back both captains' "ready" */
 
@@ -86,6 +85,7 @@ void naval_session_to_dock(void);
 int naval_session_they_again(void);
 
 extern uint32_t naval_session_test_seed; /* practice only: the same luck every time, for tests; 0 the system's */
+extern int (*naval_session_test_rival)(NavalOrders *orders); /* practice only: the rival's orders, for tests; 0 it plans its own */
 
 void naval_session_say(int phrase);
 int naval_session_heard(void); /* the phrase just come, once; -1 none */

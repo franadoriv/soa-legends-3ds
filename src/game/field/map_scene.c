@@ -1112,7 +1112,7 @@ void mapFinishFieldMode(void) {
     taskUpdateAll();
     taskUpdateAll();
 #ifdef PORT_GUEST
-    if (port_naval_scene()) port_naval_left(); /* after the battle's own end, which must know it was a match */
+    if (port_naval_scene()) navalForgetSpecials(), port_naval_left(); /* after the battle's own end, which must know it was a match */
 #endif
     lbl_80347450 = 0;
     idmemFreeAll();

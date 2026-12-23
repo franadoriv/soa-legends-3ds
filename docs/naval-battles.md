@@ -2,13 +2,14 @@
 
 A mode of the port's own: two captains, each with a New 3DS (or a PC build), fight one of the game's ship battles
 against each other, over the internet or side by side. The title menu's third option opens it. The game's story is not
-touched: nothing here reads or writes the party, and a saved game is only read, to know which ships its captain has met.
+touched: nothing here writes the party, and a saved game is only read, to know which ships its captain has met and what they
+may put on one.
 
 This file is the design. "State" at the end says what is built and what was checked.
 
 ## What a match is
 
-- Two captains, one ship each. Both plan a turn at the same time, without seeing the other's orders; then both watch the
+- Two captains, one ship each, prepared before the battle (below). Both plan a turn at the same time, without seeing the other's orders; then both watch the
   same turn happen, each from the deck of their own ship.
 - A turn has four phases. In each phase each ship does one thing.
 - A match lasts 5 to 10 minutes: at most 12 turns, and from the 8th on every hit does more damage.
@@ -17,25 +18,71 @@ This file is the design. "State" at the end says what is built and what was chec
 
 | Order | What it does | Cost |
 |---|---|---|
-| Cannon | fires in its phase | spirit, by the weapon |
-| Gun battery | fires in its phase and again in each phase left of the turn, weaker each time | spirit, once |
-| Torpedo | launched in its phase, hits in a later one the captain chooses, one to three phases after, in the next turn too; strong | spirit |
-| Great cannon | one shot, very strong, only in a phase whose wind allows it | most of the spirit |
+| Cannon | one volley in its phase | spirit |
+| Gun battery | fires in its phase and goes on for one to three phases more, as many as its captain says, into the next turn too | spirit, for each phase it fires in |
+| Torpedo | leaves in its phase and hits in a later one the captain chooses, one to three after, in the next turn too; strong | spirit |
+| Great cannon | one shot, very strong, never misses; only the six ships that have one in the story, only in a phase whose wind allows it | most of the spirit |
+| Spell | a moon's harm, hull given back, or a state; never misses | spirit, and one of the officer's spells |
+| Thing of the locker | a bomb, a repair kit, a tonic | none; each has its uses in a battle |
+| Mate | what one of the crew can do | spirit; once in a battle |
 | Guard | halves what hits in this phase | none |
 | Focus | gives spirit | none |
-| Repair | gives hull back; three a match | spirit |
 
-A ship has the weapons its class has in the game (one to four), so not every ship has every order.
+This is the story's ship battle but for its luck and its weight: the same orders, the same things by their own names (read
+from the disc), figures of the port's own so that two people meet as equals.
 
-A torpedo's reach is the story's: its table runs over two turns, and most of its torpedoes go two or three phases. One
-launched near the end of a turn hits in the next, together with what its ship does in that phase. A torpedo that hits in
-its own turn is a surprise; one for the next turn is seen: when that turn is planned, both captains know in which phase it
-hits, and a guard there halves it. So it buys a strong blow that costs the next turn no spirit and no phase, and it makes
-the other captain guard where I say. In the last turn there is no next one, and a torpedo has to hit in it.
+- **A gun fires once a turn.** Four guns are four orders at most; a battery that still fires from the turn before is busy.
+- **Batteries are paid for each phase**, as in the story (`sbMenuStepWeaponBurstEndColumn`). A phase pays its own order
+  first, then the batteries that go on; one that cannot be paid stays silent in that phase.
+- **What comes in the next turn is seen.** A torpedo that hits in its own turn is a surprise; one for the next turn, and a
+  battery that goes on into it, lie on both tables when that turn is planned. It buys a blow that costs the next turn no
+  phase, and it makes the other captain guard where I say. In the last turn there is no next one.
+- **Things never miss, guns may.** Guns do more for their spirit. Armour holds guns and plain bombs back, magic armour holds
+  spells and the moons' bombs back, and each class takes more or less from each moon.
+- **Officers.** Each phase is given by one of four officers, chosen before the battle: one shoots better, one casts better and
+  more often, one covers the ship. Whose phase it is says which orders are best there.
 
-What the story's battle has and this one does not: a battery may go on into the next turn and is paid for each phase it
-fires (`sbMenuStepWeaponBurstEndColumn`); here it ends with its turn, is paid once and wears out. Nor are there magic,
-items other than the repairs, or the crew's abilities.
+### What lasts on a ship
+
+A state lasts one to four turns, this one counted, and both captains see it. The figures are in `naval_rules.c`.
+
+| State | What it does |
+|---|---|
+| Stronger, weaker | its hits do a quarter more and it takes a tenth less; the reverse. One takes the other's place |
+| Silenced | it casts no spells; one ordered before it was silenced fails and costs nothing |
+| Quick | it acts first in every phase and is harder to hit. If both are, the winds say who is first, as always |
+| First blow | much more damage and aim, and less taken |
+| Sharp | half its hits are critical |
+| Thrifty | its orders cost half |
+| Second wind | a turn gives it twice the spirit |
+| Shell | guns and plain bombs do nothing to it |
+| Ward | spells and the moons' bombs do nothing to it |
+
+A guard, a shell and a ward protect from the start of the phase in which they are ordered, whoever acts first: nobody
+loses one to the order of acting.
+
+### Preparing the ship
+
+Before a battle a captain chooses what the ship carries, in 23 places: four guns, a figurehead, an engine and a deck, four
+things in the locker, four spells, four mates of different posts, and the officer of each phase. There are 117 pieces
+(`port/host/naval_gear.c`): the story's guns, parts, ship items, spells that work on a ship, crew and officers.
+
+**Every ship bears the same load, 20, whoever its captain is.** A piece weighs what it is worth: the figures of a piece are
+the port's own, and its load comes from playing 720,000 matches between planners with fits drawn by lot and measuring how
+much each piece moves the chance to win. So a captain at the end of the story has more to choose from, not more to fight
+with, and there is no best fit to copy: each answers another. The great cannon weighs nothing: it is the
+ship's own, and a ship that has none in the story has none here. Those without are paid for it in their guns.
+
+- **What may be chosen** comes from the saved game, only read: guns, parts and things the captain has had, spells learned and
+  officers and crew who have joined. Who has a piece has the lesser ones of its line. A guest has the common pieces, about a
+  third. What is not known is not listed: nothing says how much is left.
+- **Who does not want to prepare** takes one of the harbour's three fits, made of common pieces and of the whole load:
+  *Steady*, *Guns* and *Magic*. A new captain begins with the first.
+- **Each ship keeps its fit** in a small file beside the memory card (`naval-fits.txt`), written whole and then put in place of
+  the old one. The memory card is never written.
+- **The fit is secret until the battle begins.** It travels with the seed's promise (below), and is open to both from the first
+  turn on: a touch on "You" or "Foe" shows all that a ship carries and what is left of it. A fit over its load, or with a
+  piece in the wrong place, ends the match without a winner.
 
 ### The wind chart
 
@@ -46,8 +93,8 @@ well are the phases where a careful rival guards, and the phases where I am expo
 
 The next turn's chart can be looked at too, by both, since a torpedo may be aimed there.
 
-Torpedoes and batteries bind a phase to a later one, focus and guard cost a phase, and the great cannon needs spirit saved
-over turns, which the rival can see on the gauge. There is always something to read in the other captain.
+Torpedoes and batteries bind a phase to a later one, focus, guard and repairs cost a phase, and the great cannon needs spirit
+saved over turns, which the rival can see. There is always something to read in the other captain.
 
 ### Ships, and what a captain may choose
 
@@ -58,10 +105,10 @@ over turns, which the rival can see on the gauge. There is always something to r
 - What the other captain chose is shown by its name only if this console's captain has met it; else as "unknown ship"
   until the battle starts, with a warning before a room that allows it.
 
-**Fair duel** (the default) brings all ships to one weight: hull, power and defence are drawn together (each figure to the
-power 1/4 of its ratio to the middle ship), then a handicap on the hull, found by playing thousands of matches between
-planners in the test program, makes every ship win about half. **Free battle**, with the game's own figures,
-is designed and not built: the menus offer the fair duel only.
+All ships fight a **fair duel**: each class keeps its character (hull, armour, magic armour, dodge, spirit, the moons it fears,
+the guns it bears) and a handicap on its guns' power, found by the test program's matches between planners, makes every ship
+win about half of them. A pair can still be uneven, up to about 75 to 25: some ships are the answer to others, and both
+captains see the other's ship before they prepare theirs. A **free battle** with the game's own figures is set aside.
 
 ## The two screens
 
@@ -91,12 +138,15 @@ Title:  New Game / Continue / Naval Battles
   How to meet?    Harbour room | Direct course | Side by side | Practice
   Host or join    host: a code to say | join: the code to enter
   The dock        both captains' ships, the rules (host), ready
+    Prepare       what the ship carries
   Battle
   Result          again | another ship | leave
 ```
 
 B always goes back one step; leaving a room asks first. Practice is the same battle against a planner of the console's
-own ("the harbour captain", calm to fierce), without a link: to learn the orders alone.
+own ("the harbour captain"), without a link: to learn the orders alone. It has three tempers. The calm one gives a third of its
+orders without thinking; the able one takes the best order in each phase; the fierce one sets ten plans of its own against six
+that the other captain might make and gives the one that fares best. It knows neither the other's orders nor the luck to come.
 
 The rule is one for all the screens: **choose below, see above**. What can be pressed is on the bottom screen, by touch or
 by buttons; the top one explains or shows what is chosen.
@@ -107,9 +157,10 @@ by buttons; the top one explains or shows what is chosen.
 | How to meet? | a picture of the way and what it needs | four plates, each with its small picture |
 | Host | the code, large; "waiting for a captain" | the same code; cancel; direct: "their code..." |
 | Join | the stones or letters entered so far | the stones or letters to press; erase, sail |
-| Dock | both ships over the clouds, names, readiness | the ship and its figures, the rules or the rival's temper, phrases, ready |
-| Battle, planning | the scene; a plate for each captain: name, hull, orders in | the order table (below) |
-| Battle, watching | the scene, whole | both hulls and what each ship did, written as it is seen |
+| Dock | both ships over the clouds, names, readiness | the ship, its figures and guns; prepare, the rules or the rival's temper, phrases, ready |
+| Prepare | the ship's figures and how they would change; what the piece is, in the port's words; the load | six drawers of places; for a place, the list of its pieces with their load; the fits; done |
+| Battle, planning | the scene; a plate for each captain: name, hull, what lasts on the ship, orders in | the order table (below) |
+| Battle, watching | the scene, whole | both hulls and what each ship did, by its name, written as it is seen |
 | Result | who won, turns, hulls, damage | once more, another ship, phrases, leave |
 
 ### The order table
@@ -118,25 +169,43 @@ by buttons; the top one explains or shows what is chosen.
 +----------------------------------------------------------+
 | TURN 3        0:42        SPIRIT  ########----  18/30    |
 |        |  I       |  II      |  III     |  IV      |     |
-| wind   |  ^ 90%   |  = 60%   |  v 40%   |  ^ 80% ! |     |
-| mine   | [cannon] | [guard]  | [torpedo--------->]       |
-| threat |  v 40%   |  = 60%   |  ^ 90%   |  v 50%   |     |
+| you    |  ^ 90%   |  = 60%   |  v 40%   |  ^ 80% * |     |
+| states | [cannon] | [guard]  | [torpedo  >IV]      |     |
+| foe    |  v 40%   |  = 60%   |  ^ 90%   |  v 50%   |     |
 |----------------------------------------------------------|
-| (cannon) (battery) (torpedo) (great) (guard) (focus) (+) |
-| Main cannon - 4 spirit - fires in this phase      [SEND] |
+| (guns) (great) (guard) (focus) (magic) (locker) (crew)   |
+| Guns, phase I (NAME): 4 ready                     [SEND] |
 +----------------------------------------------------------+
 ```
 
-Touch a phase, touch an order; or drag the order onto the phase. A torpedo then asks for the phase it hits in, with the
-numbers of each: left and right go on into the next turn, whose winds then take the columns' place on a blue ground, and by
-touch the SEND plate becomes "Next turn" and "This turn". The line at the foot always says what the thing under the stylus
-does, with this turn's numbers. The spirit gauge shows what is left after the orders placed. Buttons: left and right the
-phase, up and down the order, A places, B takes back, X sends; L or R, or a touch on "Turn", looks at the next turn.
+A ship may have twenty orders to give, too many for one row. So the row holds the seven kinds, always in the same places,
+and four of them are drawers: a touch opens one over the row and the foot, with four large plates.
 
-A torpedo of the turn before has the right side of its phase's cell: this captain's in a green frame, the other's in a red
-one, blinking, with a number when there are more. A turn in which one comes begins with that at the foot, in red.
+```
+|----------------------------------------------------------|
+| [gun 1   82% about 1300  -4] [gun 2  79% about 1200  -5] |
+| [gun 3   no spirit       -3] [gun 4  within 2 phases -8] |  (back)
++----------------------------------------------------------+
+```
 
-A turn's clock is 60 seconds; phases left empty are Focus, which the table shows as a faint token in them.
+- A plate says what its order would do **in the phase chosen**, with what the orders before it change (a boost, a state, the
+  officer), what it costs and what is left of it; or, in red, the one reason why it cannot be. The winds and the four phases
+  stay in sight and can still be touched.
+- Touch a phase, touch a kind, touch a plate: three touches at most, and the table goes on to the next empty phase. Or drag
+  a plate, or a guard, onto a phase. A gun ordered already moves, since it has one order a turn, and its plate says from where.
+- A torpedo then asks for the phase it hits in and a battery for the last it fires in, with the numbers of each: left and
+  right go on into the next turn, whose winds take the columns' place on a blue ground; by touch the SEND plate becomes "Next
+  turn" and "This turn". The spirit gauge follows.
+- A phase that is chosen again tells what its order will do; touched once more, it gives it back.
+- What comes from a phase before has the right side of its cell: torpedoes that hit, batteries that go on; this captain's in a
+  green frame, the other's in a red one, blinking. A turn in which a torpedo comes begins with that at the foot, in red.
+- An empty phase is Focus; the table shows it as a faint token with the officer's name.
+- An order that has become impossible (its spirit went into an earlier one) is marked "?!", and SEND asks once before it goes.
+- What lasts on each ship is at the left, own above, and on the captains' plates of the top screen.
+- Buttons: left and right the phase, up and down the kind, A opens and places, B takes back or closes, X sends; L or R, or a
+  touch on "Turn", looks at the next turn, and in a drawer goes to another phase. START and Y: phrases, both ships, surrender.
+
+A turn's clock is 90 seconds.
 
 ### Quick phrases, not chat
 
@@ -176,16 +245,16 @@ Every message starts with its kind. Figures are little-endian.
 | Message | From | Holds |
 |---|---|---|
 | HELLO | both | the protocol's version, the rules' version, the captain's name |
-| ROOM | host | fair or free, the clock, which ships are allowed |
+| ROOM | host | whether ships and pieces not met may be shown |
 | SHIP | both | the ship, ready or not |
-| SEED_HASH, SEED | both | first the SHA-256 of 16 random bytes, then the bytes: the match's seed is made from both |
+| SEED_HASH, SEED | both | first the SHA-256 of 16 random bytes and the ship's fit, then those bytes: the match's seed is made from both sides' |
 | ORDERS_HASH | both | the SHA-256 of this turn's orders and 16 random bytes |
 | ORDERS | both | the orders and the bytes, sent only once the other's hash is here |
 | STATE | both | the SHA-256 of the match's state after the turn |
 | PHRASE | both | a quick phrase |
 | AGAIN, LEAVE | both | |
 
-Neither side can see the other's orders before its own are fixed, or choose the luck. Both compute the whole turn from the
+Neither side can see the other's fit or orders before its own are fixed, or choose the luck. Both compute the whole turn from the
 same orders with integers only (`port/host/naval_rules.c`), so nothing about results is ever sent, only compared: if the
 two STATE messages differ the match ends without a winner and says why.
 
@@ -198,11 +267,23 @@ closed can be sent later (not built).
 - The battle runs in one of the game's own ship battle scenes, its script and cameras included. What the engine asks its
   simulation for each phase (`sbPrepareExchangeResults`) is answered with the turn already computed. The game's own
   arithmetic, its random numbers and its writes to the party do not run.
+- A spell, a thing or a mate is shown as the story shows it: the turn's result carries the game's own number of it, and the
+  engine picks its animation, its name and its effect. Each phase of one's own is played by the officer chosen for it.
+- **The great cannons.** The story tells each of the six in the script of the scene its ship fights in, and the engine only asks
+  the running script for it. A match's scene knows one of them at most, so the scripts of both ships' own scenes are kept
+  beside it (`port/guest/naval/naval_special.c`, at most 270 KB each) and what is asked for goes to the script of the ship
+  that fires. Where a ship has changed sides, the numbers of the two ships and of their pieces are changed in its script and
+  in its effects' file.
+- What lasts on a ship is given to the engine's own state counters before each result, so its icons and glows are the game's.
 - The scene's script decides its events by the hulls and the turn it is told. In a match it is told full hulls until the
   end, so that no scene of the story starts in the middle.
 - All the game's ships are one kind of object (`sb_ship00`) with their guns, rudders and windows attached by number, the
   captain's with number 0 and the rival's with 9000. An arena can therefore hold any two: the ship's objects are taken
   from the scene that has it and renumbered.
+- What says who does what goes to the edges of the wider picture, 10 of the console's pixels from them, as the captains'
+  plates: the ships' panels with their hulls and all that jumps on them, and the names of what each does, whose number
+  stands beside the name instead of over its end (`sb_status_panel_and_impact.c`, `sb_hud_panels.c`). The story's own ship
+  battles have it too.
 - Each captain is number 0 on their own console. The rules know only side A (the host) and side B.
 
 ## More than two
@@ -218,14 +299,41 @@ one home network with a relay of its own).
 
 | Part | Where | Checked how |
 |---|---|---|
-| Rules, 22 ships | `port/host/naval_rules.c`, `naval_ships.c` | `tools/naval/rules_test.c`: 3,000 matches, the same result in 32 and 64 bits, each torpedo hitting or missing once, in its phase; between planners every ship wins 48 to 53% (240 matches a pair), and one that aims into the next turn 52% against one that does not |
-| Saved games, which ships were met | `naval_saves.c` | `test_saves.sh`: damaged and noisy cards; a real save from the first hours. Not a save from late in the story |
+| Rules, 22 ships, 117 pieces | `port/host/naval_rules.c`, `naval_ships.c`, `naval_gear.c` | `tools/naval/rules_test.c`: 3,000 matches with fits made by lot, the same result in 32 and 64 bits and on an emulated ARM; what was sent into the next turn comes once, in its phase; hulls, spirit, uses and spells add up; the harbour's fits have the whole load and only common pieces. Between able planners every ship wins 46 to 54% (240 matches a pair), between fierce ones 44 to 57% (60 a pair; the ships with a great cannon above the half); the harbour's fits win 46 to 54% against each other |
+| The practice rival | `naval_rules.c`, `naval_plan` | the calm one beats the able one 29 times in 100 and the fierce one 19; the able one beats the fierce one 35 (1,500 matches a pair) |
+| Saved games: ships met, pieces had | `naval_saves.c` | `test_saves.sh`: damaged and noisy cards; a real save from the first hours. Not a save from late in the story |
 | Link: relay, direct, near | `naval_link.c`, `relay.py` | `test_link.sh`: 19 cases with loss, repeats, cuts, restarts, wrong input; all on one computer, not across two routers |
 | The match over the link | `naval_session.c` | `session_test.c`, and the game itself: up to five battles running in each of the three ways, the same states on both sides |
-| The battle in the engine | `naval_battle.c`, `port/guest/naval/` | looked at, turn by turn; eight ship battles of the story, their turns played up to a defeat, and its demo, opening and first rooms draw the same pictures as before (not compared: the captain's own guns, a victory) |
-| Title option, menus, order table | `naval_menu.c`, `naval_table.c`, `naval_screen.c` | every screen looked at; by touch and by buttons |
+| The battle in the engine | `naval_battle.c`, `port/guest/naval/` | looked at, turn by turn; before the things and the magic, eight ship battles of the story, their turns played up to a defeat, drew the same pictures as without this work (not compared: the captain's own guns, a victory) |
+| Title option, menus, preparing, order table | `naval_menu.c`, `naval_prepare.c`, `naval_table.c`, `naval_words.c`, `naval_screen.c` | every screen looked at; by touch and by buttons; from the title to a battle's end |
+| What the things do in the scenes | `naval_battle.c`, `port/guest/naval/` | every item, spell and mate but two used on both sides and looked at: its name, its effect, whom it is on, what it did; shells and wards stopping shots, a silenced spell, a battery that goes on in the next turn |
+| The whole way | all of it | two copies that meet by "side by side" through the menus with buttons only: speaking, preparing, a battle, a surrender, the result, once more. With the European Spanish names the lists and the plates hold them |
 
-On the New 3DS (2026-12-23):
+The demo, the opening and the first rooms (168 pictures) and two ship battles of the story (52) are byte for byte as without
+this work.
+
+On the New 3DS, this version (2026-12-24), in stereo with the slider taken as fully up:
+
+- Four practice matches of four turns each, in which both captains fire their great cannon (the six ships that have one, two
+  of them from both sides), beside the same matches on the PC: the same shots, the same harm and the same state after every
+  turn. Both eyes looked at every 320 retraces against the PC's pictures of the same moments: each cannon's scene with its
+  own ship, the panels and names at the edges, the numbers beside the names. The flash of one of them was cut at the
+  console's 4:3 edge: a flat draw that only adds light and lies over that edge now goes on in the wider picture
+  (`gfx.h`, `GfxSpan.glow`); in the demo, the opening, the menus and the story's battles looked at, no other draw is such.
+- Pace: 57 to 60 retraces a second between small ships, 46 to 60 between larger ones (51 in the mean between the two
+  largest; the game's thread is the limit). The sound silent 13 to 70 ms in a match.
+- About once a turn one retrace of 100 to 150 ms (once 200): a voice or a sound asked for the first time is looked up in the
+  SD card's folders. Only where the disc's files lie on the card, not in the installed title; the story does the same.
+- Duels against the PC, both captains by the planner, each with prepared ships: in the harbour room (four turns), by the direct
+  course (three) and side by side (two), the console opening each; the same state on both sides after every turn. (The PC
+  cannot open a direct course here: its program runs behind an address the console does not reach.)
+- The menus by buttons, with a saved game and without: ways, ship, rival, preparing (a gun changed, the load lighter), the
+  order table.
+- The fierce rival takes 6 ms to give its orders.
+- With the build before the great cannons' change: a practice battle to its end (seven turns, victory) and the result. The
+  player's card was as before after all of it, byte for byte.
+
+And before it (2026-12-23), with the rules before the preparing, the things, the magic, the crew and the states:
 
 - A battle against the PC in each of the three ways, the console opening the room, and in the harbour room also the PC; one
   or two turns each, the two processors' states the same after every turn. "Side by side" went through a bridge on the PC,
@@ -251,7 +359,8 @@ than two captains, coming back into a match after closing the program, translati
 
 ### Trying it on a PC
 
-`bash tools/naval/two.sh [CARD]` opens two copies in two windows with a relay of their own. Settings for one copy:
+`bash tools/naval/two.sh [CARD]` opens two copies in two windows with a relay of their own; each keeps its
+fits beside its card. Settings for one copy:
 
 | Setting | Meaning |
 |---|---|
@@ -259,4 +368,7 @@ than two captains, coming back into a match after closing the program, translati
 | `SOAL_NAVAL_NAME` | the captain's name; on the 3DS the console's owner |
 | `SOAL_NAVAL_MENU=0` | no third option in the title |
 | `SOAL_NAVAL_SONG=NNN` | one song for every screen, the disc's bank `m0NNN` |
-| `SOAL_NAVAL_PILOT=2`, `SOAL_NAVAL_HULL=PERCENT`, `SOAL_NAVAL_SEED` | testing: orders by the planner, weaker hulls, a fixed seed |
+| `SOAL_NAVAL_PILOT=2`, `SOAL_NAVAL_SEED` | testing: orders by the planner, a fixed seed |
+| `SOAL_NAVAL=practice`, `SOAL_NAVAL_SHIPS=MINE,THEIRS` | testing: with `SOAL_SCENE=naval`, a match without the menus; `host` or a code instead of `practice`: over `SOAL_NAVAL_WAY` |
+| `SOAL_NAVAL_FITS=MINE,THEIRS` | testing: a harbour fit (0 to 2) or its 23 pieces' numbers joined by "." |
+| `SOAL_NAVAL_ORDERS=...` | testing, with the pilot: the orders of each turn, `KIND.WHAT.PHASE` (`port/host/naval_battle.c`); after a "\|" the practice rival's |

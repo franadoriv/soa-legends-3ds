@@ -63,7 +63,7 @@ int port_naval_ended(int phase, int acts)
         if (stage != NAVAL_STAGE_SHOWING || !match->end) return 0;
         if (match->end != NAVAL_SUNK) { /* the last turn there is: all of it is seen */
             if (phase < turn->phases - 1 || acts < 2) return 0;
-        } else if (phase < turn->phases - 1 || (acts < 2 && (!acts || turn->act[phase][turn->wind[phase].first ^ 1].done))) return 0;
+        } else if (phase < turn->phases - 1 || (acts < 2 && (!acts || turn->act[phase][turn->first[phase] ^ 1].done))) return 0;
     }
     if (match->end == NAVAL_DRAW || !match->end) return 3;
     return match->winner == mine() ? 1 : 2;
@@ -102,6 +102,7 @@ int port_naval_ship(int own, int what)
     case NAVAL_ASK_DEFINITION: return class_of(own)->definition;
     case NAVAL_ASK_SCENE: return atoi(class_of(own)->scene);
     case NAVAL_ASK_RIVAL_THERE: return class_of(own)->rival_there;
+    case NAVAL_ASK_SPECIAL: return class_of(own)->gun[NAVAL_GREAT].power > 0;
     default: return 0;
     }
 }
@@ -118,8 +119,26 @@ int port_naval_weapon(int own, int weapon, int what)
     case NAVAL_ASK_ACCURACY: return w->accuracy == 255 ? -1 : w->accuracy;
     case NAVAL_ASK_SLOT: return w->slot;
     case NAVAL_ASK_POWER: return w->power;
+    case NAVAL_ASK_NUMBER:
+        if (weapon < NAVAL_MOUNTS) return naval_piece_number(&naval_pieces[w->piece], naval_session_match()->side[side(own)].ship.id);
+        return class_of(own)->definition < NAVAL_RIVAL ? 430 + (class_of(own)->definition >= 2) : -1;
     default: return 0;
     }
+}
+
+int port_naval_thing(int own, int thing, int what)
+{
+    const NavalShip *ship = &naval_session_match()->side[side(own)].ship;
+    const NavalPiece *piece;
+
+    if (thing < 0 || thing >= NAVAL_THINGS) return 0;
+    piece = &naval_pieces[ship->thing[thing].piece];
+    return what == NAVAL_ASK_SORT ? piece->sort : naval_piece_number(piece, ship->id);
+}
+
+int port_naval_officer(int phase)
+{
+    return phase >= 0 && phase < NAVAL_PHASES ? naval_session_match()->side[mine()].ship.officer[phase].who : 0;
 }
 
 static const NavalTurn *shown_turn(void)
@@ -137,7 +156,23 @@ int port_naval_phases(void)
 int port_naval_first(int phase)
 {
     const NavalTurn *turn = shown_turn();
-    return !turn || phase < 0 || phase >= NAVAL_PHASES || turn->wind[phase].first == mine();
+    return !turn || phase < 0 || phase >= NAVAL_PHASES || turn->first[phase] == mine();
+}
+
+int port_naval_state(int phase, int acts, int own, int state)
+{
+    const NavalTurn *turn = shown_turn();
+    const NavalMatch *match = turn ? naval_session_before() : naval_session_match();
+
+    if (state < 0 || state >= NAVAL_STATES) return 0;
+    while (turn && (acts > 0 || phase > 0)) { /* the last act done by then says how both ships stood */
+        const NavalAct *act;
+        if (!acts) { phase--, acts = 2; continue; }
+        act = phase < turn->phases ? &turn->act[phase][turn->first[phase] ^ (acts == 2)] : NULL;
+        if (act && act->done) return act->state[side(own)][state];
+        acts--;
+    }
+    return match->side[side(own)].state[state];
 }
 
 int port_naval_act(int phase, int own, int what)
@@ -151,11 +186,12 @@ int port_naval_act(int phase, int own, int what)
     switch (what) {
     case NAVAL_ACT_DONE: return act->done;
     case NAVAL_ACT_KIND: return act->kind;
-    case NAVAL_ACT_WEAPON: return act->weapon;
+    case NAVAL_ACT_WHAT: return act->what;
+    case NAVAL_ACT_FAILED: return act->failed;
     case NAVAL_ACT_LAUNCHED: return act->launched;
     case NAVAL_ACT_SHOTS: return act->shots;
     case NAVAL_ACT_SPIRIT: return act->spirit;
-    case NAVAL_ACT_REPAIRED: return act->repaired;
+    case NAVAL_ACT_MENDED: return act->mended;
     case NAVAL_ACT_MY_HULL: return act->hull[mine()];
     case NAVAL_ACT_THEIR_HULL: return act->hull[mine() ^ 1];
     case NAVAL_ACT_SPIRIT_BEFORE:
@@ -186,11 +222,14 @@ int port_naval_shot(int phase, int own, int index, int what)
 
 /* SOAL_NAVAL=practice, or host or a code to join over SOAL_NAVAL_WAY=room|direct|local; SOAL_NAVAL_SHIPS=MINE[,THEIRS];
  * SOAL_NAVAL_PILOT=SKILL gives this captain's orders; SOAL_NAVAL_SEED=N the same luck every time (practice);
- * SOAL_NAVAL_HULL=PERCENT of the hulls (the same on both consoles). With SOAL_SCENE, whose start it waits for. */
+ * SOAL_NAVAL_FITS=MINE[,THEIRS]: a fit of the harbour (0 to 2) or its pieces' numbers joined by "." (theirs in practice
+ * only); SOAL_NAVAL_ORDERS=PHASE,PHASE,PHASE,PHASE[;the next turn's...][|the rival's, in practice] the orders, each
+ * KIND.WHAT[.PHASE]: a turn without any is the planner's.
+ * With SOAL_SCENE, whose start it waits for. */
 static void log_turn(void)
 {
-    static const char *const kinds[] = {"focus", "guard", "repair", "fire"};
-    static const char *const results[] = {"miss", "hit", "critical"};
+    static const char *const kinds[] = {"focus", "guard", "fire", "use"};
+    static const char *const results[] = {"miss", "hit", "critical", "stopped"};
     const NavalTurn *turn = naval_session_turn();
     const NavalMatch *match = naval_session_match();
     uint8_t digest[32];
@@ -206,8 +245,8 @@ static void log_turn(void)
                 used += (size_t)snprintf(shots + used, sizeof shots - used, " %d:%s:%d", act->shot[i].weapon,
                                          results[act->shot[i].result], (int)act->shot[i].damage);
             port_log("naval: turn %d phase %d %s%s: %s %d spirit %d%s%s", naval_session_before()->turn, phase + 1,
-                     own ? "mine" : "theirs", turn->wind[phase].first == side(own) ? " first" : "",
-                     act->done ? kinds[act->kind] : "sunk", act->weapon, act->spirit, act->launched > NAVAL_PHASES ? " torpedo away for the next turn" : act->launched ? " torpedo away" : "", shots);
+                     own ? "mine" : "theirs", turn->first[phase] == side(own) ? " first" : "",
+                     act->done ? kinds[act->kind] : "sunk", act->what, act->spirit, act->launched > NAVAL_PHASES ? " torpedo away for the next turn" : act->launched ? " torpedo away" : "", shots);
         }
     }
     naval_match_digest(match, digest);
@@ -216,12 +255,48 @@ static void log_turn(void)
              digest[2], digest[3]);
 }
 
-void naval_battle_ship(int id, int free_battle, NavalShip *ship)
+/* A fit of SOAL_NAVAL_FITS, `which` the first or the second. */
+static void test_fit(int which, int ship, NavalFit *fit)
 {
-    (void)free_battle; /* the game's own figures: not read yet */
-    naval_fair_ship(id, ship);
-    ship->hull = ship->hull * (int)port_setting_number("SOAL_NAVAL_HULL", 100) / 100; /* testing: a short match */
+    const char *text = port_setting("SOAL_NAVAL_FITS", "");
+    int i;
+
+    if (which) text = strchr(text, ',') ? strchr(text, ',') + 1 : "";
+    naval_harbour_fit(ship, atoi(text), fit);
+    if (!strchr(text, '.') || (strchr(text, ',') && strchr(text, ',') < strchr(text, '.'))) return;
+    memset(fit, 0, sizeof *fit);
+    for (i = 0; i < NAVAL_FIT_PLACES && *text && *text != ','; i++) {
+        fit->place[i] = (uint8_t)atoi(text);
+        text += strspn(text, "0123456789");
+        text += *text == '.';
+    }
+    naval_fit_mend(ship, fit);
 }
+
+static int test_orders_of(int rival, NavalOrders *orders)
+{
+    const char *text = port_setting("SOAL_NAVAL_ORDERS", ""), *theirs = strchr(text, '|');
+    int turn = naval_session_match()->turn, phase;
+
+    memset(orders, 0, sizeof *orders);
+    if (rival) text = theirs ? theirs + 1 : NULL;
+    for (; turn > 1 && text; turn--) {
+        text = strchr(text, ';') ? strchr(text, ';') + 1 : NULL;
+        if (text && !rival && theirs && text > theirs) text = NULL;
+    }
+    if (!text || !*text || *text == ';' || *text == '|') return 0;
+    for (phase = 0; phase < NAVAL_PHASES; phase++) {
+        int kind = 0, what = 0, until = 0;
+        sscanf(text, "%d.%d.%d", &kind, &what, &until);
+        orders->phase[phase] = (NavalOrder){(uint8_t)kind, (uint8_t)what, (uint8_t)until};
+        text += strcspn(text, ",;|");
+        if (*text == ',') text++;
+    }
+    return 1;
+}
+
+static int test_orders(NavalOrders *orders) { return test_orders_of(0, orders); }
+static int test_rival(NavalOrders *orders) { return test_orders_of(1, orders); }
 
 static void testing(void)
 {
@@ -236,6 +311,7 @@ static void testing(void)
         how = port_setting("SOAL_NAVAL", "");
         b.pilot = (int)port_setting_number("SOAL_NAVAL_PILOT", -1);
         naval_session_test_seed = (uint32_t)port_setting_number("SOAL_NAVAL_SEED", 0);
+        naval_session_test_rival = test_rival;
         ships[0] = atoi(list);
         if (strchr(list, ',')) ships[1] = atoi(strchr(list, ',') + 1);
     }
@@ -264,7 +340,7 @@ static void testing(void)
             else naval_link_join(by, how, port_setting("SOAL_NAVAL_NAME", "Guest"), port_naval_now());
         }
         b.luck = port_naval_now() | 1;
-        if (b.practice) naval_session_start("Captain", 1, 2, naval_battle_ship, port_naval_now());
+        if (b.practice) naval_session_start("Captain", 1, 2, port_naval_now());
     }
     if (!b.practice && naval_session_stage() == NAVAL_STAGE_NONE) {
         static char told[32];
@@ -285,14 +361,19 @@ static void testing(void)
             return;
         }
         if (naval_link_state() != NAVAL_LINK_LINKED) return;
-        naval_session_start(port_setting("SOAL_NAVAL_NAME", "Captain"), 0, 2, naval_battle_ship, port_naval_now());
+        naval_session_start(port_setting("SOAL_NAVAL_NAME", "Captain"), 0, 2, port_naval_now());
     }
     stage = naval_session_stage();
     if ((int)stage != last_stage) port_log("naval: stage %d at retrace %u", stage, port_frame);
     last_stage = (int)stage;
     if (stage == NAVAL_STAGE_DOCK && !naval_session_am_ready()) {
-        naval_session_choose(ships[0]);
-        if (b.practice) naval_session_practice_rival(ships[1]);
+        NavalFit fit;
+        test_fit(0, ships[0], &fit);
+        naval_session_choose(ships[0], &fit);
+        if (b.practice) {
+            test_fit(1, ships[1], &fit);
+            naval_session_practice_rival(ships[1], &fit);
+        }
         naval_session_ready(1);
     }
 }
@@ -310,7 +391,11 @@ void port_naval_frame(void)
     naval_screen_frame(b.scene && naval_session_stage() >= NAVAL_STAGE_PLANNING, b.pilot >= 0);
     if (naval_session_stage() == NAVAL_STAGE_PLANNING && b.pilot >= 0 && naval_session_table_open()) {
         NavalOrders orders;
-        naval_plan(naval_session_match(), mine(), b.pilot, &b.luck, &orders);
+        if (!test_orders(&orders)) {
+            double began = port_sys_seconds();
+            naval_plan(naval_session_match(), mine(), b.pilot, &b.luck, &orders);
+            port_log("naval: the planner of skill %d took %.1f ms", b.pilot, (port_sys_seconds() - began) * 1e3);
+        }
         naval_session_order(&orders);
     }
     if (naval_session_stage() == NAVAL_STAGE_SHOWING) {

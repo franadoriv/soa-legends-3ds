@@ -21,6 +21,9 @@ void navalSortGroup(struct mldGroup *group, const char *path);
 void navalForgetGroup(struct mldGroup *group);
 void navalRequestModels(void);
 int navalModelsLoaded(void);
+void navalForgetSpecials(void);
+/* rdt_scriptact.c */
+void *navalCall(void *to);
 /* sb_camera_selection.c */
 int navalCameraTarget(int id);
 /* sb_ship_actors.c */
@@ -39,5 +42,6 @@ void navalWaitForOrders(void);
 void navalSetCommands(void);
 void navalSetResults(void);
 void navalForgetBattle(void);
+void navalSetStates(int side);
 
 #endif

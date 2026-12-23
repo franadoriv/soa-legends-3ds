@@ -4,6 +4,7 @@
 #include "game/system/mem_string.h"
 
 #ifdef PORT_GUEST
+#include "port_naval.h"
 extern s32 port_language(void);
 #endif
 
@@ -269,6 +270,9 @@ s32 scptCmdGosub(u16 flags, scptCommandRecord *record)
         u32 offset = (++cursor)->word & ~3U;
         cursor += offset >> 2;
     }
+#ifdef PORT_GUEST
+    if (port_naval_scene()) cursor = navalCall(cursor); /* a match's great cannons have their own scripts */
+#endif
     record->cursor = cursor;
     return 0;
 }

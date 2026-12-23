@@ -15,7 +15,7 @@ extern sbCommandSimulation *lbl_8034727C;
 extern sbCommandResultGroup sbExchangeResultGroups[2];
 extern s32 lbl_80347278, lbl_8034728C, lbl_80347290, lbl_80347294, lbl_803472B4, lbl_803472D0, lbl_803472D8;
 extern NavalStatusView lbl_80310A1C;
-extern MenuItemDefinition lbl_802D7E4C[]; /* the ships' weapons, from 400 */
+extern const char *itemGetName(s16);
 
 extern MenuSnapshot *sbMenuGetSnapshot(void);
 extern MenuActor *sbMenuGetEnemyShipStats(void);
@@ -28,8 +28,9 @@ extern void fadeResetIdleTimer(void);
 extern void fadeStartOut(f32 frames);
 extern u32 sndPlaySequence(s32, s32, s32);
 
-enum { KIND_AWAITING = -1, KIND_SHIP_ITEM = 1, KIND_GUARD = 3, KIND_WEAPON = 4, KIND_FOCUS = 6 };
-enum { REPAIR_ITEM = 490, EFFECT_WEAPON = 0x6B, NO_ATTRIBUTE = 6 };
+enum { KIND_AWAITING = -1, KIND_SHIP_ITEM = 1, KIND_GUARD = 3, KIND_WEAPON = 4, KIND_SPELL = 5, KIND_FOCUS = 6, KIND_CREW = 7 };
+enum { EFFECT_WEAPON = 0x6B, NO_ATTRIBUTE = 6 };
+enum { MISSES = 0, HITS = 1, HITS_WELL = 2, LEAVES = 3, STOPPED = 4 }; /* a result's hitStatus */
 enum { STATUS_AWAITING_ORDERS = 0, STATUS_ASSESSING_DAMAGE = 2 };
 
 /* -- the two ships' figures ----------------------------------------------------------------------------- */
@@ -47,20 +48,30 @@ static void clearActor(MenuActor *actor)
     for (i = 0; i < 5; i++) actor->actions[i] = actions[i];
 }
 
-/* The game's names of a ship and its weapons, by naval_ships.h's definition. */
+/* The game's names of a ship and its great cannon, by naval_ships.h's definition. */
 void navalLoadNames(MenuActor *actor, s32 definition)
 {
-    s32 slot, i, id;
+    const char *great;
+    s32 i;
 
     if (definition >= NAVAL_RIVAL) {
         sbMenuInitEnemyShipStats(actor, definition - NAVAL_RIVAL);
         return;
     }
     navalOwnShipName(definition, actor->text);
-    for (slot = 0; slot < 5; slot++) {
-        id = navalOwnWeapon(definition, slot);
-        for (i = 0; i < 0x11; i++) actor->actions[slot].text[i] = id >= 400 ? lbl_802D7E4C[id - 400].name[i] : 0;
-    }
+    great = navalOwnGreat(definition);
+    for (i = 0; i < 0x10 && great[i] != 0; i++) actor->actions[NAVAL_GREAT].text[i] = great[i];
+    for (; i < 0x11; i++) actor->actions[NAVAL_GREAT].text[i] = 0;
+}
+
+/* The game keeps a ship's temporary states as the turns left of four: attack and defence up, speed up, both down, magic
+ * blocked. */
+static void loadStates(MenuActor *actor, s32 phase, s32 acts, s32 own)
+{
+    actor->stat50 = port_naval_state(phase, acts, own, NAVAL_BOOSTED);
+    actor->delta52 = port_naval_state(phase, acts, own, NAVAL_QUICK);
+    actor->stat54 = port_naval_state(phase, acts, own, NAVAL_WEAKENED);
+    actor->delta56 = port_naval_state(phase, acts, own, NAVAL_SILENCED);
 }
 
 static void loadShip(MenuActor *actor, s32 own)
@@ -78,7 +89,8 @@ static void loadShip(MenuActor *actor, s32 own)
     actor->stat40 = port_naval_ship(own, NAVAL_ASK_DODGE);
     for (i = 0; i < 6; i++) actor->stats[i] = 10;
     for (i = 0; i < 5; i++) actor->actions[i].type = -1, actor->actions[i].id = -1;
-    for (i = 0; i < 4; i++) {
+    loadStates(actor, 0, 0, own);
+    for (i = 0; i < NAVAL_WEAPONS; i++) {
         kind = port_naval_weapon(own, i, NAVAL_ASK_KIND);
         if (kind < 0) continue;
         slot = port_naval_weapon(own, i, NAVAL_ASK_SLOT);
@@ -136,6 +148,8 @@ void navalNextTurn(void)
 {
     port_naval_turn_shown();
     loadSpirit();
+    loadStates(&sbMenuGetSnapshot()->actor, 0, 0, 1);
+    loadStates(sbMenuGetEnemyShipStats(), 0, 0, 0);
     lbl_8034727C->turnFlags[0] = 0;
     lbl_8034727C->turnFlags[1] = 0;
 }
@@ -162,8 +176,10 @@ static s32 resultFrames(s32 phase, s32 own)
     s32 i, frames = 60, shots = port_naval_act(phase, own, NAVAL_ACT_SHOTS);
 
     if (!port_naval_act(phase, own, NAVAL_ACT_DONE)) return 1;
+    if (port_naval_act(phase, own, NAVAL_ACT_KIND) == NAVAL_USE) frames = 90;
     for (i = 0; i < shots; i++) {
-        if (port_naval_weapon(own, port_naval_shot(phase, own, i, NAVAL_SHOT_WEAPON), NAVAL_ASK_KIND) == NAVAL_GREAT) return 1000;
+        s32 weapon = port_naval_shot(phase, own, i, NAVAL_SHOT_WEAPON);
+        if (weapon < NAVAL_WEAPONS && port_naval_weapon(own, weapon, NAVAL_ASK_KIND) == NAVAL_GREAT) return 1000;
         frames = 90;
     }
     return frames;
@@ -207,9 +223,16 @@ void navalTellScript(void)
     else if (ended) navalSink(loser = ended == 1);
 }
 
+/* The game's own marks of a ship's states at the beginning of a phase. */
+static s32 statusOf(s32 phase, s32 own)
+{
+    return (port_naval_state(phase, 0, own, NAVAL_BOOSTED) > 0) | (port_naval_state(phase, 0, own, NAVAL_QUICK) > 0) << 1 |
+           (port_naval_state(phase, 0, own, NAVAL_WEAKENED) > 0) << 2 | (port_naval_state(phase, 0, own, NAVAL_SILENCED) > 0) << 3;
+}
+
 static void command(sbPhaseCommand *order, s32 phase, s32 own)
 {
-    s32 weapon, kind = KIND_AWAITING;
+    s32 what, sort, kind = KIND_AWAITING;
 
     memZeroFill(order, sizeof *order);
     order->side = own ? 0 : 1;
@@ -221,12 +244,19 @@ static void command(sbPhaseCommand *order, s32 phase, s32 own)
         switch (port_naval_act(phase, own, NAVAL_ACT_KIND)) {
         case NAVAL_FOCUS: kind = KIND_FOCUS; break;
         case NAVAL_GUARD: kind = KIND_GUARD; break;
-        case NAVAL_REPAIR: kind = KIND_SHIP_ITEM; order->parameterId = REPAIR_ITEM; break;
+        case NAVAL_USE:
+            what = port_naval_act(phase, own, NAVAL_ACT_WHAT);
+            sort = port_naval_thing(own, what, NAVAL_ASK_SORT);
+            kind = sort == NAVAL_ITEM ? KIND_SHIP_ITEM : sort == NAVAL_SPELL ? KIND_SPELL : KIND_CREW;
+            order->parameterId = port_naval_thing(own, what, NAVAL_ASK_THING);
+            order->attribute = navalAttribute(sort, order->parameterId);
+            break;
         case NAVAL_FIRE:
             kind = KIND_WEAPON;
-            weapon = port_naval_act(phase, own, NAVAL_ACT_WEAPON);
-            order->mode = port_naval_weapon(own, weapon, NAVAL_ASK_KIND);
-            order->actionIndex = port_naval_weapon(own, weapon, NAVAL_ASK_SLOT);
+            what = port_naval_act(phase, own, NAVAL_ACT_WHAT);
+            order->mode = port_naval_weapon(own, what, NAVAL_ASK_KIND);
+            order->actionIndex = port_naval_weapon(own, what, NAVAL_ASK_SLOT);
+            order->parameterId = port_naval_weapon(own, what, NAVAL_ASK_NUMBER);
             order->effectId = EFFECT_WEAPON;
             if (order->mode == NAVAL_TORPEDO) order->endPhase = port_naval_act(phase, own, NAVAL_ACT_LAUNCHED) - 1;
             else if (order->mode == NAVAL_BATTERY) order->endPhase = NAVAL_PHASES - 1;
@@ -236,6 +266,7 @@ static void command(sbPhaseCommand *order, s32 phase, s32 own)
     order->kind = kind;
     order->startingSpirit = port_naval_act(phase, own, NAVAL_ACT_SPIRIT_BEFORE);
     order->remainingSpirit = order->startingSpirit;
+    order->statusBefore = statusOf(phase, own);
 }
 
 /* sbAdvanceCommandResultBanks's place: this turn's orders, both ships'. */
@@ -254,8 +285,8 @@ void navalSetCommands(void)
         memZeroFill(&lbl_8034727C->enemyResults[phase], sizeof(sbCommandResultGroup));
         lbl_8034727C->playerResults[phase].spiritDelta = port_naval_act(phase, 1, NAVAL_ACT_SPIRIT);
         lbl_8034727C->enemyResults[phase].spiritDelta = port_naval_act(phase, 0, NAVAL_ACT_SPIRIT);
-        lbl_8034727C->playerResults[phase].hpRecovery = port_naval_act(phase, 1, NAVAL_ACT_REPAIRED);
-        lbl_8034727C->enemyResults[phase].hpRecovery = port_naval_act(phase, 0, NAVAL_ACT_REPAIRED);
+        lbl_8034727C->playerResults[phase].hpRecovery = port_naval_act(phase, 1, NAVAL_ACT_MENDED);
+        lbl_8034727C->enemyResults[phase].hpRecovery = port_naval_act(phase, 0, NAVAL_ACT_MENDED);
     }
 }
 
@@ -277,33 +308,46 @@ static sbCommandResult *addResult(sbCommandResultGroup *group, const sbPhaseComm
     return result;
 }
 
+static void setHit(sbCommandResult *result, s32 phase, s32 own, s32 shot)
+{
+    static const s8 statuses[4] = {MISSES, HITS, HITS_WELL, STOPPED};
+
+    result->hitStatus = statuses[port_naval_shot(phase, own, shot, NAVAL_SHOT_RESULT) & 3];
+    result->damage = port_naval_shot(phase, own, shot, NAVAL_SHOT_DAMAGE);
+}
+
 /* What one ship does in a phase, as the battle shows it: its order first when that is not a shot of its own, then the
  * shots that hit or miss now. */
 static void showAct(sbCommandResultGroup *group, s32 phase, s32 own)
 {
     sbCommandPhase *row = &lbl_8034727C->phaseRows[phase];
     sbPhaseCommand shotOrder, *order = own ? &row->playerCommand : &row->enemyCommand;
-    sbCommandResult *result;
+    sbCommandResult *result, *ordered = 0;
     s32 i, weapon, shots = port_naval_act(phase, own, NAVAL_ACT_SHOTS);
 
     memZeroFill(group, sizeof *group);
     group->spiritDelta = port_naval_act(phase, own, NAVAL_ACT_SPIRIT);
-    group->hpRecovery = port_naval_act(phase, own, NAVAL_ACT_REPAIRED);
+    group->hpRecovery = port_naval_act(phase, own, NAVAL_ACT_MENDED);
     if (order->kind != KIND_WEAPON) {
-        result = addResult(group, order);
-        if (order->kind == KIND_AWAITING) result->parameterId = STATUS_ASSESSING_DAMAGE;
-    } else if (order->mode == NAVAL_TORPEDO) addResult(group, order)->hitStatus = 3; /* it leaves */
+        ordered = addResult(group, order);
+        if (order->kind == KIND_AWAITING) ordered->parameterId = STATUS_ASSESSING_DAMAGE;
+        if (port_naval_act(phase, own, NAVAL_ACT_FAILED)) ordered->hitStatus = MISSES;
+    } else if (order->mode == NAVAL_TORPEDO) addResult(group, order)->hitStatus = LEAVES;
     for (i = 0; i < shots && group->resultCount < 8; i++) {
         weapon = port_naval_shot(phase, own, i, NAVAL_SHOT_WEAPON);
+        if (weapon >= NAVAL_WEAPONS) { /* a spell's or a bomb's: the order's own result */
+            if (ordered != 0) setHit(ordered, phase, own, i), group->damage += ordered->damage;
+            continue;
+        }
         shotOrder = *order;
+        shotOrder.attribute = NO_ATTRIBUTE;
         shotOrder.kind = KIND_WEAPON;
         shotOrder.mode = port_naval_weapon(own, weapon, NAVAL_ASK_KIND);
         shotOrder.actionIndex = port_naval_weapon(own, weapon, NAVAL_ASK_SLOT);
-        shotOrder.parameterId = 0;
+        shotOrder.parameterId = port_naval_weapon(own, weapon, NAVAL_ASK_NUMBER);
         shotOrder.effectId = EFFECT_WEAPON;
         result = addResult(group, &shotOrder);
-        result->hitStatus = port_naval_shot(phase, own, i, NAVAL_SHOT_RESULT);
-        result->damage = port_naval_shot(phase, own, i, NAVAL_SHOT_DAMAGE);
+        setHit(result, phase, own, i);
         group->damage += result->damage;
     }
     if (group->resultCount == 0) { /* its order is a shot the ship sank before firing */
@@ -334,6 +378,16 @@ void navalSetResults(void)
     }
     if (snapshot->actor.current <= 0) lbl_8034727C->phaseRows[phase].outcome = 2, lbl_8034727C->outcome = lbl_80347278 = 3;
     else if (rival->current <= 0) lbl_8034727C->phaseRows[phase].outcome = 1, lbl_8034727C->outcome = lbl_80347278 = 1;
+}
+
+/* sbApplyTargetHpAndConditions, sbApplyActingShipRecoveryAndBuffs: one side's act is seen now, and what it did to both
+ * ships' states with it. */
+void navalSetStates(s32 side)
+{
+    s32 phase = lbl_803472B4, acts = 1 + (side != (port_naval_first(phase) ? 0 : 1));
+
+    loadStates(&sbMenuGetSnapshot()->actor, phase, acts, 1);
+    loadStates(sbMenuGetEnemyShipStats(), phase, acts, 0);
 }
 
 /* The match's battle has four phases whoever is in the party. */

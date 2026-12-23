@@ -25,6 +25,7 @@ int port_card_read(int32_t channel, uint32_t address, void *target, uint32_t len
 #define DATA_BYTES 0x3200
 
 /* In the data. */
+#define STATE 0x10
 #define CAPTAIN 0x10
 #define CAPTAIN_BYTES 11
 #define LEVEL 0x1B
@@ -106,6 +107,48 @@ uint32_t naval_ships_from_flags(const uint8_t *flags, const uint8_t *variables)
         ships |= 1u << i;
     }
     return ships;
+}
+
+/* In the game's state. */
+#define CHARACTER 0x5C /* bytes each */
+#define LEARNED 0x2C   /* in a character: a bit for each spell, from the lowest */
+#define PARTY 0x328
+#define INVENTORY 0x354
+#define SPLIT_INVENTORY (0xC48 + 0x2C) /* the other half's while the party is split */
+#define INVENTORY_PLACES 510
+#define SHIP_FITTED (0x1568 + 0x18) /* five guns, three parts */
+#define RECRUITED 0x40F        /* the flag of the first of the crew */
+#define BOTH_JOINED 1          /* who has this ship has sailed with all six officers */
+
+static void add_goods(NavalKnown *known, int number)
+{
+    if (number >= 400 && number < 440) naval_known_add(known, NAVAL_GUN_PIECE, number);
+    else if (number >= 440 && number < 470) naval_known_add(known, NAVAL_FIGUREHEAD + (number - 440) / 10, number);
+    else if (number >= 480 && number < 510) naval_known_add(known, NAVAL_ITEM, number);
+}
+
+void naval_pieces_from_state(const uint8_t *state, const uint8_t *flags, NavalKnown *known)
+{
+    unsigned joined = 3; /* the first two; of those still to come the state holds what they will bring, spells too */
+    int i, k;
+
+    for (i = 0; i < 8; i++)
+        if (state[PARTY + i] < 6) joined |= 1u << state[PARTY + i];
+    if (flag_set(flags, met[BOTH_JOINED].flag)) joined = 0x3F;
+    naval_known_common(known);
+    for (k = 0; k < 2; k++)
+        for (i = 0; i < INVENTORY_PLACES; i++) {
+            const uint8_t *entry = state + (k ? SPLIT_INVENTORY : INVENTORY) + i * 4;
+            if ((int8_t)entry[2] > 0) add_goods(known, (int)be16(entry));
+        }
+    for (i = 0; i < 8; i++) add_goods(known, (int)be16(state + SHIP_FITTED + i * 2));
+    for (i = 0; i < 6; i++)
+        for (k = 0; k < 36; k++)
+            if (joined >> i & 1 && state[i * CHARACTER + LEARNED + k / 8] >> k % 8 & 1) naval_known_add(known, NAVAL_SPELL, k);
+    for (i = 0; i < 22; i++)
+        if (flag_set(flags, RECRUITED + (unsigned)i)) naval_known_add(known, NAVAL_MATE, i);
+    for (i = 0; i < 6; i++)
+        if (joined >> i & 1) naval_known_add(known, NAVAL_OFFICER_PIECE, i);
 }
 
 /* The card's own checksums: the sum of the halfwords and of their complements, never FFFF. */
@@ -237,6 +280,7 @@ static void describe(Found *found, int slot, const uint8_t *file)
         save->minutes = (int)(seconds / 60 % 60);
     }
     save->ships = naval_ships_from_flags(data + FLAGS, data + VARIABLES);
+    naval_pieces_from_state(data + STATE, data + FLAGS, &save->pieces);
     memcpy(found->date, data + DATE, DATE_BYTES);
 }
 

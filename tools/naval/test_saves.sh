@@ -13,7 +13,7 @@ clang=${CLANG:-$(command -v clang-18 || command -v clang)}
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 flags="-std=gnu99 -Wall -Wextra -g -O1 -fno-omit-frame-pointer -Iport/host"
-sources="port/host/naval_saves.c port/host/naval_ships.c tools/naval/saves_test.c"
+sources="port/host/naval_saves.c port/host/naval_ships.c port/host/naval_gear.c tools/naval/saves_test.c"
 built=
 for way in "-m32 -fsanitize=address,undefined -fno-sanitize-recover=all" "-fsanitize=address,undefined \
 -fno-sanitize-recover=all" "-m32" ""; do

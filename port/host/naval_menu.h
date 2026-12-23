@@ -5,7 +5,7 @@
 #define NAVAL_MENU_H
 
 #include "naval_ui.h"
-#include "naval_rules.h"
+#include "naval_words.h"
 
 typedef enum NavalMenuNext { NAVAL_MENU_STAYS, NAVAL_MENU_LEAVES /* to the title */, NAVAL_MENU_SAILS /* to the battle */ } NavalMenuNext;
 
@@ -27,10 +27,7 @@ int naval_table_sound(void);
 void naval_table_seen(int phase, int acts);
 
 /* naval_battle.c */
-const char *naval_ship_name(int ship);
-const char *naval_weapon_name(int ship, int weapon); /* `weapon`: NavalShip's */
-void naval_battle_prepare(int practice);             /* before the session starts */
-void naval_battle_ship(int id, int free_battle, NavalShip *ship);
+void naval_battle_prepare(int practice); /* before the session starts */
 
 /* naval_screen.c, once a retrace: a match's battle is shown (else the menus, or nothing); `piloted`: a planner gives the
  * orders, for tests. */

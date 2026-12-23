@@ -46,21 +46,25 @@ static struct {
     u32 texture[8]; /* GXTexObj */
 } w;
 
-/* The game's names of the ships and their weapons, for the menus and the order table. */
+/* The game's names of the ships and of all that goes on them, for the menus and the order table. */
 static void giveNames(void)
 {
     MenuActor actor;
-    s32 ship, i;
+    char name[NAVAL_TEXT];
+    s32 ship, slot, piece, great;
 
     for (ship = 0; ship < NAVAL_SHIPS; ship++) {
         memZeroFill(&actor, sizeof actor);
         navalLoadNames(&actor, port_naval_class(ship, NAVAL_ASK_DEFINITION));
-        port_naval_name(ship, -1, actor.text);
-        for (i = 0; i < NAVAL_WEAPONS; i++) {
-            s32 slot = port_naval_class_slot(ship, i);
-            port_naval_name(ship, i, slot >= 0 ? actor.actions[slot].text : "");
-        }
+        port_naval_name(ship, 0, actor.text);
+        slot = port_naval_class_slot(ship);
+        port_naval_name(ship, 1, slot >= 0 ? actor.actions[slot].text : "");
     }
+    for (piece = 1; piece < NAVAL_PIECES; piece++)
+        for (great = 0; great < 2; great++) {
+            navalPieceName(port_naval_piece(piece, NAVAL_ASK_SORT), port_naval_piece(piece, great ? NAVAL_ASK_GREAT : NAVAL_ASK_SMALL), name);
+            port_naval_piece_name(piece, great, name);
+        }
 }
 
 /* The music, once a frame: the song the screen wants (port_naval_song) is a bank of the disc's own, "m0" and its number, whose
@@ -221,7 +225,7 @@ void navalForgetPlates(void)
     plates.memory = 0;
 }
 
-/* The match's battle: a new game with its four first characters, since the ship battle has four crew members give the
+/* The match's battle: a new game with the captain's four officers, since the ship battle has four crew members give the
  * orders, in the match's scene. The captain's saved game is not touched. */
 static void sail(void)
 {
@@ -234,7 +238,7 @@ static void sail(void)
     memZeroFill(lbl_8030A794, 0xCC0);
     scptSetSystemVar15(0);
     lbl_803475D4 = 1;
-    for (i = 0; i < 4; i++) partyInsertCharacter(i);
+    for (i = 0; i < 4; i++) partyInsertCharacter(port_naval_officer(i));
     sprintf(scene, "ME%03dA.sct", port_naval_arena());
     mapPrepareWarpByName(scene);
     mainSetMode(6);

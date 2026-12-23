@@ -10,14 +10,17 @@
 enum {
     NAVAL_ASK_HULL_MOST, NAVAL_ASK_HULL, NAVAL_ASK_SPIRIT_MOST, NAVAL_ASK_SPIRIT, NAVAL_ASK_SPIRIT_GAIN,
     NAVAL_ASK_DEFENCE, NAVAL_ASK_DODGE, NAVAL_ASK_DEFINITION, /* naval_ships.h's */
-    NAVAL_ASK_SCENE, NAVAL_ASK_RIVAL_THERE /* where its model is: the scene's number, and whether it is the rival there */
+    NAVAL_ASK_SCENE, NAVAL_ASK_RIVAL_THERE, /* where its model is: the scene's number, and whether it is the rival there */
+    NAVAL_ASK_SPECIAL /* it has a great cannon, and so a scene of the story for it */
 };
 /* What a weapon is asked for. */
-enum { NAVAL_ASK_KIND, NAVAL_ASK_COST, NAVAL_ASK_ACCURACY, NAVAL_ASK_SLOT, NAVAL_ASK_POWER };
+enum { NAVAL_ASK_KIND, NAVAL_ASK_COST, NAVAL_ASK_ACCURACY, NAVAL_ASK_SLOT, NAVAL_ASK_POWER, NAVAL_ASK_NUMBER /* the game's, -1 a rival's own */ };
+/* What a thing on a ship, or a piece of naval_gear.h, is asked for. */
+enum { NAVAL_ASK_SORT, NAVAL_ASK_THING /* the game's number of it on this ship */, NAVAL_ASK_SMALL, NAVAL_ASK_GREAT /* on a small ship and on a great one */ };
 /* What an act is asked for. */
 enum {
-    NAVAL_ACT_DONE, NAVAL_ACT_KIND, NAVAL_ACT_WEAPON, NAVAL_ACT_LAUNCHED, NAVAL_ACT_SHOTS, NAVAL_ACT_SPIRIT,
-    NAVAL_ACT_REPAIRED, NAVAL_ACT_MY_HULL, NAVAL_ACT_THEIR_HULL, NAVAL_ACT_SPIRIT_BEFORE
+    NAVAL_ACT_DONE, NAVAL_ACT_KIND, NAVAL_ACT_WHAT, NAVAL_ACT_FAILED, NAVAL_ACT_LAUNCHED, NAVAL_ACT_SHOTS, NAVAL_ACT_SPIRIT,
+    NAVAL_ACT_MENDED, NAVAL_ACT_MY_HULL, NAVAL_ACT_THEIR_HULL, NAVAL_ACT_SPIRIT_BEFORE
 };
 enum { NAVAL_SHOT_WEAPON, NAVAL_SHOT_RESULT, NAVAL_SHOT_DAMAGE, NAVAL_SHOT_FROM };
 
@@ -35,6 +38,9 @@ void port_naval_left(void);       /* the battle's scene has ended */
 int port_naval_ship(int own, int what);
 int port_naval_arena(void);       /* the number of the scene the match is fought in */
 int port_naval_weapon(int own, int weapon, int what);
+int port_naval_thing(int own, int thing, int what);
+int port_naval_officer(int phase); /* who gives this captain's orders in it: the game's character */
+int port_naval_state(int phase, int acts, int own, int state); /* turns left of it once `acts` (0 to 2) of the phase are seen */
 int port_naval_phases(void);      /* played in the turn shown */
 int port_naval_first(int phase);  /* 1 this captain's ship acts first, 0 the other's */
 int port_naval_act(int phase, int own, int what);
@@ -46,8 +52,10 @@ enum { NAVAL_NEXT_STAYS, NAVAL_NEXT_TITLE, NAVAL_NEXT_BATTLE };
 int port_naval_offered(void);     /* the title shows the option */
 int port_naval_returns(void);     /* a match has ended: the title opens its result instead of itself */
 int port_naval_class(int ship, int what);        /* naval_ships.h's table: NAVAL_ASK_DEFINITION */
-int port_naval_class_slot(int ship, int weapon); /* the game's number of its weapon, -1 none */
-void port_naval_name(int ship, int weapon, const char *name); /* the game's names; `weapon` NavalShip's, -1 the ship's own */
+int port_naval_class_slot(int ship); /* where the game keeps its great cannon, -1 it has none */
+void port_naval_name(int ship, int great, const char *name); /* the game's names: the ship's, or its great cannon's */
+int port_naval_piece(int piece, int what);
+void port_naval_piece_name(int piece, int great, const char *name); /* on a small ship, on a great one */
 void port_naval_menu_open(void);
 void port_naval_sail(void);       /* the battle's scene is asked for */
 int port_naval_menu_step(void);   /* once a frame of the title: NAVAL_NEXT_ */

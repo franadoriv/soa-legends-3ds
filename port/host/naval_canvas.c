@@ -12,7 +12,7 @@ extern const uint8_t naval_art[]; /* made by tools/build/build.py from port/3ds/
 
 /* -- pictures ------------------------------------------------------------------------------------------- */
 
-#define PICTURES_MOST 80
+#define PICTURES_MOST 128
 
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static int le16(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -25,7 +25,7 @@ const NavalPicture *naval_picture(const char *name)
 
     if (count < 0) { /* "NART", their number, then for each a name of 20 bytes, w, h, channels and where it is */
         count = (int)le32(naval_art + 4);
-        if (count > PICTURES_MOST) count = PICTURES_MOST;
+        if (count > PICTURES_MOST) port_fatal("naval: %d pictures, room for %d", count, PICTURES_MOST);
         for (i = 0; i < count; i++) {
             const uint8_t *e = naval_art + 8 + 32 * i;
             pictures[i].name = (const char *)e;

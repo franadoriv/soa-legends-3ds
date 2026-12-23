@@ -2021,6 +2021,20 @@ static f32 unit21LayerDepth(hudSpriteTaskWork *work)
     return (f32)(-(0.001*(f64)work->delay-(f64)(0.01f+work->depth)));
 }
 
+#ifdef PORT_GUEST
+/* The port: what jumps on a ship's panel goes where the panel does (sb_status_panel_and_impact.c). */
+extern void port_hud_anchor(s32 percent);
+extern s32 sbStatusPanelAnchor(const void *panel);
+#define PANEL_TILE(work,...) do { \
+    s32 anchor=sbStatusPanelAnchor((work)->sprite.source); \
+    if (anchor!=0) port_hud_anchor(anchor); \
+    spriteDrawTile(__VA_ARGS__); \
+    if (anchor!=0) port_hud_anchor(0); \
+} while (0)
+#else
+#define PANEL_TILE(work,...) spriteDrawTile(__VA_ARGS__)
+#endif
+
 /* NON_MATCHING: hudUpdateFadingSpriteTask - pass 1: complete typed fade callback uses original float-to-word casts and preserves floating zero-lifetime division and ordered clamp. */
 void hudUpdateFadingSpriteTask(UnkTask *input)
 {
@@ -2052,7 +2066,7 @@ void hudUpdateFadingSpriteTask(UnkTask *input)
         hudSetDrawContextTint(&context,work->tint,work->alpha);
         depth=unit21LayerDepth(work);
         if (drawStatePush(&context)!=0) {
-            spriteDrawTile(&work->sprite.x,0,0x23,priorityToDepth(depth)); drawStatePop(0);
+            PANEL_TILE(work,&work->sprite.x,0,0x23,priorityToDepth(depth)); drawStatePop(0);
         }
     }
 }
@@ -2140,7 +2154,7 @@ void hudUpdateBouncingDigitTask(UnkTask *input)
         depth=work->depth-0.05f;
         if (lbl_803475CC==6 && (sbStatusPanelActiveResource==0 || lbl_80311AD4.mode==15)) return;
         if (drawStatePush(&context)!=0) {
-            spriteDrawTile(&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
+            PANEL_TILE(work,&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
         }
     }
 }
@@ -2200,7 +2214,7 @@ void hudUpdatePulsingIconTask(UnkTask *input)
         drawStateInitDefault(&context); context.alpha=work->alpha; context.red=context.green=context.blue=1.0f;
         depth=unit21LayerDepth(work);
         if (drawStatePush(&context)!=0) {
-            spriteDrawTile(&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
+            PANEL_TILE(work,&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
         }
     }
 }
@@ -2264,7 +2278,7 @@ void hudUpdateDissolvingIconStripTask(UnkTask *input)
         context.alpha=work->alpha; context.red=context.green=context.blue=1.0f;
         depth=0.01f+work->depth;
         if (drawStatePush(&context)!=0) {
-            spriteDrawTile(&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
+            PANEL_TILE(work,&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
         }
     }
 }
@@ -2730,7 +2744,7 @@ void hudUpdateZoomingIconTask(UnkTask *input)
         context.alpha=work->alpha; context.red=context.green=context.blue=1.0f;
         depth=unit21LayerDepth(work);
         if (drawStatePush(&context)!=0) {
-            spriteDrawTile(&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
+            PANEL_TILE(work,&work->sprite.x,0,0x22,priorityToDepth(depth)); drawStatePop(0);
         }
     }
 }

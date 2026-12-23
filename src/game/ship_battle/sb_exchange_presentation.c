@@ -2,6 +2,7 @@
 #include "game/ship_battle/sb_status_panel_and_impact.h"
 #ifdef PORT_GUEST
 #include "port_naval.h"
+extern const char *itemGetName(s16);
 #endif
 
 typedef sbCommandResultGroup Group;
@@ -285,6 +286,10 @@ const char *sbGetResultActionName(s32 side,Result *result)
 {
     NameStats *enemyWeaponNames=(NameStats *)sbMenuGetEnemyShipStats(); Inventory *snapshot=sbMenuGetSnapshot();
     s32 commandKind=result->kind; s16 labelIndex; const char *actionName;
+#ifdef PORT_GUEST
+    /* A match's ships bear guns of their captains' choice, several of a kind: each by its own name. */
+    if (commandKind==4 && result->parameterId>=400 && port_naval_scene()) return itemGetName(result->parameterId);
+#endif
     if (commandKind==-1) commandKind=8;
     actionName=sbItemActionAndCommandNameMap.fixedCommandNames[commandKind];
     if (actionName==0) {
@@ -313,6 +318,9 @@ void sbApplyTargetHpAndConditions(s32 side)
     u16 clearMask=0,buffMask=0,conditionMask=0;
     s32 hpDelta,panelMode,panelIndex,statusActive;
     Ship *ship; Stats *stats;
+#ifdef PORT_GUEST
+    if(port_naval_scene()) navalSetStates(side);
+#endif
     if (sbExchangeResultGroups[0].results[0].side==side) group=&sbExchangeResultGroups[0];
     if (side==0) {
         hpDelta=-group->damage; ship=shipFindById(lbl_803472AC); stats=&sbMenuGetEnemyShipStats()[ACTOR(ship)];
@@ -361,6 +369,9 @@ void sbApplyActingShipRecoveryAndBuffs(s32 side)
 {
     u16 clearMask=0,conditionMask=0,buffMask=0;
     s32 hpDelta,panelMode,panelIndex,statusActive; Ship *ship;
+#ifdef PORT_GUEST
+    if(port_naval_scene()) navalSetStates(side);
+#endif
     if (side==0) {
         hpDelta=lbl_8034727C->playerResults[lbl_803472B4].hpRecovery; ship=shipFindById(lbl_803472B0); sbMenuGetSnapshot();
         statusActive=sbIsShipStatusActive(0,0,2); if(statusActive!=0) buffMask=(u16)(clearMask|0x400); if(statusActive==0) clearMask|=0x400;
