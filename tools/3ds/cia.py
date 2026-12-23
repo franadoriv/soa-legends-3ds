@@ -44,8 +44,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "build"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "naval"))
 import banner  # noqa: E402
 import disc_art  # noqa: E402
+import portraits  # noqa: E402
 import png  # noqa: E402
 import symbols  # noqa: E402
 import texture  # noqa: E402
@@ -406,6 +408,7 @@ def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None, single=False, l
                        stdout=subprocess.DEVNULL)
     shutil.copyfile(empty, romfs / "card.raw")
     own = texture.pack(romfs / "textures")
+    portraits.pack(disc / "files", romfs / "naval")  # the ships as the naval battles' menus show them (naval_canvas.c)
     if elf:
         symbols.write(elf, romfs / "symbols.txt")
     print("RomFS: %d disc files (%.1f MB), settings, the card, %d pictures" % (count, total / 1048576, len(own)))

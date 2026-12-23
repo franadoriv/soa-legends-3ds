@@ -16,6 +16,7 @@ static int enabled = -1;
 #ifndef __3DS__
 static const char *dump;
 static unsigned every;
+static const uint8_t *shown = port_bottom_picture; /* the picture last made */
 #endif
 
 /* The chart in flight (SOAL_BOTTOM_MAP, the debug menu's "Bottom map (sky)"); the field's minimap has a switch of its
@@ -276,6 +277,25 @@ void port_bottom_frame(void)
     __atomic_store_n(&sky_frame, sky_map() && word(0x803475CC) == 6, __ATOMIC_RELAXED);
 #endif
     int lit = port_bottom_lit();
+    static int naval;
+    int ours = port_naval_bottom();
+    if (ours) { /* the naval battles' menus and order table */
+        naval = 1;
+#ifdef __3DS__
+        if (ours == 2) {
+            uint8_t *canvas = port_3ds_bottom_canvas();
+            if (canvas) port_naval_bottom_draw(canvas), port_3ds_bottom_submit_canvas();
+        }
+        port_3ds_bottom_light(lit);
+        port_time_pop();
+#else
+        static uint8_t canvas[320 * 240 * 3];
+        if (ours == 2) port_naval_bottom_draw(canvas);
+        shown = canvas;
+        if (dump && !(port_frame % every)) dump_picture(shown);
+#endif
+        return;
+    }
     int show = lit && sample(&now);
     /* else a field's minimap (bottom_minimap.c) */
     int field = lit && !show && port_minimap_sample(&now);
@@ -291,6 +311,7 @@ void port_bottom_frame(void)
 #endif
     int changed = field ? !visible || last.variant != BOTTOM_MINIMAP || port_minimap_due(&now, &last)
                         : show != visible || (show && schedule(&now, &last, capture));
+    if (naval) naval = 0, changed = 1; /* back from the naval battles' picture */
     show |= field;
     if (changed) {
         visible = show;
@@ -304,11 +325,14 @@ void port_bottom_frame(void)
     port_3ds_bottom_light(lit);
     port_time_pop();
 #else
-    static const uint8_t *picture = port_bottom_picture;
-    if (changed) picture = show ? port_bottom_compose(&now) : port_bottom_picture;
-    if (capture) dump_picture(picture);
+    if (changed) shown = show ? port_bottom_compose(&now) : port_bottom_picture;
+    if (capture) dump_picture(shown);
 #endif
 }
+
+#ifndef __3DS__
+const uint8_t *port_bottom_shown(void) { return port_bottom_lit() ? shown : NULL; }
+#endif
 
 /* akFIO's 4 KiB history is the previous output, initially zero. Bound both
  * streams: a short read or a bad match must leave the parchment intact. */

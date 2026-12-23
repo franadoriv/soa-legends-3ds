@@ -65,7 +65,10 @@ GROUPS = {
     # The game's files are in folders by subsystem; their stems are unique (tools/move_units.py).
     "game": (["src/game/**/*.c"], ["-std=gnu89", "-w", "-Dmain=game_main", "-Dvsprintf=port_vsprintf",
                                 "-Dvprintf=port_vprintf", "-Dsprintf=port_sprintf", "-I", "include",
-                                "-I", f"build/{VERSION}/include", *SHIM]),
+                                "-I", "port/include", "-I", f"build/{VERSION}/include", *SHIM]),
+    # The port's own screens and hooks that live among the game's code (docs/naval-battles.md): with its headers.
+    "naval": (["port/guest/naval/*.c"], ["-std=gnu99", "-Wall", "-Wno-unknown-pragmas", "-Dsprintf=port_sprintf",
+                                         "-I", "include", "-I", f"build/{VERSION}/include", *SHIM]),
     "ninja": (["extern/ninja/src/ninja/*.c"], ["-std=gnu89", "-w", "-I", "extern/ninja/include",
                                                *SDK_INCLUDES, *SHIM]),
     # SDK sources that run as they are: they compute on memory, or (GX) write the graphics FIFO, which
@@ -214,6 +217,36 @@ def bottom_picture():
             "const uint8_t port_bottom_picture[320 * 240 * 3] __attribute__((aligned(4))) = {\n%s\n};\n"
             % (source.relative_to(ROOT).as_posix(), rows))
     write_if_changed(GEN / "bottom_picture.c", text)
+
+
+def naval_art():
+    # The naval battles' pictures, port/3ds/naval/*.png, as one block the program holds (port/host/naval_canvas.c):
+    # "NART", how many, then for each its name (20 bytes), width, height, channels (3: no alpha) and where its pixels are.
+    import hashlib
+    import png
+
+    heads, pixels = bytearray(), bytearray()
+    sources = sorted((ROOT / "port" / "3ds" / "naval").glob("*.png"))
+    start = 8 + 32 * len(sources)
+    for source in sources:
+        width, height, data = png.read(source)
+        channels = 4
+        if min(data[3::4]) == 255:
+            channels, plain = 3, bytearray(width * height * 3)
+            for k in range(3):
+                plain[k::3] = data[k::4]
+            data = plain
+        heads += struct.pack("<20sHHB3xI", source.stem.encode(), width, height, channels, start + len(pixels))
+        pixels += data
+        pixels += bytes(-len(pixels) % 4)
+    block = b"NART" + struct.pack("<I", len(sources)) + bytes(heads) + bytes(pixels)
+    path = GEN / "naval_art.bin"
+    if not path.is_file() or path.read_bytes() != block:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(block)
+    write_if_changed(GEN / "naval_art.c", "/* the pictures of port/3ds/naval, made by build.py; sum %s */\n"
+                     "__asm__(\".section .rodata\\n.balign 4\\n.globl naval_art\\nnaval_art:\\n\"\n"
+                     "        \".incbin \\\"%s\\\"\\n.previous\\n\");\n" % (hashlib.sha1(block).hexdigest(), path.as_posix()))
 
 
 # -- function addresses stored in data ------------------------------------------------------------------
@@ -514,7 +547,8 @@ def main():
         for pattern in patterns:
             jobs += [(group, source, flags, stamp) for source in sorted(ROOT.glob(pattern))]
     bottom_picture()
-    for source in ("funcptrs.c", "bottom_picture.c"):
+    naval_art()
+    for source in ("funcptrs.c", "bottom_picture.c", "naval_art.c"):
         jobs.append(("host", GEN / source, GROUPS["host"][1], stamp))
     remove_orphans(jobs)
     failed, built = [], 0

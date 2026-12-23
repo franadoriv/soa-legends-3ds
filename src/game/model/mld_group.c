@@ -1,5 +1,8 @@
 #include "game/model/mld_group.h"
 #include "game/memory.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 #define WORK(task) ((mldActorWork *)(task)->unk24)
 #define SDATA2 __declspec(section ".sdata2")
@@ -567,6 +570,9 @@ void mldReleaseGroup(mldGroup *group)
             ++entry;
         }
         texReleaseMldTextures(group, 0);
+#ifdef PORT_GUEST
+        navalForgetGroup(group);
+#endif
         memFree(group);
         {
             mldGroupRecord **link = &lbl_80347460;
@@ -633,6 +639,9 @@ void mldOnGroupFileLoaded(u32 metadata, mldLoadResult *load)
     id = (u16)metadata;
     name = load->name;
     group = load->group;
+#ifdef PORT_GUEST
+    if (port_naval_scene()) navalSortGroup(group, name); /* a match's two ships come from their own scenes */
+#endif
     if (id != 0x7FFF) collisionBuildObjectSlotWithNeighbors(id, group);
     mldCreateEntryTasks(group);
     fldEnvInitGroupVisibility(group);

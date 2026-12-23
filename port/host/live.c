@@ -2,9 +2,8 @@
  * time. Host code (docs/port.md, "Running live").
  *
  * This file is the Windows form, on the system's own interfaces (a window with GDI, waveOut, the
- * keyboard and XInput), so that the program needs nothing beside itself. Other systems get the
- * headless port only, until a form of this file for them exists (the interface in port_host.h is
- * what an SDL version would implement).
+ * keyboard and XInput), so that the program needs nothing beside itself. Linux has its own (live_sdl.c, with
+ * the 3DS's two screens), and the 3DS (port/3ds/live_3ds.c); this window shows the top screen only.
  *
  * SOAL_WINDOW=1 or 0 asks for the window or forbids it; unset, a run that is not scripted (no
  * SOAL_FRAMES, SOAL_DUMP, SOAL_VIDEO or SOAL_WAV) gets one. SOAL_SCALE is the window's size in
@@ -19,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "live_gl.h"
 #include "port_host.h"
 
 #ifdef _WIN32
@@ -228,10 +228,11 @@ void port_live_sound(const int16_t *frames, unsigned count)
 }
 
 /* An OpenGL context on the window, for gfx_gl.c: the only part of that renderer that is system code. */
+static HGLRC context;
+
 int port_live_gl_start(void)
 {
     PIXELFORMATDESCRIPTOR format;
-    HGLRC context;
     BOOL (WINAPI *swap_interval)(int);
 
     if (!port_live_open()) return 0;
@@ -250,6 +251,13 @@ int port_live_gl_start(void)
     return 1;
 }
 
+void port_live_gl_stop(void)
+{
+    with_gl = 0;
+    wglMakeCurrent(NULL, NULL);
+    wglDeleteContext(context);
+}
+
 void *port_live_gl_function(const char *name)
 {
     void *function = (void *)wglGetProcAddress(name);
@@ -261,10 +269,21 @@ void port_live_gl_swap(void)
     SwapBuffers(window_dc);
 }
 
-void port_live_size(int *width, int *height)
+void port_live_layout(LiveLayout *layout)
 {
-    *width = WIDTH * scale, *height = HEIGHT * scale;
+    memset(layout, 0, sizeof *layout); /* no bottom screen */
+    layout->width = layout->top.width = WIDTH * scale;
+    layout->height = layout->top.height = HEIGHT * scale;
 }
+
+const uint8_t *port_live_bottom(unsigned *version)
+{
+    *version = 0;
+    return NULL;
+}
+
+void port_live_touch(int *down, int *x, int *y) { *down = *x = *y = 0; }
+int port_live_behind(void) { return 0; } /* the graphics card draws every frame in time */
 
 static int held(int key)
 {
@@ -384,15 +403,5 @@ void port_live_rumble(int on)
     vibration.wLeftMotorSpeed = vibration.wRightMotorSpeed = (WORD)(on ? 0xFFFF : 0);
     XInputSetState((DWORD)controller_slot, &vibration);
 }
-
-#else /* no window on this system yet: the port runs headless */
-
-int port_live_open(void) { return 0; }
-void port_live_frame(const uint8_t *rgb) { (void)rgb; }
-void port_live_sound(const int16_t *frames, unsigned count) { (void)frames; (void)count; }
-int port_live_sound_blocks(unsigned pending) { (void)pending; return -1; }
-void port_live_pad(PortPad *pad) { memset(pad, 0, sizeof *pad); }
-void port_live_rumble(int on) { (void)on; }
-void port_live_title(const char *note) { (void)note; }
 
 #endif

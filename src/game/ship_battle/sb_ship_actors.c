@@ -1,4 +1,7 @@
 #include "game/ship_battle/sb_ship_actors.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 typedef sbShipActorWork Work;
 typedef sbShipActorState Ship;
@@ -764,6 +767,9 @@ void sb_ship00(UnkTask *task)
             pitch=(s32)sbUpdateAngleSpring(&ship->pitchSpring);
             WRAP_ANGLE(pitch,pitch); work->pose.angles.components[0]=pitch;
         }
+#ifdef PORT_GUEST
+        if (port_naval_scene()) navalPoseShip(ship->side,&work->pose.position.x,work->pose.angles.components);
+#endif
         njUnitMatrix(&ship->worldMatrix); workApplyTransformToMatrix(&ship->worldMatrix,work);
         if (work->motion!=0) { sbSampleActorMotionPose(work,&scratch); workApplyTransformToMatrix(&ship->worldMatrix,&scratch); }
         njUnitMatrix(&ship->modelMatrix); workApplyTransformToMatrix(&ship->modelMatrix,work);

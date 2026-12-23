@@ -7,6 +7,9 @@
 # The "3D" under the title logo, in the title screen's atlas.
 title-3d.png 5 1024x512 C39D43DF 513 199
 #
+# "Naval Battles", the title menu's third option (docs/naval-battles.md), where the atlas is empty.
+title-naval.png 5 1024x512 C39D43DF 704 352 whole
+#
 # The save screens: microSD cards in place of the memory cards in the menus' atlas (the slots, front; the end of the
 # save's progress bar, turned), and a 3DS in place of the GameCube at the bar's start (a texture of its own). Whole:
 # nothing of the game's picture is left at their edges.

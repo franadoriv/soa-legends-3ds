@@ -32,6 +32,9 @@ extern void *memZeroFill(void *,u32),*fn_801E1C7C(u32);
 /* the port's bottom screen is lit only while a game is played (port/host/bottom_map.c) */
 extern void port_game_begun(s32 begun);
 #define PORT_GAME_BEGUN(begun) port_game_begun(begun)
+#include "port_naval.h"
+/* past the console's own modes: "Naval Battles" (port/guest/naval/naval_screen.c), opened and shown */
+enum { NAVAL_MODE_OPEN = 19, NAVAL_MODE_SHOWN = 20 };
 #else
 #define PORT_GAME_BEGUN(begun) ((void)0)
 #endif
@@ -131,6 +134,19 @@ void titleUpdateMode(void)
     if (MODE<=13) PORT_GAME_BEGUN(0); /* the splash screens, the title and its menu: no game played */
     if (titleModeHistory.previousMode!=MODE) lbl_80347818=0;
     titleModeHistory.previousMode=MODE;
+#ifdef PORT_GUEST
+    if (MODE==NAVAL_MODE_OPEN) {
+        sndLoadBank(titleResourcePaths.soundBank);
+        navalMenuOpen(titleResourcePaths.stream); MODE=NAVAL_MODE_SHOWN;
+    }
+    if (MODE==NAVAL_MODE_SHOWN) {
+        switch (navalMenuUpdate()) {
+        case 1: MODE=9; break;
+        case 2: MODE=18; PORT_GAME_BEGUN(1); break;
+        }
+        return;
+    }
+#endif
     titleModeHandlers[MODE]();
 }
 
@@ -189,6 +205,9 @@ void titleUpdateFadeOut(void)
         switch (W->menuResult) {
         case 0x77: MODE=2; break;
         case 1: padSetStartZMirroring(1); MODE=16; break;
+#ifdef PORT_GUEST
+        case 2: MODE=NAVAL_MODE_OPEN; break;
+#endif
         default: padSetStartZMirroring(1); MODE=14; break;
         }
     }
@@ -448,6 +467,9 @@ void titleSelectEntryMode(void)
     drawClearDefaultFlags();
     if (titleRestartSplashRequested) { titleRestartSplashRequested=0; MODE=2; titleOpeningScriptCounter=0; }
     else if (!fontIsAfntReady()) MODE=2;
+#ifdef PORT_GUEST
+    else if (port_naval_returns()) { titleReturnFromOpening=0; memdrvUnmountBothCards(); MODE=NAVAL_MODE_OPEN; }
+#endif
     else if (titleReturnFromOpening) { titleReturnFromOpening=0; MODE=9; drawClearDefaultFlags(); }
     else { memdrvUnmountBothCards(); mode=(titleOpeningScriptCounter++&1)+7; MODE=mode; }
 }

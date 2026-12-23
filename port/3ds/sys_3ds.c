@@ -1190,6 +1190,23 @@ int port_sys_language(void)
     return language;
 }
 
+/* The name in the console's own settings, for the naval battles; empty when it has letters the port's do not. */
+void port_sys_owner(char *name, unsigned size)
+{
+    struct { u16 name[11]; u16 zero; u32 checked; } user; /* configuration block 0x000A0000: UTF-16 */
+    unsigned i;
+
+    if (!size) return;
+    name[0] = 0;
+    if (R_FAILED(cfguInit())) return;
+    memset(&user, 0, sizeof user);
+    if (R_SUCCEEDED(CFGU_GetConfigInfoBlk2(sizeof user, 0x000A0000, &user))) {
+        for (i = 0; i < 10 && i + 1 < size && user.name[i] >= 32 && user.name[i] < 127; i++) name[i] = (char)user.name[i];
+        name[i < 10 && user.name[i] ? 0 : i] = 0;
+    }
+    cfguExit();
+}
+
 /* The languages (soal-lang.cia: an add-on title of its own, the data title's ID with SOAL_LANG_VARIATION), mounted as
  * lang: when the settings look for them there (cia.py). Without them, the American text: no error. */
 static void mount_languages(void)

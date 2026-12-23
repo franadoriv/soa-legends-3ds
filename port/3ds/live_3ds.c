@@ -689,6 +689,10 @@ static u32 keys_of(unsigned buttons)
     return keys;
 }
 
+static int touch_down, touch_x, touch_y; /* the stylus at this retrace, the debug menu's touches left out */
+
+void port_live_touch(int *down, int *x, int *y) { *down = touch_down, *x = touch_x, *y = touch_y; } /* port_host.h */
+
 /* The controller in port 1, in the console's terms: the button bits of PADStatus, the sticks, the
  * triggers. */
 void port_live_pad(PortPad *pad)
@@ -706,10 +710,12 @@ void port_live_pad(PortPad *pad)
     keys = hidKeysHeld() | keys_of(remote.buttons);
     down = keys & ~last;
     last = keys;
+    touch_down = 0;
     if (menu_keys(keys, down)) return;
     if (keys & KEY_TOUCH) {
         touchPosition point;
         hidTouchRead(&point);
+        touch_down = 1, touch_x = point.px, touch_y = point.py;
         port_bottom_touch(point.px, point.py);
         keys &= ~(u32)KEY_TOUCH;
     }

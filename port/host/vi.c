@@ -6,6 +6,7 @@
 
 #include "port_host.h"
 #include "bottom_map.h"
+#include "naval_battle.h"
 
 void port_time_frame(void);
 void port_dvd_pump(void);
@@ -55,6 +56,7 @@ static void retrace(void)
     polls = 0;
     poke();
     port_debug_frame();
+    port_naval_frame();
     port_bottom_frame();
     port_time_frame();
     port_dvd_pump();

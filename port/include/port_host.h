@@ -170,7 +170,7 @@ int port_sys_io_thread(void (*run)(void));
 void port_sys_io_sleep(void);
 void port_sys_io_wake(void);
 
-/* live.c: the port with a window, sound output and a controller */
+/* live.c, live_sdl.c, port/3ds/live_3ds.c: the port with a window, sound output and a controller */
 typedef struct PortPad {
     uint16_t buttons;                    /* the bits of PADStatus.button */
     int8_t stick_x, stick_y, c_x, c_y;   /* about -100..100, up and right positive */
@@ -178,14 +178,20 @@ typedef struct PortPad {
 } PortPad;
 int port_live_open(void);                /* 1 when the run is live (opens the window at the first call) */
 void port_live_frame(const uint8_t *rgb); /* once per retrace: show 640x480 R G B bytes, wait for real time */
+/* Asked before each of the game's frames, on a PC: 1 when the run is behind real time and catches up better without
+ * drawing this one. */
+int port_live_behind(void);
 /* 1 while the port runs ahead of real time, drawing nothing and playing no sound: the boot before the
  * scene of SOAL_SCENE runs (debug.c). */
 extern int port_fast;
 void port_live_sound(const int16_t *frames, unsigned count); /* 32 kHz stereo frames, left then right */
 /* How many audio blocks (160 frames, 5 ms) the speakers want now, `pending` being those due and not yet played;
- * -1 when the retraces keep the sound's time, as everywhere but a live 3DS (sound.c). */
+ * -1 when the retraces keep the sound's time, as in a headless run (sound.c). */
 int port_live_sound_blocks(unsigned pending);
 void port_live_pad(PortPad *pad);        /* the controller now */
+/* The stylus on the bottom screen (320x240, from its top left corner), as of the last retrace: *down is 1 while it
+ * touches; *x and *y are where it touches, or last did. Always up without a bottom screen. */
+void port_live_touch(int *down, int *x, int *y);
 void port_live_rumble(int on);           /* the controller's motor */
 void port_live_title(const char *note);  /* a note after the window's title, or none (NULL) */
 

@@ -437,7 +437,16 @@ static float row24(const float m[4], const float at[3])
 static float wide_view = 1.0f; /* this draw's: 0.8 squeezed */
 static int wide_copy = -1;      /* this draw's: the coordinate that reads a copy of the squeezed frame, -1 none */
 static float wide_scale, wide_move; /* that coordinate's s: times this, plus this */
-uint32_t gfx_wide_copied;      /* gfx_tex.c: where the last copy of the frame went */
+static uint32_t wide_copied[4]; /* where the last copies of the frame went: Ninja's shadows make two in a round */
+
+void gfx_wide_copy(uint32_t address) /* gfx_tex.c, at each */
+{
+    static unsigned next;
+    unsigned i;
+
+    for (i = 0; i < 4; i++) if (wide_copied[i] == (address & 0x1FFFFFFF)) return;
+    wide_copied[next++ & 3] = address & 0x1FFFFFFF;
+}
 #endif
 
 static void transform(const Raw *raw, GfxVertex *out)
@@ -1147,7 +1156,9 @@ static int copy_read(float *texels)
             if (!gfx_gl_copy_texels(address, &across, &down)) continue;
         }
 #else
-        if (!gfx_wide_copied || (address & 0x1FFFFFFF) != gfx_wide_copied) continue;
+        address &= 0x1FFFFFFF;
+        if (!address || (address != wide_copied[0] && address != wide_copied[1] && address != wide_copied[2] &&
+                         address != wide_copied[3])) continue;
 #endif
         if (texels) *texels = (float)((gfx.bp[0x88 + base] & 0x3FF) + 1);
         return (int)(order >> 3 & 7);

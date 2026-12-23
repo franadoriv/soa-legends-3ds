@@ -743,22 +743,25 @@ void gfx_copy_to_texture(uint32_t address, int left, int top, int width, int hei
     base = gfx_ram(address, (rows - 1) * row_bytes + columns * bytes);
     if (!base) return;
 #ifndef __3DS__
-    { /* SOAL_WIDE_VIEW (gfx_draw.c): where a colour copy of the whole frame is */
-        extern uint32_t gfx_wide_copied;
-        if (texture_format >= 4 && w == 640) gfx_wide_copied = address & 0x1FFFFFFF;
+    { /* SOAL_WIDE_VIEW (gfx_draw.c): where a copy of the whole frame is */
+        extern void gfx_wide_copy(uint32_t address);
+        if (w == 640) gfx_wide_copy(address);
     }
 #endif
     for (ty = 0; ty < (unsigned)h; ty += th) {
         out = base + ty / th * row_bytes;
         for (tx = 0; tx < (unsigned)w; tx += tw, out += bytes) {
-            /* With the graphics card drawing (gfx.gl) nothing draws into gfx.color or gfx.depth: every
+#ifdef __3DS__
+            /* With the graphics card drawing (gfx.gl) nothing draws into gfx.color or gfx.depth there: every
              * pixel a copy reads is the same, and so is every tile it writes. The first is made as below,
              * the others copied from it: on the 3DS the pixel by pixel way took 21 ms a retrace in a scene
-             * that copies the screen twice a frame (attract demo, 4100 to 4700). */
+             * that copies the screen twice a frame (attract demo, 4100 to 4700). On a PC the card's frame was
+             * read back into them for the copy (gfx_fifo.c). */
             if (gfx.gl && (tx || ty)) {
                 memcpy(out, base, bytes);
                 continue;
             }
+#endif
             memset(out, 0, bytes);
             for (y = 0; y < th; y++) {
                 for (x = 0; x < tw; x++) {

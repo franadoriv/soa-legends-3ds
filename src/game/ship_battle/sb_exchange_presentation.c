@@ -1,5 +1,8 @@
 #include "game/ship_battle/sb_exchange_presentation.h"
 #include "game/ship_battle/sb_status_panel_and_impact.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 typedef sbCommandResultGroup Group;
 typedef sbCommandResult Result;
@@ -684,8 +687,14 @@ s32 sbStepExchangeTimeline(s32 frame)
 void sbPrepareExchangeResults(void)
 {
     s32 firstShipId,secondShipId,resultIndex,damageHundreds,resultCount; Result *result,*results; Group *selected; UnkTask *task;
+#ifdef PORT_GUEST
+    if(port_naval_scene()) navalSetResults(); else {
+#endif
     sbResolveExchangeAction(lbl_803472B4,0); memCopy(&sbExchangeResultGroups[0],&lbl_8034727C->exchangeResults,sizeof(Group));
     sbResolveExchangeAction(lbl_803472B4,1); memCopy(&sbExchangeResultGroups[1],&lbl_8034727C->exchangeResults,sizeof(Group));
+#ifdef PORT_GUEST
+    }
+#endif
     sbRestoreActionSideStatusFlags(0); sbRestoreActionSideStatusFlags(1);
     if(sbExchangeResultGroups[0].results[0].side==0) {
         sbPlayerResultGroupIndex=0; sbEnemyResultGroupIndex=1; sbFirstActingSide=0; sbSecondActingSide=1;
@@ -747,7 +756,14 @@ void sbCopyScenePhasesToCommands(void)
     }
 }
 
-void sbPrepareSceneCommands(void) { sbCopyScenePhasesToCommands(); sbAdvanceCommandResultBanks(); }
+void sbPrepareSceneCommands(void)
+{
+    sbCopyScenePhasesToCommands();
+#ifdef PORT_GUEST
+    if(port_naval_scene()) { navalSetCommands(); return; }
+#endif
+    sbAdvanceCommandResultBanks();
+}
 
 void sbFreeEnemyCommandRules(void) { memFree(sbEnemyCommandRuleTable); sbEnemyCommandRuleTable=0; }
 
@@ -758,7 +774,13 @@ void sbLoadEnemyCommandRules(void)
     if(dvdFileExists(path)==1) sbEnemyCommandRuleTable=akFioLoadFile(path);
 }
 
-void sbFinalizeBattleResults(void) { sbCommitSimulationResults(); }
+void sbFinalizeBattleResults(void)
+{
+#ifdef PORT_GUEST
+    if(port_naval_scene()) { navalForgetBattle(); return; }
+#endif
+    sbCommitSimulationResults();
+}
 
 void sbInitExchangeSimulation(void) { sbExchangeResultsPrepared=0; sbAllocateCommandSimulation(); }
 

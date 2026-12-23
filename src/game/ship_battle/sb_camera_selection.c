@@ -1,5 +1,8 @@
 #include "game/ship_battle/sb_camera_selection.h"
 #include "game/memory.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 /* [V] The C contributes the assigned .rodata (0x78), .data (0x38) and
  * compiler-generated .sdata2 (0x40) bytes. Three code differences retain the
@@ -360,6 +363,9 @@ void sbConfigureCameraDefinition(sbCameraDefinition *camera, sbCameraDefinitionC
         camera->cameraId = command->cameraId;
         camera->side = command->side;
         camera->targetTaskId = command->targetTaskId;
+#ifdef PORT_GUEST
+        if (port_naval_scene()) camera->targetTaskId = navalCameraTarget(command->targetTaskId); /* today's ships' */
+#endif
         side = camera->side;
         sourceShip = lbl_80346FC8[side];
         if (sourceShip->auxiliaryWork != 0) sourceOffset = sourceShip->auxiliaryWork->modelResource + 0x44;

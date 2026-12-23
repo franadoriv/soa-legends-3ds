@@ -2,6 +2,9 @@
 #include "game/memory.h"
 #include "game/controller.h"
 #include "game/system/game_state.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 
 void GXInvalidateTexAll(void);
@@ -1090,6 +1093,9 @@ void mapInitFieldMode(void) {
 #pragma dont_inline on
 /* NON_MATCHING: mapFinishFieldMode - pass 1: Typed implementation verified at 100 percent by the strict checker; source marker retained. */
 void mapFinishFieldMode(void) {
+#ifdef PORT_GUEST
+    if (port_naval_scene()) navalForgetPlates(), lbl_80346E48 = 1; /* a match leads to the title, not to the story's scene */
+#endif
     if ((void *) mapRenderRequests != 0) {
         memFree(mapRenderRequests);
         mapRenderRequests = 0;
@@ -1105,6 +1111,9 @@ void mapFinishFieldMode(void) {
     taskUpdateAll();
     taskUpdateAll();
     taskUpdateAll();
+#ifdef PORT_GUEST
+    if (port_naval_scene()) port_naval_left(); /* after the battle's own end, which must know it was a match */
+#endif
     lbl_80347450 = 0;
     idmemFreeAll();
     if ((s32) lbl_80310A1C.exit != 0x4C) {
@@ -1184,6 +1193,9 @@ loop_24:
             fldClearCellTaskTable();
         }
         sprintf((char *) lbl_8030A4D4, lbl_802B2374, lbl_8034746C, lbl_80311AC0.number, (s8) lbl_80311AC0.part);
+#ifdef PORT_GUEST
+        if (port_naval_scene()) navalRequestModels();
+#endif
         lbl_80346E54 = mldRequestGroupLoad((char *) lbl_8030A4D4, 0);
     } else {
         lbl_80346E54 = 0;
@@ -1257,6 +1269,9 @@ void mapUpdateFieldMode(void) {
         break;
     case 5:
         modelsLoaded = 0;
+#ifdef PORT_GUEST
+        if (port_naval_scene() && !navalModelsLoaded()) break;
+#endif
         sceneModelFile = mldTakeLoadedGroup(lbl_80346E54);
         lbl_80311AC0.file = sceneModelFile;
         if (sceneModelFile != 0) {

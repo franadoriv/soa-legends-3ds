@@ -1,5 +1,8 @@
 #include "game/ship_battle/sb_control.h"
 #include "game/memory.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 typedef sbCommandResult Result;
 typedef sbCommandPhase Row;
@@ -688,6 +691,9 @@ void sbRunClock(void) { sbStartSceneClock(); }
 void sbBeginCommandMenu(void)
 {
     if (lbl_80346F74 == 0 && lbl_80347290 == 0) {
+#ifdef PORT_GUEST
+        if (port_naval_scene()) { navalBeginOrders(); lbl_80310A1C.unk102 = 0; return; }
+#endif
         sbMenuBeginCommandSelection(&lbl_80347294);
         lbl_80310A1C.unk102 = 0;
         lbl_80347290 = 1;

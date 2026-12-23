@@ -50,6 +50,15 @@ const uint8_t *port_bottom_compose(const BottomMap *flight);
 int port_minimap_sample(BottomMap *s);
 int port_minimap_due(const BottomMap *now, const BottomMap *last);
 const uint8_t *port_minimap_compose(const BottomMap *s, BottomDamage *damage);
+/* naval_screen.c: the naval battles' own picture in the bottom screen's place. 0 none, 1 as it was, 2 to be drawn: into
+ * 320x240 in the 3DS's order, as below. */
+int port_naval_bottom(void);
+void port_naval_bottom_draw(uint8_t *columns);
+#ifndef __3DS__
+/* The bottom screen's picture now, for a window (live_sdl.c): 320x240 in the 3DS's order, columns from left to right,
+ * each from the bottom up, B G R; NULL while the screen is dark. Changed in place. */
+const uint8_t *port_bottom_shown(void);
+#endif
 #ifdef __3DS__
 int port_sky_frame(void);
 void port_bottom_suspend(void);
@@ -62,6 +71,9 @@ void port_3ds_end_without_cleanup(void) __attribute__((noreturn));
 int port_dvd_idle_step(void (*step)(void));
 int port_dvd_idle_busy(void);
 void port_3ds_bottom_submit(const BottomMap *flight);
+/* A picture made by the game's thread: where to draw it whole (NULL: no memory), then to be shown. */
+uint8_t *port_3ds_bottom_canvas(void);
+void port_3ds_bottom_submit_canvas(void);
 void port_3ds_bottom_light(int on); /* the bottom screen's backlight, as port_bottom_lit says (screens_3ds.c) */
 void port_3ds_bottom_light_end(void); /* lit again for what comes after the program */
 const uint8_t *port_3ds_bottom_front(void); /* the bottom screen's buffer last shown (remote_3ds.c's shots) */

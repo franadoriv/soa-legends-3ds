@@ -164,6 +164,7 @@ AccessControlInfo:
    - ir:USER
    - mcu::HWC
    - ndm:u
+   - ps:ps
    - ptm:u
    - ptm:sysm
    - soc:U

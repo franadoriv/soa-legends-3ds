@@ -1,6 +1,9 @@
 #include "game/script/scpt_commands.h"
 #include "game/memory.h"
 #include "game/controller.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 extern f32 scptAnarize(scptHandlerWord **);
 extern UnkTask *mldLookupTaskById(u32);
@@ -3122,7 +3125,11 @@ s32 scptCmdSelect(u16 flags,scptHandlerRecord *record)
     char *text;
     if (flags&1) {
         cursor=record->cursor+1; value=scriptInteger(&cursor); relative=cursor++; secondary=scriptInteger(&cursor);
-        record->cursor=cursor; text=scriptText(relative,0x828); lbl_8030CEA0.messageActive=1;
+        record->cursor=cursor;
+#ifdef PORT_GUEST
+        if (port_naval_scene()) { lbl_8030CEA0.choiceResult=0; return 0; } /* a match has no dialogues */
+#endif
+        text=scriptText(relative,0x828); lbl_8030CEA0.messageActive=1;
         work=memCallocField(1,0x10); if (!work) debugPrintf(poolDiagnostic(0x844));
         record->allocatedWork=work; work->status=0; work->value=value; work->secondary=secondary;
         if (secondary!=0x7FFFFFFF) textSuffix(text);
@@ -3159,6 +3166,9 @@ s32 scptCmdPrintMessage(u16 flags,scptHandlerRecord *record)
     s32 secondary;
     if (flags&1) {
         cursor=record->cursor+1; relative=cursor++; secondary=scriptInteger(&cursor); record->cursor=cursor;
+#ifdef PORT_GUEST
+        if (port_naval_scene()) return 0; /* a match has no dialogues */
+#endif
         text=scriptText(relative,0x884); lbl_8030CEA0.messageActive=1; work=memCallocField(1,0xC);
         if (!work) debugPrintf(poolDiagnostic(0x8A0));
         record->allocatedWork=work; work->status=0; work->secondary=secondary;

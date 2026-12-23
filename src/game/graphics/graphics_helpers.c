@@ -1,6 +1,9 @@
 #include "game/graphics/graphics_helpers.h"
 #include "game/controller.h"
 #include "game/field/fld_screen_transition.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 #pragma common off
 #pragma explicit_zero_data off
@@ -507,6 +510,9 @@ void titleInitMenuOptions(void)
     }
     if ((s32)titleMenuWork->saveAvailable == 1) titleMenuWork->selection = 1;
     titleMenuWork->extraOptionAvailable = 0; titleMenuWork->enabled[0] = 1;
+#ifdef PORT_GUEST
+    titleMenuWork->extraOptionAvailable = port_naval_offered(); /* the option the console never offers: "Naval Battles" */
+#endif
     if ((s32)titleMenuWork->saveAvailable == 1) titleMenuWork->enabled[1] = 1;
     else {
         titleMenuWork->enabled[1] = 0;
@@ -573,6 +579,29 @@ s32 titleUpdateMenuInput(void)
     return titleMenuWork->result;
 }
 
+#ifdef PORT_GUEST
+/* The third option's word lies in the title's atlas, put there by the port (port/3ds/textures/list.txt). */
+static void titleDrawNavalOption(f32 depth)
+{
+    static spriteUvRect part;
+    static spriteImageQuad quad;
+    static spriteImage word, cursor;
+
+    part = *titleContinueImage.uv; /* the atlas */
+    part.u0 = 704.0f / 1024.0f; part.v0 = 352.0f / 512.0f; part.u1 = 872.0f / 1024.0f; part.v1 = 388.0f / 512.0f;
+    quad = *titleContinueImage.sprite;
+    quad.uvIndex = 0; quad.x1 = 168.0f; quad.y1 = 36.0f;
+    word = titleContinueImage;
+    word.uv = &part; word.sprite = &quad; word.count = 1; word.unkC = 168.0f; word.unk10 = 36.0f; word.x = 264.0f; word.y = 370.0f;
+    depth = titleDrawSpriteAndAdvanceDepth(&word, 0, 0, depth, titleMenuZero[0],
+                        titleMenuWork->optionBrightness[2].value[0], titleMenuWork->optionAlpha[2].value[0]);
+    if (titleMenuWork->selection != 2) return;
+    cursor = titleContinueCursorImage;
+    cursor.y += 38.0f;
+    titleDrawSpriteAndAdvanceDepth(&cursor, 0, 0, depth, titleMenuZero[0], titleMenuFullIntensity[0], titleMenuWork->cursorAlpha.value[0]);
+}
+#endif
+
 void titleDrawMenuOptions(void)
 {
     s16 optionIndex; f32 depth;
@@ -584,6 +613,9 @@ void titleDrawMenuOptions(void)
                         titleMenuWork->optionBrightness[0].value[0], titleMenuWork->optionAlpha[0].value[0]);
     depth = titleDrawSpriteAndAdvanceDepth(&titleContinueImage, 0, 0, depth, titleMenuZero[0],
                         titleMenuWork->optionBrightness[1].value[0], titleMenuWork->optionAlpha[1].value[0]);
+#ifdef PORT_GUEST
+    if (titleMenuWork->enabled[2] != 0) titleDrawNavalOption(depth);
+#endif
     switch (titleMenuWork->selection) {
     case 0: titleDrawSpriteAndAdvanceDepth(&titleNewGameCursorImage, 0, 0, depth, titleMenuZero[0], titleMenuFullIntensity[0], titleMenuWork->cursorAlpha.value[0]); break;
     case 1: titleDrawSpriteAndAdvanceDepth(&titleContinueCursorImage, 0, 0, depth, titleMenuZero[0], titleMenuFullIntensity[0], titleMenuWork->cursorAlpha.value[0]); break;

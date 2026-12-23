@@ -427,6 +427,21 @@ static void make_atlas(void)
     }
 }
 
+/* A letter's row of pixels, the leftmost in bit 5, whatever the setting; 0 for a code without art. For text drawn by
+ * the program itself (naval_canvas.c). */
+unsigned port_font_row(unsigned code, int row)
+{
+    const char *cell;
+    unsigned bits = 0, col;
+
+    if (code < 0x20 || code >= 0x20 + CODES || row < 0 || row >= CELL_H) return 0;
+    code -= 0x20;
+    if (art[(code / 8) * CELL_H][(code % 8) * (CELL_W + 1)] == '?') return 0;
+    cell = art[(code / 8) * CELL_H + row] + (code % 8) * (CELL_W + 1);
+    for (col = 0; col < CELL_W; col++) bits = bits << 1 | (cell[col] == '#');
+    return bits;
+}
+
 int port_font_on(void)
 {
     if (on < 0) {

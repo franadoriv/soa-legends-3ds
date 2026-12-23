@@ -46,9 +46,13 @@ enum { PENDING = 4 };
 static struct {
     BottomMap state;
     int show;
+    uint8_t *canvas; /* a picture the game's thread made whole (port_3ds_bottom_canvas), shown when `drawn` */
+    int drawn;
 } slots[3];
 static unsigned spare = 2;
+static unsigned back = 1; /* the producer's */
 static int wanted = -1;
+#define DRAWN 0x200 /* `wanted` of a picture made by the game's thread */
 
 int port_3ds_bottom_stopping(void)
 {
@@ -75,11 +79,11 @@ static void remember_damage(void)
     }
 }
 
-static int update_bottom(uint8_t *buffer, const uint8_t *picture)
+static int update_bottom(uint8_t *buffer, const uint8_t *picture, int whole)
 {
     BottomBuffer *b = buffers;
     if (b->buffer && b->buffer != buffer) b++;
-    if (b->buffer != buffer || b->picture != picture) {
+    if (whole || b->buffer != buffer || b->picture != picture) {
         /* First use, or a change between parchment and chart. */
         memcpy(buffer, picture, sizeof port_bottom_picture);
         GSPGPU_FlushDataCache(buffer, sizeof port_bottom_picture);
@@ -166,7 +170,7 @@ void port_3ds_bottom_light_end(void)
 static uint8_t *bottom_front; /* the buffer last shown */
 const uint8_t *port_3ds_bottom_front(void) { return __atomic_load_n(&bottom_front, __ATOMIC_ACQUIRE); }
 
-static void present_bottom(const uint8_t *picture)
+static void present_bottom(const uint8_t *picture, int whole)
 {
     u16 columns, rows;
     /* The previous front buffer cannot be written until the swap has taken effect. */
@@ -175,7 +179,7 @@ static void present_bottom(const uint8_t *picture)
         svcSleepThread(500000);
     }
     u8 *buffer = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &columns, &rows);
-    if (buffer && columns == COLUMN && rows == 320 && update_bottom(buffer, picture)) {
+    if (buffer && columns == COLUMN && rows == 320 && update_bottom(buffer, picture, whole)) {
         gfxScreenSwapBuffers(GFX_BOTTOM, false);
         __atomic_store_n(&bottom_front, buffer, __ATOMIC_RELEASE);
     }
@@ -187,7 +191,7 @@ void port_3ds_bottom_show(void)
     text_screen = 0;
     gfxSetScreenFormat(GFX_BOTTOM, GSP_BGR8_OES);
     gfxSetDoubleBuffering(GFX_BOTTOM, true);
-    present_bottom(port_bottom_picture);
+    present_bottom(port_bottom_picture, 0);
     gspWaitForVBlank();
     port_3ds_bottom_light(port_bottom_lit());
 }
@@ -204,12 +208,17 @@ static void chart_main(void *unused)
         if (!(__atomic_load_n(&spare, __ATOMIC_ACQUIRE) & PENDING)) continue;
         front = __atomic_exchange_n(&spare, front, __ATOMIC_ACQ_REL) & ~PENDING;
         port_time_push(PORT_TIME_BOTTOM_WORK);
+        if (slots[front].drawn) {
+            if (!port_3ds_bottom_stopping() && __atomic_load_n(&wanted, __ATOMIC_ACQUIRE) == DRAWN) present_bottom(slots[front].canvas, 1);
+            port_time_pop();
+            continue;
+        }
         const BottomMap *state = slots[front].show ? &slots[front].state : NULL;
         const uint8_t *picture = state ? port_bottom_compose(state) : port_bottom_picture;
         if (picture != port_bottom_picture) remember_damage();
         int variant = state ? (int)state->variant : -1;
         if (!port_3ds_bottom_stopping() && variant == __atomic_load_n(&wanted, __ATOMIC_ACQUIRE))
-            present_bottom(picture);
+            present_bottom(picture, 0);
         port_time_pop();
     }
 }
@@ -233,11 +242,26 @@ void port_3ds_bottom_start(void)
 
 void port_3ds_bottom_submit(const BottomMap *flight)
 {
-    static unsigned back = 1;
     if (!chart_thread || text_screen || port_3ds_bottom_stopping()) return;
+    slots[back].drawn = 0;
     slots[back].show = flight != NULL;
     if (flight) slots[back].state = *flight;
     __atomic_store_n(&wanted, flight ? (int)flight->variant : -1, __ATOMIC_RELEASE);
+    back = __atomic_exchange_n(&spare, back | PENDING, __ATOMIC_ACQ_REL) & ~PENDING;
+    svcSignalEvent(chart_event);
+}
+
+uint8_t *port_3ds_bottom_canvas(void)
+{
+    if (!chart_thread || text_screen || port_3ds_bottom_stopping()) return NULL;
+    if (!slots[back].canvas) slots[back].canvas = malloc(sizeof port_bottom_picture);
+    return slots[back].canvas;
+}
+
+void port_3ds_bottom_submit_canvas(void)
+{
+    slots[back].drawn = 1;
+    __atomic_store_n(&wanted, DRAWN, __ATOMIC_RELEASE);
     back = __atomic_exchange_n(&spare, back | PENDING, __ATOMIC_ACQ_REL) & ~PENDING;
     svcSignalEvent(chart_event);
 }

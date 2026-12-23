@@ -1,5 +1,8 @@
 #include "game/ship_battle/sb_scene.h"
 #include "game/memory.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 typedef struct sbFieldLocationView { u32 unk0; s32 scriptNumber; u8 unk8[4]; } sbFieldLocationView;
 typedef struct sbScriptStatusView {
@@ -308,6 +311,10 @@ void sbAdvanceSceneClock(void)
     if (in_battle()) {
         sbPreviousSceneFrame = lbl_803472E0;
         if (lbl_80347294 == 1) lbl_80347290 = 0;
+#ifdef PORT_GUEST
+        if (port_naval_scene() && lbl_803472DC != 0.0f && lbl_803472A4 != 0) lbl_803472E0 += (f32)navalTempo((s32)lbl_803472E0);
+        else
+#endif
         lbl_803472E0 += lbl_803472DC;
         sbUpdateScenePlayback();
         if (lbl_803472E0 >= (f32)(lbl_803472A4->startFrame + lbl_803472A4->durationFrames) && sbPreviousSceneFrame != lbl_803472E0) {
@@ -399,6 +406,10 @@ void sbUpdateSceneAndScriptStatus(void)
             lbl_80310A1C.phaseState = 0;
             lbl_803472DC = 0.0f;
             turnStart = 1;
+#ifdef PORT_GUEST
+            if (sbPhaseStartLatched == 0 && port_naval_on()) { navalNextTurn(); lbl_80347288 = 0; }
+            else
+#endif
             if (sbPhaseStartLatched == 0) { sbAdvanceTurnStatus(); lbl_80347288 = 0; }
         } else lbl_80310A1C.phaseState = 1;
         sbBeginScenePhase(turnStart);
@@ -429,6 +440,10 @@ void sbUpdateSceneAndScriptStatus(void)
     if (lbl_803472D8 > 100) lbl_80310A1C.turnCount = 100;
     else lbl_80310A1C.turnCount = lbl_803472D8;
     lbl_80310A1C.phaseInTurn = lbl_803472C0 % lbl_803472D0;
+#ifdef PORT_GUEST
+    if (port_naval_scene()) { navalTellScript(); navalWaitForOrders(); }
+    else
+#endif
     sbMenuUpdateCommandSelection();
     if (lbl_80347294 == 1) lbl_80310A1C.menuAccepted = 1;
     else lbl_80310A1C.menuAccepted = 0;
@@ -456,6 +471,9 @@ void sbReleaseBattleScene(void)
     lbl_803473E8 = 1;
     sndStopAllSequencesAndStreams(); fadeCreateTask();
     lbl_8030CEA0.unkC5C = 0;
+#ifdef PORT_GUEST
+    if (port_naval_scene()) { lbl_80347280 = 0; return; } /* no results to show, nothing won in the saved game */
+#endif
     if (lbl_8034727C[lbl_803472B4].unk2E != 2) lbl_80347280 = 1;
 }
 
@@ -550,6 +568,9 @@ void sbInitBattleScene(void)
         if ((lbl_80310B3C.words[(u32)initIndex >> 5] & (1U << (initIndex & 31))) != 0) lbl_803472D0++;
         initIndex++;
     }
+#ifdef PORT_GUEST
+    if (port_naval_scene()) navalSetPhases();
+#endif
     for (initIndex = 0; initIndex < 8; initIndex++) lbl_80308EF8[initIndex].task = 0;
     lbl_8034729C = 0;
     lbl_803472C4 = -1;

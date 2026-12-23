@@ -31,10 +31,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "port_host.h"
 #include "gfx.h"
 #include "bottom_map.h"
+#include "naval_battle.h"
 
 /* Words of the game's memory in this build (GEAE8P), by the symbols that name them. */
 #define MAIN_MODE 0x803475CCu    /* lbl_803475CC: the main loop's mode; 6 is the field (main.c) */
@@ -118,7 +120,11 @@ static void start_scene(const char *name)
     }
     if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 1 || word(SCENE_CHOSEN) != 1) return;
     done = 1;
-    if (!parse_scene(name, &number, &part)) {
+    if (!strcmp(name, "naval")) { /* a match's (SOAL_NAVAL): once its ships and its sky are known */
+        while (!port_naval_on()) port_naval_frame(), usleep(5000);
+        number = port_naval_arena();
+        part = 'a';
+    } else if (!parse_scene(name, &number, &part)) {
         done = 2;
         port_fast = 0;
         port_log("SOAL_SCENE=%s is not a scene name (me, three digits, a letter): the game's own scene", name);

@@ -11,25 +11,21 @@
  * The frame buffer object is used upside down on purpose: its row 0 is the top row of the picture,
  * so that scissor boxes, copies and read-backs use the console's coordinates unchanged.
  *
- * Only the creation of the context is system code (live.c); what is here would work with any. It is
- * compiled for Windows only because no other system has a live.c yet. */
+ * Only the window and the creation of its context are system code (live.c on Windows, live_sdl.c on Linux;
+ * live_gl.h is what they and this file ask of each other). Where there is no window there is nothing here. */
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "gfx.h"
+#include "live_gl.h"
 
+#if defined(_WIN32) || defined(PORT_LIVE_SDL)
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
-
-/* live.c */
-int port_live_gl_start(void);
-void *port_live_gl_function(const char *name);
-void port_live_gl_swap(void);
-void port_live_size(int *width, int *height);
 
 /* What the system's header (OpenGL 1.1) does not declare. */
 #define GL_FRAGMENT_SHADER 0x8B30
@@ -58,6 +54,37 @@ void port_live_size(int *width, int *height);
 #endif
 #define GL_FUNC_REVERSE_SUBTRACT 0x800B
 #define GL_RGBA8 0x8058
+#define GL_FIRST_FUNCTIONS /* OpenGL 1.1's are in the system's library, which the program is linked with */
+
+#else
+/* The types and constants alone: the program is not linked with OpenGL, and asks for every function by its name. */
+#include <GL/glcorearb.h>
+
+#define GL_FIRST_FUNCTIONS \
+    X(void, glBindTexture, (GLenum target, GLuint name)) \
+    X(void, glBlendFunc, (GLenum from, GLenum to)) \
+    X(void, glClear, (GLbitfield mask)) \
+    X(void, glClearColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a)) \
+    X(void, glClearDepth, (GLdouble depth)) \
+    X(void, glColorMask, (GLboolean r, GLboolean g, GLboolean b, GLboolean a)) \
+    X(void, glCullFace, (GLenum mode)) \
+    X(void, glDepthFunc, (GLenum function)) \
+    X(void, glDepthMask, (GLboolean write)) \
+    X(void, glDisable, (GLenum what)) \
+    X(void, glDrawArrays, (GLenum mode, GLint first, GLsizei count)) \
+    X(void, glEnable, (GLenum what)) \
+    X(void, glFrontFace, (GLenum mode)) \
+    X(void, glGenTextures, (GLsizei count, GLuint *names)) \
+    X(const GLubyte *, glGetString, (GLenum name)) \
+    X(void, glLogicOp, (GLenum operation)) \
+    X(void, glPixelStorei, (GLenum name, GLint value)) \
+    X(void, glReadPixels, (GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *data)) \
+    X(void, glScissor, (GLint x, GLint y, GLsizei width, GLsizei height)) \
+    X(void, glTexImage2D, (GLenum target, GLint level, GLint kept, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *data)) \
+    X(void, glTexParameteri, (GLenum target, GLenum name, GLint value)) \
+    X(void, glTexSubImage2D, (GLenum target, GLint level, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *data)) \
+    X(void, glViewport, (GLint x, GLint y, GLsizei width, GLsizei height))
+#endif
 
 #define GL_FUNCTIONS \
     X(GLuint, glCreateShader, (GLenum type)) \
@@ -97,12 +124,15 @@ void port_live_size(int *width, int *height);
     X(void, glActiveTexture, (GLenum unit))
 
 #define X(result, name, arguments) static result (APIENTRY *name) arguments;
+GL_FIRST_FUNCTIONS
 GL_FUNCTIONS
 #undef X
 
 #define BATCH_LIMIT 30000 /* vertices */
 #define PROGRAM_LIMIT 256
 #define KEY_LIMIT (8 + 16 * sizeof(GfxStage))
+#define BOTTOM_WIDTH 320
+#define BOTTOM_HEIGHT 240
 
 typedef struct Program {
     uint8_t key[KEY_LIMIT];
@@ -119,6 +149,10 @@ enum { IN_STATE, IN_DRAW, IN_READ, IN_PRESENT };
 static Program programs[PROGRAM_LIMIT];
 static int program_count;
 static GLuint frame_buffer, frame_color, frame_depth, vertex_buffer;
+/* What the window shows: a copy of the last frame presented, since the game draws the next one over it, and the bottom
+ * screen's picture; both with the top row first. */
+static GLuint top_buffer, top_color, bottom_buffer, bottom_color;
+static int top_width, top_height;
 static char source[60000];
 static size_t source_length;
 
@@ -611,23 +645,20 @@ void gfx_gl_read(int left, int top, int width, int height, int depth)
     spent[IN_READ] += port_sys_seconds() - start, times[IN_READ]++;
 }
 
-/* A finished frame to the window, turned the right way up and scaled to its size. */
+/* A finished frame: kept, and to the window. */
 void gfx_gl_present(int left, int top, int width, int height)
 {
     static unsigned frames;
-    int window_width, window_height;
     double start;
 
+    if (gfx.skip_drawing) return; /* nothing was drawn: the window keeps the frame before */
     gfx_gl_flush();
     start = port_sys_seconds();
-    port_live_size(&window_width, &window_height);
     glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); /* the window; the frame buffer object stays the one read */
-    glBlitFramebuffer(left, top + height, left + width, top, 0, 0, window_width, window_height, GL_COLOR_BUFFER_BIT,
-                      GL_LINEAR);
-    port_live_gl_swap();
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frame_buffer);
-    gfx.state_changed = 1;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, top_buffer); /* the frame buffer object stays the one read */
+    glBlitFramebuffer(left, top, left + width, top + height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    top_width = width, top_height = height;
+    gfx_gl_show(NULL);
     spent[IN_PRESENT] += port_sys_seconds() - start, times[IN_PRESENT]++;
     if (++frames % 300 == 0 && port_trace("time")) {
         port_log("GL: frame %u, last 300 frames in milliseconds each: state %.2f (%u changes), drawing %.2f (%u batches), "
@@ -639,29 +670,94 @@ void gfx_gl_present(int left, int top, int width, int height)
     }
 }
 
+/* A whole picture into its box of the window, turned the right way up and scaled. GL counts the window's rows from the
+ * bottom. */
+static void show_box(GLuint buffer, int width, int height, const LiveLayout *layout, const LiveBox *box)
+{
+    int whole = box->width % width == 0 && box->height % height == 0;
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, buffer);
+    glBlitFramebuffer(0, height, width, 0, box->x, layout->height - box->y - box->height, box->x + box->width,
+                      layout->height - box->y, GL_COLOR_BUFFER_BIT, whole ? GL_NEAREST : GL_LINEAR);
+}
+
+void gfx_gl_show(uint8_t *pixels) /* live_gl.h */
+{
+    static unsigned uploaded;
+    LiveLayout layout;
+    unsigned version;
+
+    gfx_gl_flush(); /* the triangles waiting belong to the state set for them, which changes below */
+    port_live_layout(&layout);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); /* the window */
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (top_width) show_box(top_buffer, top_width, top_height, &layout, &layout.top);
+    if (layout.bottom.width) {
+        const uint8_t *picture = port_live_bottom(&version);
+        if (version != uploaded) {
+            uploaded = version;
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, bottom_color);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, BOTTOM_WIDTH, BOTTOM_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, picture);
+        }
+        show_box(bottom_buffer, BOTTOM_WIDTH, BOTTOM_HEIGHT, &layout, &layout.bottom);
+    }
+    if (pixels) {
+        size_t row = (size_t)layout.width * 4;
+        int y;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        for (y = 0; y < layout.height; y++) {
+            glReadPixels(0, layout.height - 1 - y, layout.width, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                         pixels + (size_t)y * row);
+        }
+    }
+    port_live_gl_swap();
+    glBindFramebuffer(GL_FRAMEBUFFER, frame_buffer);
+    gfx.state_changed = 1;
+}
+
+/* A texture without mipmaps and the frame buffer object that draws into it or reads it. */
+static int make_buffer(GLuint *buffer, GLuint *color, int width, int height, GLuint depth)
+{
+    glGenTextures(1, color);
+    glBindTexture(GL_TEXTURE_2D, *color);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenFramebuffers(1, buffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, *buffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *color, 0);
+    if (depth) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) return 1;
+    port_log("GL: the driver refuses the frame buffer: drawing in software");
+    return 0;
+}
+
 int gfx_gl_start(void)
 {
     if (!port_live_gl_start()) return 0;
 #define X(result, name, arguments) \
     name = (result (APIENTRY *) arguments)port_live_gl_function(#name); \
-    if (!name) { port_log("GL: the driver has no %s: drawing in software", #name); return 0; }
+    if (!name) { \
+        port_log("GL: the driver has no %s: drawing in software", #name); \
+        port_live_gl_stop(); \
+        return 0; \
+    }
+    GL_FIRST_FUNCTIONS
     GL_FUNCTIONS
 #undef X
-    glGenTextures(1, &frame_color);
-    glBindTexture(GL_TEXTURE_2D, frame_color);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, EFB_WIDTH, EFB_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glGenRenderbuffers(1, &frame_depth);
     glBindRenderbuffer(GL_RENDERBUFFER, frame_depth);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, EFB_WIDTH, EFB_HEIGHT);
-    glGenFramebuffers(1, &frame_buffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, frame_buffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, frame_color, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, frame_depth);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        port_log("GL: the driver refuses the frame buffer: drawing in software");
+    if (!make_buffer(&top_buffer, &top_color, EFB_WIDTH, EFB_HEIGHT, 0) ||
+        !make_buffer(&bottom_buffer, &bottom_color, BOTTOM_WIDTH, BOTTOM_HEIGHT, 0) ||
+        !make_buffer(&frame_buffer, &frame_color, EFB_WIDTH, EFB_HEIGHT, frame_depth)) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        port_live_gl_stop();
         return 0;
     }
     glGenBuffers(1, &vertex_buffer);
@@ -674,7 +770,7 @@ int gfx_gl_start(void)
     return 1;
 }
 
-#else /* no live port on this system yet */
+#else /* no window on this system */
 
 int gfx_gl_start(void) { return 0; }
 unsigned gfx_gl_gpu_draw(unsigned primitive) { (void)primitive; return 0; }

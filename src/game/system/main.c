@@ -1,5 +1,8 @@
 #include "game/system/main.h"
 #include "game/controller.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 /* [V] EABI varargs layout used by the compiler and vsprintf. */
 typedef struct mainEabiVaList {
@@ -761,6 +764,9 @@ void main(void)
             drawQueueBeginFrame(1);
             mainUpdateMode();
             drawQueueRenderAll(1);
+#ifdef PORT_GUEST
+            if (lbl_803475CC == 6 && port_naval_scene()) navalDrawPlates();
+#endif
             if (lbl_803475CC == 6 && lbl_8030CEA0.unkC64 < mainOverlayDepthThreshold[0]) {
                 scptDrawFadeOverlay();
             }

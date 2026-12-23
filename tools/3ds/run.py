@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "naval"))
+import portraits  # noqa: E402
 import symbols  # noqa: E402
 import texture  # noqa: E402
 
@@ -176,6 +178,7 @@ def pack(frames, disc, trace="dvd", live=False, extra=()):
     # The port's own pictures for game textures (gfx_tex.c, romfs:/textures): the layers of port/3ds/textures and
     # build/art/textures (texture.py), written when their bytes changed.
     own = {Path("textures") / name for name in texture.pack(romfs / "textures")}
+    own.add(Path("naval") / portraits.pack(DISC / "files", romfs / "naval"))  # the ships as the naval battles' menus show them
     for path in sorted(romfs.rglob("*"), reverse=True):  # what an earlier list had and this one does not
         relative = path.relative_to(romfs)
         if (path.is_file() and relative not in wanted and relative not in own

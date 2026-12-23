@@ -72,7 +72,13 @@ static void read_dump_settings(void)
 static int next_frame_wanted(void)
 {
     read_dump_settings();
-    if (port_setting_number("SOAL_RENDER", 0) || (port_live_open() && !port_fast)) return 1;
+    if (port_setting_number("SOAL_RENDER", 0)) return 1;
+    if (port_live_open() && !port_fast) {
+#ifndef __3DS__
+        if (!dump_directory && !video_path) return !port_live_behind();
+#endif
+        return 1;
+    }
     if (video_path && (long)FRAME_NUMBER + 4 >= video_from) return 1;
     return dump_directory && (long)FRAME_NUMBER + 4 >= dump_from && display_copies % (uint32_t)dump_every == 0;
 }
