@@ -54,6 +54,7 @@ extern BOOL DVDReadAsyncPrio(void *, void *, s32, s32, void (*)(s32, void *), s3
 extern u8 *port_font_atlas(u8 *ring);
 extern s32 port_font_drawn(u32 code);
 extern u32 port_font_ring(void);
+extern void port_font_slot(u32 slot);
 extern void port_font_reset(void);
 extern void GXInitTexObjLOD(void *, u32, u32, f32, f32, f32, u8, u8, u32);
 
@@ -241,6 +242,7 @@ void fontDrawGlyph(u16 code, textLayoutState *layout, f32 *nextX, f32 *nextY)
         if (port_font_drawn(code)) atlas = port_font_atlas(fontGlyphTextureBuffer);
         if (atlas != 0) fontAtlasQuad(code, fontGlyphVertices);
         else {
+        port_font_slot((u32)fontGlyphCacheIndex);
 #endif
         src = fontGetGlyphBitmap(code, &compressed, (fontGlyphRecord *)layout);
         if (src == 0) return;

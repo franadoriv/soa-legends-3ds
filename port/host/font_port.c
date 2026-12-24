@@ -17,6 +17,7 @@
  * picture, or two across in its 800-pixel mode. Off by default on the PC (the faithful reference). */
 
 #include "port_host.h"
+#include "gfx.h"
 
 #include <string.h>
 
@@ -399,7 +400,7 @@ static const char *const art[] = {
     "...... ...... ...... ...... ...... .###.. #..... .###..",
 };
 
-static int on = -1;            /* SOAL_FONT, or the debug menu */
+static int on = -1;            /* SOAL_FONT, or the menu */
 static uint8_t *written;       /* the ring whose last textures hold the atlas, while they still do */
 static uint8_t atlas[ATLAS_W * ATLAS_H / 2];
 static uint8_t drawn[CODES];   /* the codes from 0x20 that have art here */
@@ -482,6 +483,24 @@ int port_font_drawn(uint32_t code)
 uint32_t port_font_ring(void)
 {
     return port_font_on() ? RING_OWN : RING;
+}
+
+/* Before a letter of the game's is written into the ring's texture `slot`. On the console the graphics processor follows
+ * the game closely; here the drawing thread may be a frame behind, and a full bag's lists have more letters in a frame
+ * than the ring has textures: a part of the ring is not written again until what was drawn from it has been read. */
+void port_font_slot(uint32_t slot)
+{
+    enum { PART = 64, PARTS = RING / PART };
+    static uint32_t mark[PARTS], before; /* before: the part of the letters before this one's */
+    static uint8_t marked[PARTS];
+    uint32_t part = slot / PART % PARTS;
+
+    if (slot % PART == 0 && marked[part]) gfx_fifo_wait(mark[part]);
+    if (slot % PART == 1) { /* one letter later, so that the part's last draw is whole in the ring */
+        mark[before] = gfx_fifo_mark();
+        marked[before] = 1;
+        before = part;
+    }
 }
 
 /* The atlas, in the game's ring (written there the first time), or NULL when the game's letters are drawn. */

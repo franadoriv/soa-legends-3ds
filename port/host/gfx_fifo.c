@@ -1166,7 +1166,7 @@ static void drain(void)
     port_time_pop();
 }
 
-/* The game's thread waits until the drawing thread has drawn everything handed over (the 3DS's debug menu, live_3ds.c,
+/* The game's thread waits until the drawing thread has drawn everything handed over (the 3DS's menu, menu_3ds.c,
  * before the game waits for it). */
 void gfx_fifo_drain(void)
 {
@@ -2019,6 +2019,16 @@ static void wait_until_read(uint32_t count)
     port_time_push(PORT_TIME_GX_WAIT);
     while ((int32_t)(load_acquire(&ring_read) - count) < 0) wait_pause();
     port_time_pop();
+}
+
+/* For memory the game writes again and again for its draws to read (the letters' textures, font_port.c): how far the
+ * ring is written now, and the wait until the drawing thread has read that far. What the ring no longer holds has been
+ * read, however long ago it was. */
+uint32_t gfx_fifo_mark(void) { return ring_written; }
+
+void gfx_fifo_wait(uint32_t mark)
+{
+    if (threaded && !on_drawing_thread && ring_written - mark <= RING_BYTES) wait_until_read(mark);
 }
 
 /* The drawing thread: executes what the ring holds, until gfx_fifo_stop. */

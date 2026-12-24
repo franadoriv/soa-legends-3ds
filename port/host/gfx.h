@@ -168,6 +168,8 @@ void gfx_gl_flush(void);
 void gfx_gl_clear(int left, int top, int width, int height);
 void gfx_gl_read(int left, int top, int width, int height, int depth); /* into gfx.color (and gfx.depth) */
 void gfx_gl_present(int left, int top, int width, int height);
+uint32_t gfx_fifo_mark(void);     /* gfx_fifo.c: how far the ring is written, and the wait until it is read so far */
+void gfx_fifo_wait(uint32_t mark);
 uint32_t gfx_frame_made_at(void); /* gfx_fifo.c: the retrace the frame being drawn was made at */
 void gfx_gl_stencil(int mode); /* ninja_native.h, NM_STENCIL: only the 3DS's draws with the stencil */
 #ifdef __3DS__
