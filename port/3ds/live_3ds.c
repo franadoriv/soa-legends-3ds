@@ -10,8 +10,8 @@
  * Buttons by their names: A, B, X, Y, START; L and R are L and R; ZL and ZR are Z; the control pad is the
  * control pad; the circle pad is the main stick; the C stick of a New 3DS is the C stick, at full tilt.
  * SELECT and START together end the run (sys_3ds.c). The touch screen, which the game does not use, shows a
- * picture (screens_3ds.c). L, R and START together open the debug menu over the picture on the top screen
- * (below); START does not reach the game while L and R are both held. */
+ * picture (screens_3ds.c). L, R and START together open the port's menu over the picture on the top screen
+ * (menu_3ds.c); START does not reach the game while L and R are both held. */
 #include <3ds.h>
 
 #include <stdio.h>
@@ -20,6 +20,7 @@
 
 #include "port_host.h"
 #include "bottom_map.h"
+#include "menu_3ds.h"
 
 #define TICKS_PER_SECOND 268111856ull
 #define TICKS_PER_RETRACE (TICKS_PER_SECOND * 1001 / 60000)
@@ -28,12 +29,6 @@
 
 void gfx_pica_close(void);
 void gfx_fifo_stop(void); /* port/host/gfx_fifo.c */
-void gfx_pica_picture_width(int width);
-int gfx_pica_picture_width_now(void);
-int gfx_pica_wide(int on);
-int gfx_pica_wide_now(void);
-int port_font_on(void);       /* port/host/font_port.c: the port's letters (1) or the game's */
-void port_font_set(int on);
 void port_3ds_remote_pad(PortPad *pad);
 extern int port_3ds_fps; /* screens_3ds.c: the frames a second shown */
 
@@ -462,234 +457,14 @@ static int8_t axis(int value)
     return (int8_t)(scaled > -15 && scaled < 15 ? 0 : scaled);
 }
 
-/* -- the debug menu --------------------------------------------------------------------------------- */
-
-/* A panel on the top screen over the last picture (screens_3ds.c), opened by L, R and START together and closed by
- * them or by B. While it is open the game waits: the drawing thread and the GPU finish what they have, the sound
- * stops where it is, and nothing runs on the game's thread but the menu. After it closes the game gets no buttons
- * until every button is let go. Up and down pick an item, left and right (or A) change it. The buttons the PC holds
- * (remote.py press) work it too: their clock goes on while the game waits.
- *
- * The language (port/host/lang.c), the two bottom maps (the field's minimap and the chart in flight, each on or off)
- * and the random encounters' multipliers are kept for later starts (sdmc:/3ds/soal/choices.txt). The language: the console's, the American text, or one of the language pack's. The
- * game takes it from the start (its scripts, font and text), so a new one asks for a restart: X starts the program
- * again in it, else the next start has it. The multipliers (port/host/debug.c), one for the field and one for the sky
- * map, 0.0x to 3.0x by quarters, act at once. */
-#define MENU_KEYS (KEY_L | KEY_R | KEY_START)
-#define BUTTON_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)
-enum { MENU_LANGUAGE, MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_MAP_FIELD, MENU_MAP_SKY, MENU_FIELD, MENU_SKY,
-       MENU_ITEMS };
-static int menu_item, menu_quiet, menu_language = -3; /* the language chosen (lang.c's choices), once read */
-
-int port_3ds_modal_begin(int eyes); /* screens_3ds.c */
-void port_3ds_modal_draw(const char *title, const char *const *labels, const char *const *values, int count,
-                         int selected, const char *help, const char *note);
-void port_3ds_modal_end(void);
-int gfx_pica_quiet(void);
-void gfx_fifo_drain(void); /* port/host/gfx_fifo.c */
-void port_3ds_remote_pause(void);
-const char *port_3ds_remote_where(void);
-int port_3ds_remote_wants_restart(void);
-int port_3ds_restart_self(void);
-void port_3ds_poll_apt(void); /* sys_3ds.c */
-int port_3ds_keep_choice(const char *name, const char *value); /* sys_3ds.c */
-
-static u32 keys_of(unsigned buttons);
-
-/* Whether the pack holds any language: without one, the language item cannot change. */
-static int languages_any(void)
+/* The game waits for the menu (menu_3ds.c): the sound stops where it is; after it, no retraces to catch up on. */
+void port_3ds_hold(int on)
 {
-    int i;
-    for (i = 0; i < 4; i++) {
-        if (port_language_available(i)) return 1;
-    }
-    return 0;
+    if (sound_on) ndspChnSetPaused(0, on);
+    if (!on) pace_reset();
 }
 
-/* The language chosen differs from the one the game runs in: it needs a restart. */
-static int language_pending(void)
-{
-    return menu_language != -3 && port_language_resolve(menu_language) != port_language();
-}
-
-static void menu_draw(void)
-{
-    static const char *const labels[MENU_ITEMS] = {"Language",    "Resolution", "Font",
-                                                   "Picture width", "FPS counter", "Bottom map (field)",
-                                                   "Bottom map (sky)", "Encounters (field)", "Encounters (sky)"};
-    char width[24], note[48], language[40], field[16], sky[16];
-    const char *values[MENU_ITEMS];
-    int w = gfx_pica_picture_width_now();
-
-    if (menu_language == -3) menu_language = port_language_choice();
-    if (!languages_any()) {
-        snprintf(language, sizeof language, port_language_pack() < 0 ? "American (old pack)" : "American (no pack)");
-    } else if (menu_language == PORT_LANGUAGE_SYSTEM) {
-        snprintf(language, sizeof language, "System: %s", port_language_shown(port_language_resolve(menu_language)));
-    } else {
-        snprintf(language, sizeof language, "%s", port_language_shown(menu_language));
-    }
-    values[MENU_LANGUAGE] = language;
-    snprintf(width, sizeof width, "%d%s", w, w == 320 ? " (4:3)" : w == 400 ? " (all)" : "");
-    values[MENU_RESOLUTION] = gfx_pica_wide_now() ? "800x240" : "400x240";
-    values[MENU_FONT] = port_font_on() ? "3DS" : "original";
-    values[MENU_WIDTH] = width;
-    values[MENU_MAP_FIELD] = port_minimap_enabled() ? "on" : "off";
-    values[MENU_MAP_SKY] = port_bottom_enabled() ? "on" : "off";
-    values[MENU_FPS] = port_3ds_fps > 0 ? "on" : "off";
-    snprintf(field, sizeof field, "%s", port_encounter_shown(port_encounter_quarters(0)));
-    snprintf(sky, sizeof sky, "%s", port_encounter_shown(port_encounter_quarters(1)));
-    values[MENU_FIELD] = field;
-    values[MENU_SKY] = sky;
-    if (language_pending()) {
-        snprintf(note, sizeof note, "X: restart in %s now", port_language_shown(port_language_resolve(menu_language)));
-    } else if (port_3ds_remote_where()) {
-        snprintf(note, sizeof note, "remote %s", port_3ds_remote_where());
-    }
-    port_3ds_modal_draw("Debug menu", labels, values, MENU_ITEMS, menu_item, "D-pad: choose  A: change  B: close",
-                        language_pending() || port_3ds_remote_where() ? note : NULL);
-}
-
-static void menu_change(int step)
-{
-    if (menu_item == MENU_LANGUAGE) {
-        int choice = menu_language, i;
-        if (!languages_any()) return;
-        for (i = 0; i < 6; i++) { /* the console's, American, then the pack's languages, round */
-            choice = (choice + 2 + 6 + step) % 6 - 2;
-            if (choice < 0 || port_language_available(choice)) break;
-        }
-        menu_language = choice;
-        port_3ds_keep_choice("SOAL_LANG", port_language_code(choice));
-        port_log("debug menu: the language %s (%s), kept for later starts", port_language_code(choice),
-                 port_language_shown(port_language_resolve(choice)));
-    } else if (menu_item == MENU_RESOLUTION) {
-        int on = gfx_pica_wide(!gfx_pica_wide_now());
-        port_log("debug menu: the top screen %s", on ? "800 pixels wide" : "400 pixels wide");
-    } else if (menu_item == MENU_FONT) {
-        port_font_set(!port_font_on());
-        port_log("debug menu: the %s letters", port_font_on() ? "port's own" : "game's own");
-    } else if (menu_item == MENU_WIDTH) {
-        int width = gfx_pica_picture_width_now() + 10 * step;
-        if (width > 400) width = 320; /* A goes round */
-        gfx_pica_picture_width(width);
-        port_log("debug menu: the picture %d pixels wide", gfx_pica_picture_width_now());
-    } else if (menu_item == MENU_MAP_FIELD) {
-        port_minimap_enable(!port_minimap_enabled());
-        port_3ds_keep_choice("SOAL_BOTTOM_MINIMAP", port_minimap_enabled() ? "1" : "0");
-        port_log("debug menu: the field's minimap %s, kept for later starts",
-                 port_minimap_enabled() ? "on the bottom screen" : "on the top screen");
-    } else if (menu_item == MENU_MAP_SKY) {
-        port_bottom_enable(!port_bottom_enabled());
-        port_3ds_keep_choice("SOAL_BOTTOM_MAP", port_bottom_enabled() ? "1" : "0");
-        port_log("debug menu: the chart in flight %s, kept for later starts",
-                 port_bottom_enabled() ? "on the bottom screen" : "off (the game's map)");
-    } else if (menu_item == MENU_FPS) {
-        port_3ds_fps = port_3ds_fps <= 0;
-        port_log("debug menu: the frames a second %s", port_3ds_fps ? "shown" : "hidden");
-    } else if (menu_item == MENU_FIELD || menu_item == MENU_SKY) {
-        int sky = menu_item == MENU_SKY, quarters = port_encounter_quarters(sky) + step;
-        char value[16];
-        if (quarters > PORT_ENCOUNTER_MOST) quarters = 0; /* round both ways */
-        if (quarters < 0) quarters = PORT_ENCOUNTER_MOST;
-        port_encounter_set_quarters(sky, quarters);
-        snprintf(value, sizeof value, "%s", port_encounter_shown(quarters));
-        value[strcspn(value, "x")] = '\0';
-        port_3ds_keep_choice(sky ? "SOAL_ENCOUNTERS_SKY" : "SOAL_ENCOUNTERS_FIELD", value);
-        port_log("debug menu: random encounters %s %sx, kept for later starts", sky ? "on the sky map" : "in the field",
-                 value);
-    }
-}
-
-/* The menu, the game waiting, until it is closed. `last`: the keys held when it was opened. */
-static void menu_run(u32 last)
-{
-    int eyes;
-
-    gfx_fifo_drain();
-    eyes = gfx_pica_quiet();
-    if (!port_3ds_modal_begin(eyes)) {
-        port_log("debug menu: no memory for it, or the top screen is not BGR8");
-        return;
-    }
-    port_bottom_suspend();
-    if (sound_on) ndspChnSetPaused(0, true);
-    port_log("debug menu: open at retrace %u, the game waiting", port_frame);
-    menu_draw();
-    for (;;) {
-        PortPad remote;
-        u32 keys, down;
-        int changed = 0;
-
-        gspWaitForVBlank();
-        port_3ds_remote_pause();
-        port_3ds_poll_apt();
-        if (port_3ds_remote_wants_restart()) {
-            port_log("restarting, as the PC asked (remote.py), from the debug menu");
-            port_3ds_bottom_stop();
-            exit(5);
-        }
-        hidScanInput();
-        memset(&remote, 0, sizeof remote);
-        port_3ds_remote_pad(&remote);
-        keys = hidKeysHeld() | keys_of(remote.buttons);
-        down = keys & ~last;
-        last = keys;
-        if ((keys & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
-            port_log("stopped by SELECT and START in the debug menu");
-            port_3ds_bottom_stop();
-            exit(4);
-        }
-        if (((keys & MENU_KEYS) == MENU_KEYS && (down & MENU_KEYS)) || (down & KEY_B)) break;
-        if ((down & KEY_X) && language_pending()) {
-            port_log("debug menu: restarting in %s", port_language_shown(port_language_resolve(menu_language)));
-            if (port_3ds_restart_self()) {
-                port_3ds_bottom_stop();
-                exit(5);
-            }
-        }
-        if (down & KEY_DUP) menu_item = (menu_item + MENU_ITEMS - 1) % MENU_ITEMS, changed = 1;
-        if (down & KEY_DDOWN) menu_item = (menu_item + 1) % MENU_ITEMS, changed = 1;
-        if (down & KEY_DLEFT) menu_change(-1), changed = 1;
-        if (down & (KEY_DRIGHT | KEY_A)) menu_change(1), changed = 1;
-        if (changed) menu_draw();
-    }
-    port_3ds_modal_end();
-    if (sound_on) ndspChnSetPaused(0, false);
-    pace_reset(); /* no retraces to catch up on */
-    menu_quiet = 1;
-    port_log("debug menu: closed, the game goes on");
-}
-
-/* Whether the game gets no buttons this retrace (`held` now, `down` since the last): the menu opened and closed, or
- * buttons still held from it. */
-static int menu_keys(u32 held, u32 down)
-{
-    if ((held & MENU_KEYS) == MENU_KEYS && (down & MENU_KEYS)) {
-        menu_run(held);
-        return 1;
-    }
-    if (menu_quiet && (held & BUTTON_KEYS)) return 1;
-    menu_quiet = 0;
-    return 0;
-}
-
-/* The console's button bits (PADStatus) as the 3DS's keys. */
-static u32 keys_of(unsigned buttons)
-{
-    static const struct { unsigned bit; u32 key; } map[] = {
-        {0x1000, KEY_START}, {0x0100, KEY_A}, {0x0200, KEY_B}, {0x0400, KEY_X}, {0x0800, KEY_Y}, {0x0010, KEY_ZR},
-        {0x0040, KEY_L}, {0x0020, KEY_R}, {0x0001, KEY_DLEFT}, {0x0002, KEY_DRIGHT}, {0x0004, KEY_DDOWN}, {0x0008, KEY_DUP}};
-    u32 keys = 0;
-    size_t i;
-
-    for (i = 0; i < sizeof map / sizeof map[0]; i++) {
-        if (buttons & map[i].bit) keys |= map[i].key;
-    }
-    return keys;
-}
-
-static int touch_down, touch_x, touch_y; /* the stylus at this retrace, the debug menu's touches left out */
+static int touch_down, touch_x, touch_y; /* the stylus at this retrace, the menu's touches left out */
 
 void port_live_touch(int *down, int *x, int *y) { *down = touch_down, *x = touch_x, *y = touch_y; } /* port_host.h */
 
@@ -707,11 +482,11 @@ void port_live_pad(PortPad *pad)
     hidScanInput();
     memset(&remote, 0, sizeof remote);
     port_3ds_remote_pad(&remote); /* what the PC holds (remote_3ds.c) */
-    keys = hidKeysHeld() | keys_of(remote.buttons);
+    keys = hidKeysHeld() | port_3ds_keys_of(remote.buttons);
     down = keys & ~last;
     last = keys;
     touch_down = 0;
-    if (menu_keys(keys, down)) return;
+    if (port_3ds_menu_keys(keys, down)) return;
     if (keys & KEY_TOUCH) {
         touchPosition point;
         hidTouchRead(&point);

@@ -66,9 +66,11 @@ GROUPS = {
     "game": (["src/game/**/*.c"], ["-std=gnu89", "-w", "-Dmain=game_main", "-Dvsprintf=port_vsprintf",
                                 "-Dvprintf=port_vprintf", "-Dsprintf=port_sprintf", "-I", "include",
                                 "-I", "port/include", "-I", f"build/{VERSION}/include", *SHIM]),
-    # The port's own screens and hooks that live among the game's code (docs/naval-battles.md): with its headers.
-    "naval": (["port/guest/naval/*.c"], ["-std=gnu99", "-Wall", "-Wno-unknown-pragmas", "-Dsprintf=port_sprintf",
-                                         "-I", "include", "-I", f"build/{VERSION}/include", *SHIM]),
+    # The port's own screens and hooks that live among the game's code (docs/naval-battles.md; game/: the cheats'
+    # gifts): with its headers.
+    "naval": (["port/guest/naval/*.c", "port/guest/game/*.c"], ["-std=gnu99", "-Wall", "-Wno-unknown-pragmas", "-Dsprintf=port_sprintf",
+                                         "-I", "include", "-I", "port/include", "-I", f"build/{VERSION}/include",
+                                         *SHIM]),
     "ninja": (["extern/ninja/src/ninja/*.c"], ["-std=gnu89", "-w", "-I", "extern/ninja/include",
                                                *SDK_INCLUDES, *SHIM]),
     # SDK sources that run as they are: they compute on memory, or (GX) write the graphics FIFO, which

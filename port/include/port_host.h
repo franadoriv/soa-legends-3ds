@@ -201,7 +201,7 @@ extern uint32_t port_frame;
 
 /* debug.c: optional aids, off unless a setting asks for them */
 void port_debug_frame(void);             /* once per retrace */
-/* debug.c: the random encounters' multipliers (SOAL_ENCOUNTERS_FIELD, SOAL_ENCOUNTERS_SKY, the debug menu), in
+/* debug.c: the random encounters' multipliers (SOAL_ENCOUNTERS_FIELD, SOAL_ENCOUNTERS_SKY, the menu), in
  * quarters: 0 (none) to PORT_ENCOUNTER_MOST (3.0x), 4 the game's own (1.0x). sky: the sky map (scene 99). */
 #define PORT_ENCOUNTER_MOST 12
 int port_encounter_quarters(int sky);
@@ -216,7 +216,7 @@ int port_language_resolve(int choice);   /* the language a choice gives with thi
 int port_language_available(int language); /* the pack holds it */
 int port_language_pack(void);            /* a pack of this program's format: 1, none: 0, another format: -1 */
 const char *port_language_code(int choice);  /* SOAL_LANG's value for a choice: system, us, en, fr, es, de */
-const char *port_language_shown(int choice); /* its name in the debug menu */
+const char *port_language_shown(int choice); /* its name in the log */
 int port_text_single_byte(void);         /* the text is one byte a letter (Windows-1252) */
 const char *port_language_root(void);    /* the language pack's folder, or NULL */
 const char *port_language_folder(void);  /* the language's own files in the pack, or NULL */

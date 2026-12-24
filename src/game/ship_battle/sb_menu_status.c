@@ -6,6 +6,7 @@
 #include "game/ship_battle/sb_command_ring.h"
 #include "game/system/game_state.h"
 #ifdef PORT_GUEST
+#include "port_cheats.h"
 #include "port_naval.h"
 #endif
 /* The shared inventory entry counts with a signed byte; this file reads and writes the count as an
@@ -1241,6 +1242,10 @@ void sbMenuLoadBattleSnapshot(s32 enemyCount, const s32 *enemyDefinitionIds)
         for (entryIndex = 0; entryIndex < enemyCount; entryIndex++) sbMenuInitEnemyShipStats(&sbMenuEnemyShipStats[entryIndex], enemyDefinitionIds[entryIndex]);
     }
 #ifdef PORT_GUEST
+    if (port_cheat(PORT_CHEAT_SPIRIT)) sbMenuSnapshot.stat8 = sbMenuSnapshot.stat6;
+    for (entryIndex = 0; entryIndex < 4 && port_cheat(PORT_CHEAT_MAGIC); entryIndex++) {
+        sbMenuSnapshot.members[entryIndex].selected = sbMenuSnapshot.members[entryIndex].unknownD; /* the most it has */
+    }
     if (port_naval_scene()) navalLoadShips();
 #endif
 }

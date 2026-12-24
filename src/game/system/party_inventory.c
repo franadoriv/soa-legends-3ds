@@ -1,6 +1,9 @@
 #include "game/system/party_inventory.h"
 #include "game/task.h"
 #include "game/system/game_state.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 extern const WeaponRecord lbl_802C5790[];
 extern const EquipmentRecord lbl_802C6190[];
@@ -2039,6 +2042,9 @@ BOOL applySpellOrItem(s32 source, s32 target, s32 type, s32 item, s32 single)
     s32 i;
     switch (type) {
     case 0:
+#ifdef PORT_GUEST
+        if (!port_cheat(PORT_CHEAT_MAGIC))
+#endif
         gameState.characters[source].currentMp = (s8)((u8)gameState.characters[source].currentMp - 1U);
         if (single == 1) spellApplyHeal(source, target, item);
         else for (i = 0; i < 4; ++i) if (gameState.party[i] != -1) spellApplyHeal(source, gameState.party[i], item);

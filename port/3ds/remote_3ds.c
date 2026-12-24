@@ -101,7 +101,7 @@ static const struct {
     {"C_LEFT", 0, 2, -100},     {"C_RIGHT", 0, 2, 100},     {"C_DOWN", 0, 3, -100},   {"C_UP", 0, 3, 100},
 };
 
-/* The clock of what the PC holds: the retraces, and the retraces the game waited for the debug menu (live_3ds.c,
+/* The clock of what the PC holds: the retraces, and the retraces the game waited for the menu (menu_3ds.c,
  * port_3ds_remote_pause), so that presses end while the game waits too. */
 static uint32_t paused;
 
@@ -693,7 +693,7 @@ static int set_next_program(const char *arguments, char *answer, size_t size)
     return 1;
 }
 
-/* The program starts again as it is (the debug menu, after a change of language: live_3ds.c): a 3dsx through the
+/* The program starts again as it is (the menu, after a change of language: menu_3ds.c): a 3dsx through the
  * loader, as the PC's restart, an installed title by the system's jump to this same title. Ended by the caller. */
 int port_3ds_restart_self(void)
 {
@@ -918,7 +918,7 @@ void port_3ds_remote_start(const char *self)
     if (where[0]) port_log("remote: listening on %s (remote.py)", where);
 }
 
-/* Where the server listens (the debug menu shows it), or NULL. */
+/* Where the server listens (the menu shows it), or NULL. */
 const char *port_3ds_remote_where(void)
 {
     return where[0] ? where : NULL;

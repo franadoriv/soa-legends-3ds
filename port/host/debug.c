@@ -53,6 +53,7 @@ int port_fast;
 void scptClearSavedVariables(void);
 void partyInitNewGameState(void);
 int partyInsertCharacter(int index);
+void shipInitLevelAndEquipmentFromDefinition(int id);
 int mapIsSkyTravelScene(void);
 void mapRequestSkyMapWarpAtPosition(float x, float y, float z);
 #define SKY_TRAVEL 0x80347464u /* lbl_80347464: the scene is the sky map (mapInitFieldMode, state 0) */
@@ -144,6 +145,10 @@ static void start_scene(const char *name)
             if (*more > '0' && *more < '6') partyInsertCharacter(*more - '0'), most--;
         }
     }
+    { /* SOAL_SHIP=N: the party's ship with its own guns, by its place in the ships' table; none without it */
+        long ship = port_setting_number("SOAL_SHIP", -1);
+        if (ship >= 0) shipInitLevelAndEquipmentFromDefinition((int)ship);
+    }
     port_game_begun(1); /* a game played: the bottom screen lit */
     port_log("retrace %u: starting in scene me%03ld%c instead (SOAL_SCENE), a new game with Vyse in the party", port_frame, number, part);
 }
@@ -223,35 +228,59 @@ static void trace_commands(void)
     port_log("commands %u:%s", port_frame, now);
 }
 
-/* SOAL_WATCH=ADDRESS[,ADDRESS...] (hexadecimal, of the console's memory) logs each 32-bit word at every
- * retrace where it changed since the last one, and at the first. */
-#define WATCHED 16
+/* SOAL_WATCH=PLACE[,PLACE...] logs the 32-bit word at each place (hexadecimal, the console's memory) at every retrace
+ * where it changed since the last one, and at the first. A place is an address, or ADDRESS+OFFSET[+OFFSET]: the word
+ * that far into what the pointer there points at, 0 while it points at nothing. */
+#define WATCHED 24
+#define WATCH_STEPS 2
+
+typedef struct Watched {
+    uint32_t address, step[WATCH_STEPS], last;
+    int steps;
+    char name[32];
+} Watched;
+
+static uint32_t watched_word(const Watched *w)
+{
+    uint32_t at = w->address;
+    int i;
+
+    for (i = 0; i < w->steps; i++) {
+        at = word(at);
+        if (!at || !port_ram(at + w->step[i], 4)) return 0;
+        at += w->step[i];
+    }
+    return word(at);
+}
 
 static void watch(const char *list)
 {
-    static uint32_t address[WATCHED], last[WATCHED];
+    static Watched watched[WATCHED];
     static int count = -1;
     int i;
 
     if (count < 0) {
-        char *end;
         count = 0;
         while (*list && count < WATCHED) {
-            uint32_t at = (uint32_t)strtoul(list, &end, 16) & ~3u;
-            if (end == list) break;
-            if (port_ram(at, 4)) address[count++] = at;
-            list = *end == ',' ? end + 1 : end;
-        }
-        for (i = 0; i < count; i++) {
-            last[i] = word(address[i]);
-            port_log("watch %u: %08X = %08X", port_frame, address[i], last[i]);
+            Watched *w = &watched[count];
+            size_t length = strcspn(list, ",");
+            char *end;
+            snprintf(w->name, sizeof w->name, "%.*s", (int)length, list);
+            w->address = (uint32_t)strtoul(w->name, &end, 16) & ~3u;
+            while (*end == '+' && w->steps < WATCH_STEPS) w->step[w->steps++] = (uint32_t)strtoul(end + 1, &end, 16) & ~3u;
+            if (port_ram(w->address, 4)) {
+                w->last = watched_word(w);
+                port_log("watch %u: %s = %08X", port_frame, w->name, w->last);
+                count++;
+            }
+            list += length + (list[length] == ',');
         }
         return;
     }
     for (i = 0; i < count; i++) {
-        uint32_t now = word(address[i]);
-        if (now != last[i]) port_log("watch %u: %08X = %08X (was %08X)", port_frame, address[i], now, last[i]);
-        last[i] = now;
+        uint32_t now = watched_word(&watched[i]);
+        if (now != watched[i].last) port_log("watch %u: %s = %08X (was %08X)", port_frame, watched[i].name, now, watched[i].last);
+        watched[i].last = now;
     }
 }
 

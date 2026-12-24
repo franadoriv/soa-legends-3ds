@@ -19,7 +19,7 @@ static unsigned every;
 static const uint8_t *shown = port_bottom_picture; /* the picture last made */
 #endif
 
-/* The chart in flight (SOAL_BOTTOM_MAP, the debug menu's "Bottom map (sky)"); the field's minimap has a switch of its
+/* The chart in flight (SOAL_BOTTOM_MAP, the menu's "Bottom map (sky)"); the field's minimap has a switch of its
  * own (bottom_minimap.c port_minimap_enabled). */
 int port_bottom_enabled(void)
 {

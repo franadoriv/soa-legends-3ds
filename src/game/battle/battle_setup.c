@@ -1,5 +1,8 @@
 #include "game/battle/battle_setup.h"
 #include "game/system/game_state.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 typedef battleActorStats Actor;
 typedef battleCharacterBase Base;
@@ -206,6 +209,9 @@ void battleInitPartyActor(s8 characterId, Actor *actor)
     actor->statusFlags = properties->equipmentStatusFlags; actor->equipmentStatusFlags = properties->equipmentStatusFlags;
     actor->unk10A = properties->unkA; actor->unk10C = properties->unkC; actor->unkB0 = scale;
     actor->currentMp = record->currentMp; actor->maximumMp = record->maximumMp; actor->weaponElement = record->weaponElement;
+#ifdef PORT_GUEST
+    if (port_cheat(PORT_CHEAT_MAGIC)) actor->currentMp = actor->maximumMp;
+#endif
     actor->armorId = record->armorId; actor->accessoryId = record->accessoryId;
     actor->unk106 = record->unkC; actor->unk108 = record->stat22; actor->definition = base;
 }
@@ -249,6 +255,9 @@ void battleSetupEncounter(void)
     }
     if (qualifying_party()) { lbl_80347390->currentSpirit = 0; lbl_80347390->availableSpirit = 0; }
     else { lbl_80347390->currentSpirit = lbl_8030B4D4.initialSpirit; lbl_80347390->availableSpirit = lbl_8030B4D4.initialSpirit; }
+#ifdef PORT_GUEST
+    if (port_cheat(PORT_CHEAT_SPIRIT) && !qualifying_party()) lbl_80347390->currentSpirit = lbl_80347390->availableSpirit = lbl_80347390->maximumSpirit;
+#endif
     lbl_80347390->unk5 = 0; lbl_80347390->unk4 = 0;
     slotOrEncounterId = lbl_803097F0[0];
     if (slotOrEncounterId != -1) {

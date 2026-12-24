@@ -6,7 +6,7 @@
  *   - real time from the system tick; a fault is reported with its registers;
  *   - the disc's files and the DOL come from the data title, the program's own RomFS or the SD card;
  *   - settings: romfs:/settings.txt, NAME=VALUE lines (the port's SOAL_* settings), then the player's choices from
- *     the debug menu (sdmc:/3ds/soal/choices.txt), then any NAME=VALUE argument; stderr goes to sdmc:/3ds/soal/log.txt;
+ *     the menu (sdmc:/3ds/soal/choices.txt), then any NAME=VALUE argument; stderr goes to sdmc:/3ds/soal/log.txt;
  *   - the European languages from the add-on title soal-lang.cia, mounted as lang: (port/host/lang.c);
  *   - every retrace's duration in ticks of the 268 MHz system clock is kept, and when the program ends
  *     (SOAL_FRAMES, a fatal error, a fault, SELECT+START) a report with them and the log is served on TCP port
@@ -1139,7 +1139,7 @@ static void set_from(const char *line)
 
 #define CHOICES FOLDER "/choices.txt"
 
-/* The player's choices from the debug menu (live_3ds.c), kept for later starts: NAME=VALUE lines in CHOICES, read
+/* The player's choices from the menu (menu_3ds.c), kept for later starts: NAME=VALUE lines in CHOICES, read
  * after the RomFS's settings. This one's value replaced or added; written whole, then put in the old one's place. */
 int port_3ds_keep_choice(const char *name, const char *value)
 {
@@ -1346,7 +1346,7 @@ int main(int argc, char **argv)
         }
         fclose(settings);
     }
-    settings = fopen(CHOICES, "r"); /* the player's choices (the debug menu) */
+    settings = fopen(CHOICES, "r"); /* the player's choices (the menu) */
     if (settings) {
         while (fgets(line, sizeof line, settings)) {
             line[strcspn(line, "\r\n")] = '\0';

@@ -135,13 +135,14 @@ The log names the first pictures these two rules take.
 reads, once, with its size, format, blend and the draw's extent, and every 600 retraces how many such draws there
 were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha there as PNG files.
 
-L, R and START together open the debug menu, a panel over the top screen's last picture darkened: the game waits
-while it is open (its retraces stop, the sound is paused) and goes on where it was when B, or L, R and START again,
-closes it. Up and down pick an item, left and right (or A) change it: the top screen's resolution, the letters, the
-picture's width (by 10 pixels), the counter of frames a second, the two bottom maps and the random encounters'
-multipliers. Past eight items the list scrolls with the selection; a small triangle above or below it says that more
-items lie there. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top
-screen showed in the last second, in its top left corner; the game's full speed is 30.
+L, R and START together open the **Captain's Quarters**, the port's menu (`port/3ds/menu_3ds.c`), a panel over the top
+screen's last picture darkened, in the language of the game's text: the game waits while it is open (its retraces
+stop, the sound is paused) and goes on where it was when B, or L, R and START again, closes it. Up and down pick an
+item, left and right (or A) change it: the top screen's resolution, the letters, the picture's width (by 10 pixels),
+the counter of frames a second, the two bottom maps and the random encounters' multipliers; the last item opens the
+cheats (below). Past eight items the list scrolls with the selection; a small triangle above or below it says that
+more items lie there. That counter (`SOAL_FPS=1` shows it from the start) is the number of frames the top screen
+showed in the last second, in its top left corner; the game's full speed is 30.
 
 **Encounters (field)** and **Encounters (sky)** set how often random battles come in dungeons and towns and on the sky
 map: 0.0x (none) to 3.0x by quarters, 1.0x the game's own. 2.0x gives battles twice as often for the same walk, 0.5x
@@ -188,7 +189,7 @@ fill drawn opaque there, the paths found so far (only those: the game writes the
 texture), the party's arrow, the marker the scripts may set and the trail's dots (`port/host/bottom_minimap.c`; the
 game's `kmap` in `src/game/field/minimap.c` tells it what it would have drawn and draws none of it). It stays while a
 dialogue or an event hides the game's map, and goes when the scene does. START hides and shows it, as the game's
-toggle does. The debug menu's **Bottom map (field)** turns it off or on, kept in `sdmc:/3ds/soal/choices.txt`;
+toggle does. The menu's **Bottom map (field)** turns it off or on, kept in `sdmc:/3ds/soal/choices.txt`;
 `SOAL_BOTTOM_MINIMAP=0` (default 1 on the 3DS) starts with it off. Off, the game draws its minimap on the top screen as
 before, but at the right edge of the port's wider picture, as far in from it as the console put it from its own.
 In battles both bottom maps give way to the parchment. On the PC, `SOAL_BOTTOM_MINIMAP=1` with `SOAL_BOTTOM_DUMP` writes it into the
@@ -196,13 +197,43 @@ dumps (the top screen then without it). `SOAL_MINIMAP_LOG=N` (a measuring aid) l
 and the party's place every N retraces.
 
 While the bottom map is on, the sky pause menu omits Map and the Y shortcut is disabled. Save and the bridge
-option remain available as usual. Choose **Bottom map (sky)** in the debug menu to switch it off or on; the choice is
+option remain available as usual. Choose **Bottom map (sky)** in the port's menu to switch it off or on; the choice is
 kept in `sdmc:/3ds/soal/choices.txt`. With it off the original map and the top compass are available again.
 `SOAL_BOTTOM_MAP=0` starts with it off. The two bottom maps are switched apart.
 
 At the splash screens, the title and in the attract demo the bottom screen has nothing to show: it stays dark, its
 backlight off, until a new game begins or a save is loaded, and goes dark again when the title comes back. The HOME
 Menu, sleep and the program's end light it again. `SOAL_BOTTOM_EARLY=1` lights it from the start.
+
+### The cheats
+
+The last item of the menu, **Cheats**, opens a page of its own; B goes back to the first one. None is on until it is chosen,
+and with none on the game's code goes its own way.
+
+Five stay as they are set, in every battle, also after the program is started again (`sdmc:/3ds/soal/choices.txt`):
+
+| Cheat | What it does |
+| --- | --- |
+| Endless health | the party and its ship lose no health, by poison neither; an instant defeat does not take |
+| Endless magic | spells take no magic points, in battle or out of it |
+| Full spirit | the spirit is full at each turn, on foot and on a ship |
+| 9999 damage | each blow of the party that lands does 9999, the ship's 9990 |
+| Battle rewards | experience, magic experience and gold of each battle 2, 5 or 10 times |
+
+The others are given when A is pressed, and the next save keeps them: everyone healed, the ship too; 100,000 gold (up to
+99,999,999); a level for each of the party (up to 99); all the spells; 99 Moonberries, which teach the special moves; 99
+of each thing that is used up; one of each weapon, armour and accessory not owned, and of the ship's guns and parts; the
+captain's rank at its highest. They are given while walking or flying, with none of the game's menus or shops open: at
+other times they are dimmed. Key items, the Chams and what belongs to one ship are not given, since the story counts
+them, and nothing marks a discovery or a chest as found. In a naval match (`docs/naval-battles.md`) no cheat acts.
+
+`SOAL_CHEATS=health,magic,spirit,damage,rewards=10` (any of them) sets the first five from the start.
+`SOAL_GIFTS=RETRACE:NAME[*TIMES],...` (heal, gold, level, spells, berries, items, gear, rank) gives the others by script,
+a testing aid, and `SOAL_SHIP=N` gives the party ship N with its guns (2 the Delphinus). `port/host/cheats.c` keeps what
+is chosen, `port/guest/game/cheats.c` gives the gifts with the game's own functions, and the game's code asks
+`port_cheat` (`port/include/port_cheats.h`) where a blow, a spell's cost or a reward is worked out.
+
+### The bottom screen's picture
 
 The parchment is `build/art/bottom.png` when that file exists, else `port/3ds/bottom.png` (320x240).
 Keep pictures made from game art in the ignored `build/art/`. A run that ends by itself (`SOAL_FRAMES`) shows its
@@ -271,7 +302,7 @@ the console's language when it is French, Spanish or German and the pack holds i
 `CFGU_GetSystemLanguage`; the PC has none), else the American text; a language the pack lacks is the American text too.
 `SOAL_LANG_DIR` says where the pack is: `build/lang/files` on the PC, `lang:` in the installed title (`sys_3ds.c`
 mounts `soal-lang.cia` there when it is installed; without it, the American text), `sdmc:/3ds/soal/lang` for the 3dsx
-(`run.py --ftp` puts the pack there when it has been made). The debug menu's Language item cycles through the console's,
+(`run.py --ftp` puts the pack there when it has been made). The menu's Language item cycles through the console's,
 the American text and the pack's languages, keeps the choice in `sdmc:/3ds/soal/choices.txt` (read after the RomFS's
 settings, before a restart's), and X starts the program again in it (`aptSetChainloaderToSelf` for the title, the
 loader as for `remote.py restart` for a 3dsx): the language is taken once, at the start, since the scripts, the font
@@ -344,7 +375,7 @@ textures at 48 bytes past a multiple of 128, froze it (the textures are now plac
 
 ## From the PC: remote.py
 The program runs a server on TCP port 5001 (`remote_3ds.c`, a thread of its own; `SOAL_REMOTE=0` leaves
-it out). The debug menu shows its address.
+it out). The port's menu shows its address.
 ```
 python tools/3ds/remote.py CONSOLE_IP status              # retrace, ms a retrace, time by kind, build
 python tools/3ds/remote.py CONSOLE_IP shot [--bottom]     # PNG in build/arm-probe/3ds/shots/

@@ -4,6 +4,9 @@
 #include "game/battle/b_presentation_wait.h"
 #include "game/battle/battle_action_helpers.h"
 #include "game/battle/b_actor_behavior.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 extern s32 rand(void);
 /* [I] Their owning headers declare incompatible views of the shared banks. */
@@ -108,6 +111,9 @@ void bUpdateRoundEnd(void)
                     } else {
                         statusDamage = 2 * actorStats->definition->primaryStat2;
                     }
+#ifdef PORT_GUEST
+                    if (actorSlot <= 3 && port_cheat(PORT_CHEAT_HEALTH)) statusDamage = 0;
+#endif
                     actorWork = (bRoundEndActorWorkView *)lbl_80309700[actorSlot]->unk24;
                     actorWork->damageAmount = statusDamage;
                     if ((s32)((u32)actorStats->currentHp - (u32)actorWork->damageAmount) <= 0) {
@@ -156,6 +162,12 @@ void bUpdateRoundEnd(void)
         } else {
             bRestorePartySpiritForRound();
         }
+#ifdef PORT_GUEST
+        for (actorSlot = 0; actorSlot <= 3 && port_cheat(PORT_CHEAT_MAGIC); actorSlot++) {
+            actorStats = (bRoundEndActorStatsView *)lbl_80309DE4[actorSlot];
+            if (actorStats != 0) actorStats->currentMp = actorStats->maximumMp;
+        }
+#endif
         lbl_80347338 = 50;
         break;
     case 50:

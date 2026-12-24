@@ -1,5 +1,9 @@
 #include "game/battle/b_actor_effects.h"
 #include "game/battle/b_combat_status.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#define PARTY_UNHARMED(slot) ((slot) < 4 && port_cheat(PORT_CHEAT_HEALTH)) /* one of the port's cheats */
+#endif
 
 typedef bEffectActorStatsView Actor;
 typedef bActorEffectCommand Command;
@@ -317,6 +321,9 @@ void bEffectDamageAndTryInstantDefeat(Command *command, s16 actorSlot)
     s32 actorIndex = actorSlot;
     Actor *actor = lbl_80309DE4[actorIndex];
     cmdApplyDamage(command, actorSlot);
+#ifdef PORT_GUEST
+    if (PARTY_UNHARMED(actorSlot)) return;
+#endif
     if (((ResultWork *)lbl_80309700[actorIndex]->unk24)->secondaryEffectKind != -1) {
         actor->currentHp = 0;
         actorHandleHpDepleted(actorSlot);
@@ -692,6 +699,12 @@ void actorApplyStatModifiers(Actor *actor)
 
 void bEffectTryInstantDefeatOrDamage(Command *command, s16 actorSlot)
 {
+#ifdef PORT_GUEST
+    if (PARTY_UNHARMED(actorSlot)) {
+        cmdApplyDamage(command, actorSlot);
+        return;
+    }
+#endif
     if (resultWorkAt(actorSlot)->secondaryEffectKind != -1) {
         actorAt(actorSlot)->currentHp = 0;
         actorHandleHpDepleted(actorSlot);
@@ -699,6 +712,9 @@ void bEffectTryInstantDefeatOrDamage(Command *command, s16 actorSlot)
 }
 void bEffectInstantDefeat(Command *command, s16 actorSlot)
 {
+#ifdef PORT_GUEST
+    if (PARTY_UNHARMED(actorSlot)) return;
+#endif
     actorAt(actorSlot)->currentHp = 0;
     actorHandleHpDepleted(actorSlot);
 }
@@ -761,6 +777,9 @@ void cmdApplyDamage(Command *command, s16 actorSlot)
         }
     }
     damage = command->amount;
+#ifdef PORT_GUEST
+    if (PARTY_UNHARMED(actorSlot)) damage = 0;
+#endif
     if (actor->statusFlags & 0x800) {
         lbl_80309174[actorSlot].actionKind = 3;
         lbl_80309174[actorSlot].targetSlot = -1;

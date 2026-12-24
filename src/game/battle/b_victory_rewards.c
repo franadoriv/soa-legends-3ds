@@ -4,6 +4,9 @@
 #include "game/battle/battle_action_helpers.h"
 #include "game/system/mem_string.h"
 #include "game/model/actor_draw.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 /* [I] Local declarations avoid the incompatible shared storage views in
  * battle/b_actor_action.h and rdt_scriptact.h; the progression header omits its setters. */
@@ -112,6 +115,14 @@ void bApplyVictoryRewards(void)
             }
         }
         encounterState = current_state();
+#ifdef PORT_GUEST
+        if (port_cheat_rewards() > 1) {
+            s32 skills = encounterState->skillExperienceReward * port_cheat_rewards();
+            encounterState->experienceReward *= port_cheat_rewards();
+            encounterState->goldReward *= port_cheat_rewards();
+            encounterState->skillExperienceReward = skills > 99 ? 99 : skills;
+        }
+#endif
         {
             s32 roundedExperienceTotal = (s32)((u32)encounterState->experienceReward + (u32)activeMemberCount - 1U);
             experiencePerMember = roundedExperienceTotal / activeMemberCount;

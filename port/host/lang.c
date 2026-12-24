@@ -13,7 +13,7 @@
  *
  * The language: SOAL_LANG (system, us, en, fr, es, de); by default, or with "system", the console's when it is French,
  * Spanish or German and the pack holds it (port_sys_language: the 3DS's system settings; none on the PC), else the
- * American text. On the 3DS the debug menu keeps the player's choice in sdmc:/3ds/soal/choices.txt (live_3ds.c). The
+ * American text. On the 3DS the menu keeps the player's choice in sdmc:/3ds/soal/choices.txt (menu_3ds.c). The
  * pack is read only when its stamp says it is of this program's format (SOAL_LANG_VERSION, port/3ds/data_title.h).
  *
  * The program's own text (names and descriptions of items, spells and ships, menus, the logbook) is the American

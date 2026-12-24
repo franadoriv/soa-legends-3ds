@@ -1,4 +1,7 @@
 #include "game/battle/b_spirit.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 extern s32 battleIsSlotActive(s32);
 
@@ -29,6 +32,9 @@ void bRestorePartySpiritForRound(void)
 
     lbl_80347390->currentSpirit += spiritGain;
     lbl_80347390->availableSpirit += spiritGain;
+#ifdef PORT_GUEST
+    if (port_cheat(PORT_CHEAT_SPIRIT)) lbl_80347390->currentSpirit = lbl_80347390->maximumSpirit;
+#endif
     if (lbl_80347390->currentSpirit > lbl_80347390->maximumSpirit) {
         lbl_80347390->currentSpirit = lbl_80347390->maximumSpirit;
     }

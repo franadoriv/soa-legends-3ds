@@ -57,10 +57,8 @@ TOOLS = ROOT / "build" / "tools-ext"
 WORK = ROOT / "build" / "cia"
 RSF = ROOT / "tools" / "3ds" / "cia.rsf"
 
-TITLE = "Skies of Arcadia Legends"
-SHORT_TITLE = "Skies of Arcadia"
-LONG_TITLE = "Skies of Arcadia Legends - New 3DS port"
-PUBLISHER = "Unofficial port, from your own disc"
+TITLE = "Skies of Arcadia Legends 3D" # the HOME Menu's, its short and its long name alike
+PUBLISHER = "Unofficial, from your own disc" # at most 32 letters: the tool cuts the rest
 PRODUCT_CODE = "CTR-H-SOAL"
 HEADER = ROOT / "port" / "3ds" / "data_title.h"
 DEFINES = dict(re.findall(r'^#define (SOAL_\w+) "?(\w+)"?$', HEADER.read_text(), re.MULTILINE))
@@ -484,7 +482,7 @@ def main():
     art = WORK / "art"
     make_art(disc, art)
     in_linux("%s makesmdh -s %s -l %s -p %s -i %s -f visible,allow3d,recordusage -o %s" % (
-        shlex.quote(linux_path(bannertool)), shlex.quote(SHORT_TITLE), shlex.quote(LONG_TITLE),
+        shlex.quote(linux_path(bannertool)), shlex.quote(TITLE), shlex.quote(TITLE),
         shlex.quote(PUBLISHER), shlex.quote(linux_path(art / "icon.png")), shlex.quote(linux_path(art / "icon.smdh"))))
     picture = ("-i %s" % shlex.quote(linux_path(art / "banner.png")) if args.still_banner or args.sd_disc else
                "-ci %s" % shlex.quote(linux_path(banner_model(disc, art))))

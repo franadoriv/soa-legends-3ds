@@ -3,6 +3,9 @@
 #include "game/battle/b_combat_status.h"
 #include "game/battle/b_actor_command.h"
 #include "game/battle/b_presentation_wait.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 /* These headers' global table views conflict with battle/b_party_special.h. */
 extern s32 bPollActorActionReady(s32, u32);
@@ -83,6 +86,9 @@ void bPartyActorUseAbility(UnkTask *task)
                     break;
                 }
                 actorStats = lbl_80309DE4[actorSlot];
+#ifdef PORT_GUEST
+                if (!port_cheat(PORT_CHEAT_MAGIC))
+#endif
                 actorStats->charges--;
             }
             bChangeActorActionState(actorSlot, 0xC);

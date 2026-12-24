@@ -1,5 +1,8 @@
 #include "game/battle/b_battle_calculations.h"
 #include "game/system/game_state.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 extern s32 rand(void);
 extern s8 playerCalcRank(void);
@@ -90,6 +93,22 @@ s8 bRollAttackSecondaryEffect(s16 attackerSlot, s16 targetSlot)
     return effectCode;
 }
 
+#ifdef PORT_GUEST
+/* The port's cheats (port_cheats.h): the party takes nothing, or strikes with the most a blow can do. */
+static s32 cheatedDamage(s32 damage, void *attacker, void *target)
+{
+    s32 slot, fromParty = 0, toParty = 0;
+
+    if (!port_cheat(PORT_CHEAT_HEALTH) && !port_cheat(PORT_CHEAT_DAMAGE)) return damage;
+    for (slot = 0; slot < 4; slot++) {
+        fromParty |= lbl_80309DE4[slot] == attacker;
+        toParty |= lbl_80309DE4[slot] == target;
+    }
+    if (toParty) return port_cheat(PORT_CHEAT_HEALTH) ? 0 : damage;
+    return fromParty && port_cheat(PORT_CHEAT_DAMAGE) ? 9999 : damage;
+}
+#endif
+
 #pragma dont_inline on
 /* NON_MATCHING: bScaleAndRandomizeDamage - Record-address add operands remain reversed after permuter and field-address probes; FP arithmetic and signed conversions agree with the reference. */
 s16 bScaleAndRandomizeDamage(s32 baseDamage, s32 element, void *attackerStats, void *targetStats)
@@ -120,6 +139,9 @@ s16 bScaleAndRandomizeDamage(s32 baseDamage, s32 element, void *attackerStats, v
     if (finalDamage >= 10000) {
         finalDamage = 9999;
     }
+#ifdef PORT_GUEST
+    finalDamage = cheatedDamage(finalDamage, attackerStats, targetStats);
+#endif
     return finalDamage;
 }
 #pragma dont_inline reset

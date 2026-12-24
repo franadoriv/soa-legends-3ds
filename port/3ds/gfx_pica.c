@@ -53,7 +53,7 @@ static int half;
  * screen's two buffers by display transfers of our own, and the buffers are swapped when the frame is done
  * (queue_finished). With the slider down, one picture, as without stereo. */
 static int stereo, eyes = 1, eye_flat, eye_at = -1, present_eyes;
-/* The top screen's 800-pixel mode (SOAL_WIDE=1 or the debug menu; needs SOAL_PICA_HALF=1 and SOAL_PICA_SPLIT; not on
+/* The top screen's 800-pixel mode (SOAL_WIDE=1 or the menu; needs SOAL_PICA_HALF=1 and SOAL_PICA_SPLIT; not on
  * the Old 2DS): the target 800x240, the console's 640 columns drawn 1:1 across (FRAME_LEFT 80) and halved down, shown
  * by a display transfer of our own into the top screen's buffer (which libctru makes 800 lines long for the second eye)
  * with the screen in its wide mode (gfxSetWide, at the frame's end). Its lines are half as wide as in the 400-pixel
@@ -251,7 +251,7 @@ static int started, in_frame, cull_all, with_textures = 1, cull_setting = 1;
 static int mirrored;     /* the picture is shown mirrored once (SOAL_PICA_FLIP, the touch screen) */
 static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
 /* The picture's width on the top screen, 320 (the console's 4:3) to 400 of its pixels (SOAL_PICTURE_WIDTH, default 400;
- * the debug menu, live_3ds.c: gfx_pica_picture_width). The GPU clips at the target's edges, not at the console's picture:
+ * the menu, menu_3ds.c: gfx_pica_picture_width). The GPU clips at the target's edges, not at the console's picture:
  * only the scissor kept the sides out, so a wider scissor shows more of the scene to the left and right at the same
  * scale, as a wider camera would. What the console draws in two dimensions stays 4:3 in the middle, but for flat draws
  * that span the console's whole width without a picture on them (no texture, or textures of at most FLAT_TEXELS a side:
@@ -554,7 +554,7 @@ static void picture_begin(void)
     gfx_pica_spans = extra != 0;
 }
 
-/* The debug menu's (live_3ds.c) and the setting's: the picture `width` pixels wide on the top screen, 320 to 400. On the
+/* The menu's (menu_3ds.c) and the setting's: the picture `width` pixels wide on the top screen, 320 to 400. On the
  * game thread: the test of Ninja's batches (ninja_native.c) widens at once, the picture at the drawing thread's next
  * frame. */
 void gfx_pica_picture_width(int width)
@@ -570,7 +570,7 @@ int gfx_pica_picture_width_now(void)
     return picture_width_wanted;
 }
 
-/* The debug menu's (live_3ds.c) and SOAL_WIDE's: the top screen's 800-pixel mode, from the drawing thread's next frame.
+/* The menu's (menu_3ds.c) and SOAL_WIDE's: the top screen's 800-pixel mode, from the drawing thread's next frame.
  * Returns the mode now asked for: 0 where there is none (the Old 2DS, SOAL_PICA_HALF=0, SOAL_PICA_SPLIT=0). */
 int gfx_pica_wide(int on)
 {
@@ -1341,7 +1341,7 @@ static int target_remake(int to_wide)
     return made;
 }
 
-/* Between frames: the mode the debug menu or the setting asks for (gfx_pica_wide). */
+/* Between frames: the mode the menu or the setting asks for (gfx_pica_wide). */
 static void mode_begin(void)
 {
     int now = wide_able && wide_wanted;
@@ -5475,7 +5475,7 @@ void gfx_pica_close(void)
     started = 0;
 }
 
-/* The debug menu (live_3ds.c), the game waiting and the drawing thread idle (gfx_fifo_drain): waits until the GPU has
+/* The menu (menu_3ds.c), the game waiting and the drawing thread idle (gfx_fifo_drain): waits until the GPU has
  * shown the last frame, so that nothing writes the top screen's buffers or swaps them while the menu does. Returns that
  * frame's eyes. */
 int gfx_pica_quiet(void)

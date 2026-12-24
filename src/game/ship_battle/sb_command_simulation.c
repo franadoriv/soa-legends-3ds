@@ -1,5 +1,8 @@
 #include "game/ship_battle/sb_command_simulation.h"
 #include "game/system/game_state.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#endif
 
 typedef sbCommandInventoryEntry Entry;
 typedef sbCommandWeapon Skill;
@@ -194,6 +197,9 @@ void sbResolvePlayerPhaseCommand(s32 phaseIndex)
         switch (command->kind) {
         case 5:
             item=&lbl_802C4BF0[command->parameterId]; lbl_8034727C->playerResults[phaseIndex].spiritDelta-=item->spiritCost;
+#ifdef PORT_GUEST
+            if (!port_cheat(PORT_CHEAT_MAGIC))
+#endif
             inventory->members[command->actorIndex].currentMp--;
             if ((flags&2)!=0 && (item->effectId==0x6A || item->effectId==0x6B || item->effectId==0x74)) { result->hitStatus=4; break; }
             if ((lbl_8034727C->turnFlags[1]&4)!=0) { if (lbl_802C4BF0[command->parameterId].unk24==0) result->hitStatus=0; }
@@ -263,6 +269,9 @@ s32 sbApplyPhaseStatChanges(s32 phaseIndex,s32 side)
         enemy=&lbl_802D6934[lbl_8034727C->phaseRows[phaseIndex].enemyCommand.actorDefinitionIndex]; enemyStats->currentHp=0;
         lbl_8034727C->phaseRows[phaseIndex].outcome=1; lbl_8034727C->outcome=1; lbl_80347278=1;
         lbl_8034727C->rewardMoney=enemy->rewardMoney; lbl_8034727C->rewardExperience=enemy->rewardExperience;
+#ifdef PORT_GUEST
+        lbl_8034727C->rewardMoney*=port_cheat_rewards(); lbl_8034727C->rewardExperience*=port_cheat_rewards();
+#endif
         for (i=0;i<3;i++) {
             condition=enemy->drops[i].unk0; lbl_8034727C->rewardItems[i].unk0=-1;
             if (condition!=-1 && condition<8 && sbDropConditionChecks[condition]()!=0) { lbl_8034727C->rewardItems[i].unk0=enemy->drops[i].unk2; lbl_8034727C->rewardItems[i].unk2=1; }
@@ -321,6 +330,9 @@ void sbAdvanceTurnStatus(void)
     Inventory *inventory=sbMenuGetSnapshot(); Stats *other=sbMenuGetEnemyShipStats(); u8 flags=lbl_8034727C->turnFlags[0];
     inventory->currentSpirit+=inventory->spiritRecovery;
     if ((flags&0x40)!=0) inventory->currentSpirit+=inventory->spiritRecovery;
+#ifdef PORT_GUEST
+    if (port_cheat(PORT_CHEAT_SPIRIT)) inventory->currentSpirit=inventory->maxSpirit;
+#endif
     if (inventory->currentSpirit>inventory->maxSpirit) inventory->currentSpirit=inventory->maxSpirit;
     if ((lbl_8034727C->turnFlags[0]&1)!=0) REDUCE_STATS(lbl_8034727C->playerStats);
     if ((lbl_8034727C->turnFlags[1]&1)!=0) REDUCE_STATS(lbl_8034727C->enemyStats);
@@ -411,6 +423,9 @@ void sbCommitSimulationResults(void)
         INIT_INFO(inventory);
         increment=lbl_8034727C->rewardExperience/count+1;
         INIT_REWARD_HEAD(increment,lbl_8034727C->rewardMoney); gameState.money+=lbl_8034727C->rewardMoney;
+#ifdef PORT_GUEST
+        if (gameState.money>99999999) gameState.money=99999999; /* as the other battles do: eight figures are shown */
+#endif
         for (i=0;i<4;i++) {
             id=lbl_8034727C->rewardItems[i].unk0;
             if (id!=-1) {

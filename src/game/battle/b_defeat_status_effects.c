@@ -1,4 +1,10 @@
 #include "game/battle/b_defeat_status_effects.h"
+#ifdef PORT_GUEST
+#include "port_cheats.h"
+#define PARTY_UNHARMED(slot) ((slot) < 4 && port_cheat(PORT_CHEAT_HEALTH)) /* one of the port's cheats */
+#else
+#define PARTY_UNHARMED(slot) 0
+#endif
 
 extern UnkTask *lbl_80309700[12];
 extern bDefeatStatusEffectActorView *lbl_80309DE4[12];
@@ -21,7 +27,7 @@ void bQueueInstantDefeatOrDamage(s32 sourceSlot, s16 targetSlot, s32 effectMode,
 {
     bDefeatStatusEffectWorkView *targetWork = (bDefeatStatusEffectWorkView *)lbl_80309700[targetSlot]->unk24;
     if (lbl_80309DE4[targetSlot]->instantDefeatMultiplier != 0 &&
-        !(lbl_80309DE4[targetSlot]->statusFlags & 0x40)) {
+        !(lbl_80309DE4[targetSlot]->statusFlags & 0x40) && !PARTY_UNHARMED(targetSlot)) {
         targetWork->effectKind1 = (s8)effectKind;
         lbl_80309730[targetSlot].hitResult = 5;
     } else {
@@ -32,6 +38,11 @@ void bQueueInstantDefeatOrDamage(s32 sourceSlot, s16 targetSlot, s32 effectMode,
 
 void bQueueInstantDefeatAttempt(s32 sourceSlot, s32 targetSlot, s32 effectMode, s32 effectKind)
 {
+    if (PARTY_UNHARMED((s16)targetSlot)) {
+        ((bDefeatStatusEffectWorkView *)lbl_80309700[(s16)targetSlot]->unk24)->effectKind0 = -1;
+        ((bDefeatStatusEffectWorkView *)lbl_80309700[(s16)targetSlot]->unk24)->resultAmount = -1;
+        return;
+    }
     bQueueActionEffect(sourceSlot, targetSlot, effectMode, effectKind);
     if (((bDefeatStatusEffectWorkView *)lbl_80309700[(s16)targetSlot]->unk24)->effectKind0 != -1) {
         lbl_80309730[(s16)targetSlot].hitResult = 5;

@@ -6,7 +6,7 @@
 #ifdef PORT_GUEST
 /* SOAL_NO_ENCOUNTERS (port/host/debug.c): no random encounters, a testing aid. */
 extern int port_no_encounters(void);
-/* The debug menu's multipliers of the random encounters (port/host/debug.c): the decision at a frame. */
+/* The menu's multipliers of the random encounters (port/host/debug.c): the decision at a frame. */
 extern s32 port_encounter_roll(s32 sky, s32 counter, s32 rate, s32 rateScale, s32 roll, s32 game);
 #endif
 

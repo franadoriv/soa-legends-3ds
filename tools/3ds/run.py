@@ -211,7 +211,7 @@ def pack(frames, disc, trace="dvd", live=False, extra=()):
     size = sum(path.stat().st_size for path in romfs.rglob("*") if path.is_file())
     print("RomFS: %d files, %.1f MB" % (len(wanted) + len(own) + 3, size / 1048576))
     # A 3dsx with a RomFS needs the extended header, and that a title and an icon (libctru's own).
-    done = in_linux("%s/smdhtool --create 'soal_3ds' 'The PC port of the game, on a New 3DS' 'soal' "
+    done = in_linux("%s/smdhtool --create 'Skies of Arcadia Legends 3D' 'Native port for the New Nintendo 3DS' 'soal' "
                     "$HOME/devkitpro-20260610/libctru/default_icon.png build/arm-probe/3ds/soal.smdh && "
                     "%s/3dsxtool build/arm-probe/3ds/soal build/arm-probe/3ds/soal.3dsx "
                     "--smdh=build/arm-probe/3ds/soal.smdh --romfs=build/arm-probe/3ds/romfs" % (TOOLS, TOOLS))

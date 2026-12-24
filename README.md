@@ -46,9 +46,9 @@ Then:
    space for the files and the installation together. You can delete the CIA files from the SD card afterwards.
    If FBI says "out of resources", the SD card is full: delete the old Skies of Arcadia Legends title (your saves
    stay: they are in `sdmc:/3ds/soal/play.raw`) or other files first. FBI's Remote Install needs no copy on the SD card.
-4. Start *Skies of Arcadia Legends* from the HOME Menu. Saves go to `sdmc:/3ds/soal/play.raw`; the 3D slider turns
-   stereo on; L, R and START together open the port's own menu (the language, the resolution, the letters, the
-   picture's width, a frame counter, the bottom map, how often random battles come).
+4. Start *Skies of Arcadia Legends 3D* from the HOME Menu. Saves go to `sdmc:/3ds/soal/play.raw`; the 3D slider turns
+   stereo on; L, R and START together open the port's own menu, the Captain's Quarters (the language, the resolution,
+   the letters, the picture's width, a frame counter, the bottom map, how often random battles come, the cheats).
 
 **French, German and Spanish**. If you also own the European disc (`GEAP8P`, English, French, German and Spanish),
 give its image after the American one:
@@ -100,9 +100,11 @@ Also there:
 - the copies of the frame the change to a battle draws;
 - letters of the port's own, drawn for the top screen's grid, so that the game's text reads sharp at 400x240;
 - the top screen's 800x240 mode, with the game's own letters or the port's;
-- a debug menu over the top screen (L, R and START together) that holds the game while it is open: the
-  resolution, the letters, the picture's width, a frame counter, the bottom map setting and how often random
-  battles come (0.0x to 3.0x, apart for dungeons and the sky);
+- a menu of the port's own over the top screen, the Captain's Quarters (L, R and START together), that holds the game
+  while it is open: the resolution, the letters, the picture's width, a frame counter, the bottom map setting and how
+  often random battles come (0.0x to 3.0x, apart for dungeons and the sky);
+- cheats on a second page of that menu, all off until chosen: endless health and magic, full spirit, 9999 damage,
+  battle rewards up to 10x, and gold, levels, spells, items and equipment given at once;
 - a live world map during flight, with a compass and a magnifier you can drag with the stylus on the bottom screen;
 - the minimap of towns and dungeons on the bottom screen, with the paths found so far and the party's arrow;
 - parchment on the bottom screen elsewhere, the bottom screen dark until a game is started or loaded, and pictures of

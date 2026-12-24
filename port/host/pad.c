@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "port_host.h"
+#include "port_cheats.h"
 
 #define PAD_STATUS_SIZE 12
 #define PAD_ERR_NO_CONTROLLER (-1)
@@ -72,6 +73,7 @@ uint32_t PADRead(void *status)
     PortPad pad;
 
     port_live_pad(&pad); /* nothing held in a headless run */
+    port_cheats_frame(); /* SOAL_GIFTS, a testing aid */
     memset(pads, 0, 4 * PAD_STATUS_SIZE);
     put_be16(pads, (held & 0x1F7F) | pad.buttons);
     pads[2] = (uint8_t)(held & 0x2000 ? -80 : held & 0x4000 ? 80 : pad.stick_x); /* stick X */

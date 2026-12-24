@@ -312,7 +312,7 @@ def send(address, settings, do_pack, do_restart, trace):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("address", help="the console's address (the debug menu shows it)")
+    parser.add_argument("address", help="the console's address (the menu of L, R and START shows it)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="the retrace and the pace")
     one = commands.add_parser("shot", help="a screenshot, as a PNG")

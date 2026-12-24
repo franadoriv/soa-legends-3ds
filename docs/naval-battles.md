@@ -70,7 +70,8 @@ things in the locker, four spells, four mates of different posts, and the office
 **Every ship bears the same load, 20, whoever its captain is.** A piece weighs what it is worth: the figures of a piece are
 the port's own, and its load comes from playing 720,000 matches between planners with fits drawn by lot and measuring how
 much each piece moves the chance to win. So a captain at the end of the story has more to choose from, not more to fight
-with, and there is no best fit to copy: each answers another. The great cannon weighs nothing: it is the
+with, and there is no best fit to copy: each answers another. The cheats of the port's menu do not act in a match; the
+equipment they give a saved game opens its pieces as any other would, under the same load. The great cannon weighs nothing: it is the
 ship's own, and a ship that has none in the story has none here. Those without are paid for it in their guns.
 
 - **What may be chosen** comes from the saved game, only read: guns, parts and things the captain has had, spells learned and

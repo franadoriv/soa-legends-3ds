@@ -4,7 +4,7 @@
  *   title, the attract demo: port_bottom_lit). A run that ends by itself (SOAL_FRAMES) shows its text there instead
  *   (port_3ds_text_screen), lit.
  * - over the game's picture on the top screen: the frames shown a second, in its top left corner (port_3ds_fps, the
- *   debug menu or SOAL_FPS=1), and the debug menu (live_3ds.c), a panel over the last picture darkened while the game
+ *   menu or SOAL_FPS=1), and the menu (menu_3ds.c), a panel over the last picture darkened while the game
  *   waits.
  * The top screen's buffers hold BGR8 pixels column by column from the left, each column of 240 from the bottom up (the
  * format gfx_pica.c's display transfers write). What is drawn here the CPU writes into those buffers: the frames a
@@ -20,6 +20,7 @@
 
 #include "port_host.h"
 #include "bottom_map.h"
+#include "menu_3ds.h"
 
 #define TICKS_PER_SECOND 268111856ull
 #define COLUMN 240                 /* pixels in a column of a screen's buffer */
@@ -341,35 +342,109 @@ static void shade(u8 *buffer, int left, int top, int width, int height, Colour c
     }
 }
 
-static const u8 *glyph(char c)
+/* The next letter of a UTF-8 text. */
+static unsigned letter(const char **text)
+{
+    const u8 *s = (const u8 *)*text;
+    unsigned c = *s++;
+
+    if (c >= 0x80) {
+        unsigned more = c >= 0xE0 ? 2 : 1;
+        c &= more == 2 ? 0x0F : 0x1F;
+        while (more-- && (*s & 0xC0) == 0x80) c = c << 6 | (*s++ & 0x3F);
+    }
+    *text = (const char *)s;
+    return c;
+}
+
+int port_3ds_letters(const char *text)
+{
+    int count = 0;
+    for (; *text; text++) count += (*text & 0xC0) != 0x80;
+    return count;
+}
+
+static const u8 *glyph(unsigned index)
 {
     const ConsoleFont *font = &consoleGetDefault()->font;
-    unsigned index = (unsigned char)c;
     if (index < font->asciiOffset || index - font->asciiOffset >= font->numChars) index = '?';
     return font->gfx + (index - font->asciiOffset) * 8;
 }
 
-/* Text at (x, y), its top left corner, each of the font's pixels a square of `scale`; with `outline`, a ring of one
- * pixel in that colour round the letters first. Returns the width drawn. */
-static int text(u8 *buffer, int x, int y, int scale, const char *s, Colour c, const Colour *outline)
+/* A letter's rows, one above its cell and one below it. The library's font (code page 437) has its accented letters
+ * flat and off their place, so the small ones are its plain letters under signs of this file's. */
+enum { ROWS = 10 };
+
+static void shape(unsigned c, u8 rows[ROWS])
+{
+    enum { GRAVE, ACUTE, ROUND, TILDE, DOTS, TAIL, SIGNS };
+    static const u8 signs[SIGNS][2] = {{0x18, 0x0C}, {0x06, 0x0C}, {0x0C, 0x12}, {0x1A, 0x2C}, {0x00, 0x33}, {0x0C, 0x18}};
+    static const u8 sharp[7] = {0x1C, 0x36, 0x36, 0x3C, 0x33, 0x33, 0x36};
+    static const struct { u16 letter; char plain; u8 sign; } small[] = {
+        {0xE0, 'a', GRAVE}, {0xE1, 'a', ACUTE}, {0xE2, 'a', ROUND}, {0xE4, 'a', DOTS},  {0xE7, 'c', TAIL},
+        {0xE8, 'e', GRAVE}, {0xE9, 'e', ACUTE}, {0xEA, 'e', ROUND}, {0xEB, 'e', DOTS},  {0xED, 'i', ACUTE},
+        {0xEE, 'i', ROUND}, {0xEF, 'i', DOTS},  {0xF1, 'n', TILDE}, {0xF3, 'o', ACUTE}, {0xF4, 'o', ROUND},
+        {0xF6, 'o', DOTS},  {0xF9, 'u', GRAVE}, {0xFA, 'u', ACUTE}, {0xFB, 'u', ROUND}, {0xFC, 'u', DOTS}};
+    static const struct { u16 letter; u8 code; } others[] = {
+        {0xA1, 0xAD}, {0xBF, 0xA8}, {0xC4, 0x8E}, {0xC7, 0x80}, {0xC9, 0x90}, {0xD1, 0xA5}, {0xD6, 0x99}, {0xDC, 0x9A},
+        {0x25BA, 0x10}};
+    size_t i;
+
+    memset(rows, 0, ROWS);
+    if (c == 0xDF) {
+        memcpy(rows + 1, sharp, sizeof sharp);
+        return;
+    }
+    for (i = 0; i < sizeof small / sizeof small[0]; i++) {
+        const u8 *sign = signs[small[i].sign];
+        if (small[i].letter != c) continue;
+        memcpy(rows + 1, glyph((u8)small[i].plain), 8);
+        if (small[i].sign == TAIL) {
+            memcpy(rows + 8, sign, 2);
+        } else { /* in the place of the i's dot too */
+            memcpy(rows, sign, 2);
+            rows[2] = 0;
+        }
+        return;
+    }
+    for (i = 0; c >= 0x80 && i < sizeof others / sizeof others[0]; i++) {
+        if (others[i].letter == c) {
+            memcpy(rows + 1, glyph(others[i].code), 8);
+            return;
+        }
+    }
+    memcpy(rows + 1, glyph(c < 0x80 ? c : '?'), 8);
+}
+
+/* Text, in UTF-8, at (x, y), its top left corner, each of the font's pixels a square of `scale` and each letter `step`
+ * after the one before; with `outline`, a ring of one pixel in that colour round the letters first. */
+static void spaced(u8 *buffer, int x, int y, int scale, int step, const char *s, Colour c, const Colour *outline)
 {
     int pass, start = x;
 
     for (pass = outline ? 0 : 1; pass < 2; pass++) {
         const char *k;
-        for (k = s, x = start; *k; k++, x += 8 * scale) {
-            const u8 *g = glyph(*k);
+        for (k = s, x = start; *k; x += step) {
+            u8 g[ROWS];
             int row, column;
-            for (row = 0; row < 8; row++) {
+            shape(letter(&k), g);
+            for (row = 0; row < ROWS; row++) {
                 for (column = 0; column < 8; column++) {
+                    int at = x + column * scale, down = y + (row - 1) * scale;
                     if (!(g[row] & 0x80 >> column)) continue;
-                    if (pass) fill(buffer, x + column * scale, y + row * scale, scale, scale, c);
-                    else fill(buffer, x + column * scale - 1, y + row * scale - 1, scale + 2, scale + 2, *outline);
+                    if (pass) fill(buffer, at, down, scale, scale, c);
+                    else fill(buffer, at - 1, down - 1, scale + 2, scale + 2, *outline);
                 }
             }
         }
     }
-    return 8 * scale * (int)strlen(s);
+}
+
+/* The same with the letters side by side. Returns the width drawn. */
+static int text(u8 *buffer, int x, int y, int scale, const char *s, Colour c, const Colour *outline)
+{
+    spaced(buffer, x, y, scale, 8 * scale, s, c, outline);
+    return 8 * scale * port_3ds_letters(s);
 }
 
 /* -- the frames a second ----------------------------------------------------------------------------- */
@@ -412,7 +487,7 @@ void port_3ds_overlay_restart(void)
     rate_since = 0;
 }
 
-/* -- the debug menu ------------------------------------------------------------------------------------ */
+/* -- the menu ------------------------------------------------------------------------------------------ */
 
 static u8 *backdrop[2];
 static int backdrop_eyes;
@@ -437,9 +512,8 @@ int port_3ds_modal_begin(int eyes)
     return 1;
 }
 
-/* The panel: a title, the items with their values (`selected` marked), a line of help and a note at the foot. */
-void port_3ds_modal_draw(const char *title, const char *const *labels, const char *const *values, int count,
-                         int selected, const char *help, const char *note)
+/* The panel: a title, the rows with their values (the one selected marked), a line of help and a note at the foot. */
+void port_3ds_modal_draw(const PortMenuPage *page)
 {
     static const Colour panel = {16, 24, 44}, edge = {196, 152, 64}, gold = {244, 204, 96}, plain = {226, 226, 226},
                         dim = {150, 156, 170}, bar = {44, 74, 132}, bright = {255, 236, 120}, black = {0, 0, 0};
@@ -447,8 +521,10 @@ void port_3ds_modal_draw(const char *title, const char *const *labels, const cha
      * above or below the rows saying that more lie there. */
     enum { MODAL_ROWS = 8 };
     static int first; /* the first row shown */
+    const int count = page->count, selected = page->selected;
     const int rows = count < MODAL_ROWS ? count : MODAL_ROWS;
-    const int left = 48, width = 304, height = 82 + 18 * rows, top = (240 - height) / 2;
+    const int width = 32 + 8 * PORT_MENU_LETTERS, left = (400 - width) / 2, height = 82 + 18 * rows, top = (240 - height) / 2;
+    const int letters = port_3ds_letters(page->title), step = letters > 18 ? 15 : 16;
     int e, i, k, pass;
 
     if (selected < first) first = selected;
@@ -467,22 +543,24 @@ void port_3ds_modal_draw(const char *title, const char *const *labels, const cha
             fill(buffer, left, top + height - 2, width, 2, edge);
             fill(buffer, left, top, 2, height, edge);
             fill(buffer, left + width - 2, top, 2, height, edge);
-            text(buffer, left + (width - 16 * (int)strlen(title)) / 2, top + 10, 2, title, gold, &black);
+            /* The title: closer letters for a long one, and over the middle without the font's empty columns. */
+            spaced(buffer, left + (width - step * letters + step - 12) / 2 - 4, top + 10, 2, step, page->title, gold, &black);
             fill(buffer, left + 12, top + 32, width - 24, 1, edge);
             for (i = first; i < first + rows; i++) {
                 int y = top + 42 + (i - first) * 18;
+                Colour ink = page->dimmed >> i & 1 ? dim : i == selected ? bright : plain;
                 if (i == selected) fill(buffer, left + 8, y - 4, width - 16, 16, bar);
-                text(buffer, left + 16, y, 1, labels[i], i == selected ? bright : plain, NULL);
-                text(buffer, left + width - 16 - 8 * (int)strlen(values[i]), y, 1, values[i],
-                     i == selected ? bright : plain, NULL);
+                text(buffer, left + 16, y, 1, page->labels[i], ink, NULL);
+                text(buffer, left + width - 16 - 8 * port_3ds_letters(page->values[i]), y, 1, page->values[i], ink, NULL);
             }
             for (k = 0; k < 4; k++) { /* triangles of rows 1, 3, 5, 7 pixels wide */
                 int x = left + width / 2 - k;
                 if (first > 0) fill(buffer, x, top + 34 + k, 2 * k + 1, 1, gold);                  /* up */
                 if (first + rows < count) fill(buffer, x, top + 43 + 18 * rows - k, 2 * k + 1, 1, gold); /* down */
             }
-            text(buffer, left + (width - 8 * (int)strlen(help)) / 2, top + height - 30, 1, help, dim, NULL);
-            if (note) text(buffer, left + (width - 8 * (int)strlen(note)) / 2, top + height - 16, 1, note, dim, NULL);
+            text(buffer, left + (width - 8 * port_3ds_letters(page->help)) / 2, top + height - 30, 1, page->help, dim, NULL);
+            if (page->note)
+                text(buffer, left + (width - 8 * port_3ds_letters(page->note)) / 2, top + height - 16, 1, page->note, dim, NULL);
             GSPGPU_FlushDataCache(buffer, TOP_BYTES * across);
         }
         gfxScreenSwapBuffers(GFX_TOP, backdrop_eyes == 2);

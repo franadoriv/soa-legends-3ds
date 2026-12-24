@@ -1,6 +1,7 @@
 #include "game/ship_battle/sb_control.h"
 #include "game/memory.h"
 #ifdef PORT_GUEST
+#include "port_cheats.h"
 #include "port_naval.h"
 #endif
 
@@ -124,6 +125,10 @@ s32 sbCalcDamage(s32 power, s32 defense, s32 attribute, s32 index, Result *resul
     value = (f32)damage;
     if (attribute < 6) value = (value * (f32)target->resistance[attribute]) / 10.0f;
     if (halve != 0) value *= 0.5f;
+#ifdef PORT_GUEST
+    if (result->side != 0 && port_cheat(PORT_CHEAT_HEALTH)) return 0;
+    if (result->side == 0 && port_cheat(PORT_CHEAT_DAMAGE)) return 999; /* ten times as much on the hull */
+#endif
     return (s32)value;
 }
 
