@@ -334,10 +334,11 @@ python tools/3ds/cia.py                                  # build/cia/soal-data.c
 python tools/3ds/cia.py --single                         # self-contained build/cia/soal.cia, 1.4 GB
 python tools/3ds/cia.py --sd-disc sdmc:/3ds/soal/disc    # build/cia/soal-sd.cia, 5 MB: the disc read from the SD card
 python tools/3ds/cia.py --languages build/lang/files     # also build/cia/soal-lang.cia, the European languages
+python tools/3ds/cia.py --server HOST[:PORT]             # with a harbour for the naval battles (docs/naval-battles.md)
 python tools/3ds/remote.py CONSOLE_IP upload build/cia/soal-sd.cia sdmc:/cias/soal-sd.cia
 ```
 Install both files with FBI the first time, including when switching from the old single CIA.
-Install `soal-data.cia` (about 1.4 GB) first, then `soal.cia` (about 5 MB). **For later releases install only
+Install `soal-data.cia` (about 1.4 GB) first, then `soal.cia` (about 9 MB). **For later releases install only
 `soal.cia`.** If the game reports missing or out-of-date data, install the matching `soal-data.cia` from the
 same build and restart. The data has no HOME Menu icon. Use FBI's remote install if the SD card has room for
 the installed titles but not a second copy of the data.

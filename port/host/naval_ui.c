@@ -93,6 +93,7 @@ int naval_ui_step(NavalUi *ui, const NavalInput *in)
         ui->touched = -1;
     }
     ui->was_down = in->down;
+    if (chosen >= 0 && (item = find(ui, chosen)) && item->shut) chosen = -1;
     if (chosen >= 0) ui->sound = NAVAL_SOUND_CHOOSE;
     return chosen;
 }
@@ -136,9 +137,9 @@ void naval_ui_alike(NavalUi *ui, int from)
 
 static void draw_item(const NavalUi *ui, NavalCanvas *c, const NavalItem *t)
 {
-    int lit = !t->off && naval_ui_lit(ui, t->id), sunk = ui->touched == t->id;
+    int lit = !t->off && naval_ui_lit(ui, t->id), sunk = ui->touched == t->id && !t->shut, off = t->off || t->shut;
     int x = t->x, y = t->y + sunk, left = 10, right = t->style != NAVAL_PLATE ? 6 : t->note ? 30 : 20;
-    uint32_t ink = t->off ? 0x8A7C64 : NAVAL_INK;
+    uint32_t ink = off ? 0x8A7C64 : NAVAL_INK;
     const NavalPicture *icon = t->icon ? naval_picture(t->icon) : NULL;
 
     if (t->style == NAVAL_BARE) return;
@@ -148,9 +149,9 @@ static void draw_item(const NavalUi *ui, NavalCanvas *c, const NavalItem *t)
         else if (t->text) naval_text(c, x + t->w / 2, y + (t->h - 24) / 2, t->text, ink, NAVAL_BIG | NAVAL_CENTRE);
         return;
     }
-    naval_stretch(c, t->off ? "plate-off" : lit ? "plate-on" : "plate", x, y, t->w, t->h, 8, 10, 30, 10, 255);
+    naval_stretch(c, lit ? "plate-on" : off ? "plate-off" : "plate", x, y, t->w, t->h, 8, 10, 30, 10, 255);
     if (icon) {
-        naval_draw(c, icon, x + 6, y + (t->h - icon->h) / 2, t->off ? 120 : 255, t->off ? NAVAL_GREY : 0);
+        naval_draw(c, icon, x + 6, y + (t->h - icon->h) / 2, off ? 120 : 255, off ? NAVAL_GREY : 0);
         left = 12 + icon->w;
     }
     if (t->text) {
@@ -158,9 +159,10 @@ static void draw_item(const NavalUi *ui, NavalCanvas *c, const NavalItem *t)
         int w = naval_text_width(t->text, big ? NAVAL_BIG : NAVAL_SMALL);
         int at = icon || t->note ? x + left : x + (t->w - 8 - w) / 2;
         if (t->note && t->note[0]) {
-            if (w + naval_text_width(t->note, 0) + 8 <= room) { /* beside it, else below it */
+            int wide = w + naval_text_width(t->note, 0), edge = wide + 8 <= room ? right : right - 4;
+            if (wide + 4 <= t->w - left - edge) { /* beside it, nearer the leaves if it must, else below it */
                 naval_text(c, at, y + (t->h - (big ? 24 : 12)) / 2, t->text, ink, big ? NAVAL_BIG : 0);
-                naval_text(c, x + t->w - right, y + (t->h - 12) / 2 + (big ? 2 : 0), t->note, NAVAL_INK_SOFT, NAVAL_RIGHT);
+                naval_text(c, x + t->w - edge, y + (t->h - 12) / 2 + (big ? 2 : 0), t->note, NAVAL_INK_SOFT, NAVAL_RIGHT);
             } else {
                 naval_text(c, at, y + t->h / 2 - 13, t->text, ink, 0);
                 naval_text(c, at, y + t->h / 2 + 1, t->note, NAVAL_INK_SOFT, 0);

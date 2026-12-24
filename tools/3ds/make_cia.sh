@@ -12,7 +12,7 @@
 #   5. the titles written into the repository's build/cia by tools/3ds/cia.py;
 # and with the European disc (GEAP8P), between 2 and 3, its files extracted to build/disc-europe and the language
 # pack made from them by tools/3ds/lang_pack.py (French, German, Spanish and the European English), which step 5 makes
-# into soal-lang.cia.
+# into soal-lang.cia. SOAL_SINGLE=1 is --single, SOAL_SERVER the harbour given with --server.
 set -euo pipefail
 IMAGE=${1:-/disc/image}
 EUROPE=${2:-/disc/europe}
@@ -97,6 +97,7 @@ if [ -f "$EUROPE" ]; then
     args+=(--languages build/lang/files)
     [ "${SOAL_SINGLE:-0}" = 1 ] || files+=("$out/soal-lang.cia")
 fi
+[ -z "${SOAL_SERVER:-}" ] || args+=(--server "$SOAL_SERVER")
 python3 tools/3ds/cia.py --out "$out/soal.cia" "${args[@]}"
 # the files written into the repository belong to its owner, not to the container's root
 chown "$(stat -c %u:%g "$REPO")" "$REPO/build" "$out" "${files[@]}" 2>/dev/null || true

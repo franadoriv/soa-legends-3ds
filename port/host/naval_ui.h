@@ -27,6 +27,7 @@ typedef enum NavalStyle {
 typedef struct NavalItem {
     int16_t id, x, y, w, h;
     uint8_t style, off, small; /* small: in small letters whatever its room */
+    uint8_t shut; /* looks off and is never chosen, but the focus goes there: the other screen says why */
     const char *text, *note, *icon;
 } NavalItem;
 

@@ -46,9 +46,11 @@ typedef struct NavalNear { /* a room near (local) */
 } NavalNear;
 
 /* Where the services are, "HOST:PORT"; NULL, "" or a text that is not that: the default (127.0.0.1:7465 and
- * stun.l.google.com:19302). A scheme before it ("ws://") and a path after it are ignored: the relay's path is always
+ * stun.l.google.com:19302). Without a port: 7465 (relay.py's) and 3478, but 80 for a web address, one with a scheme or
+ * at workers.dev. A scheme before it ("https://") and a path after it are otherwise ignored: the relay's path is always
  * /room, over plain TCP. Call before opening; it holds for every link opened after. */
 void naval_link_services(const char *relay, const char *stun);
+int naval_link_has_relay(void); /* a relay was given, not the default */
 
 int naval_link_host(NavalWay way, const char *name, uint32_t now_ms);
 /* `code`: digits '0' to '5' for a room, the characters of a direct code (small letters, spaces and dashes are taken; I

@@ -1,7 +1,9 @@
 #!/bin/sh
-# make-cia.sh DISC_IMAGE [EUROPEAN_DISC_IMAGE] [--single]: your own disc of Skies of Arcadia Legends (USA; ISO, RVZ,
-# GCM, CISO...) made into the installable program and data for the New 3DS in build/cia; with your European disc too,
-# also its languages (French, German, Spanish), in soal-lang.cia. Linux and macOS; on Windows, make-cia.cmd.
+# make-cia.sh DISC_IMAGE [EUROPEAN_DISC_IMAGE] [--server HOST[:PORT]] [--single]: your own disc of Skies of Arcadia
+# Legends (USA; ISO, RVZ, GCM, CISO...) made into the installable program and data for the New 3DS in build/cia; with
+# your European disc too, also its languages (French, German, Spanish), in soal-lang.cia. --server is the harbour where
+# captains meet for a naval battle over the internet (README.md, "Your own harbour"); without one the game shows its
+# harbour room closed. Linux and macOS; on Windows, make-cia.cmd.
 #
 # Needs Docker (or Podman) and nothing else: the tools are an image of their own (tools/docker/Dockerfile), built at
 # the first run, and the program is built in a volume of its own (soal-3ds-work), kept for later runs, which make
@@ -9,7 +11,7 @@
 set -e
 usage() {
     [ -z "$1" ] || echo "make-cia.sh: $1" >&2
-    echo "usage: $0 DISC_IMAGE [EUROPEAN_DISC_IMAGE] [--single]" >&2
+    echo "usage: $0 DISC_IMAGE [EUROPEAN_DISC_IMAGE] [--server HOST[:PORT]] [--single]" >&2
     echo "for example: sh make-cia.sh ~/games/skies-of-arcadia-legends.rvz" >&2
     exit 1
 }
@@ -24,16 +26,23 @@ check() {
 single=0
 image=
 europe=
-for argument in "$@"; do
-    if [ "$argument" = --single ]; then
-        single=1
-    elif [ -z "$image" ]; then
-        image=$argument
-    elif [ -z "$europe" ]; then
-        europe=$argument
-    else
-        usage "put each disc image's path in quotes: without them a path with spaces is cut at each one"
-    fi
+server=
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --single) single=1 ;;
+    --server) [ $# -ge 2 ] || usage "--server needs an address: HOST or HOST:PORT"; server=$2; shift ;;
+    --server=*) server=${1#--server=} ;;
+    -*) usage "there is no option $1" ;;
+    *)
+        if [ -z "$image" ]; then
+            image=$1
+        elif [ -z "$europe" ]; then
+            europe=$1
+        else
+            usage "put each disc image's path in quotes: without them a path with spaces is cut at each one"
+        fi ;;
+    esac
+    shift
 done
 [ -n "$image" ] || usage
 if [ -n "$europe" ] && [ ! -e "$europe" ]; then
@@ -43,17 +52,14 @@ check "$image"
 [ -z "$europe" ] || check "$europe"
 repo=$(cd "$(dirname "$0")" && pwd)
 disc=$(cd "$(dirname "$image")" && pwd)/$(basename "$image")
-languages=
-[ -z "$europe" ] || languages=$(cd "$(dirname "$europe")" && pwd)/$(basename "$europe")
 engine=$(command -v docker || command -v podman || true)
 if [ -z "$engine" ]; then
     echo "make-cia.sh needs Docker (docker.com) or Podman" >&2
     exit 1
 fi
 "$engine" build --platform linux/amd64 -t soal-3ds-tools "$repo/tools/docker"
-if [ -n "$languages" ]; then
-    exec "$engine" run --rm --platform linux/amd64 -e SOAL_SINGLE="$single" -v "$repo:/repo" -v "$disc:/disc/image:ro" \
-        -v "$languages:/disc/europe:ro" -v soal-3ds-work:/work soal-3ds-tools
+set -- -e SOAL_SINGLE="$single" -e SOAL_SERVER="$server" -v "$repo:/repo" -v "$disc:/disc/image:ro"
+if [ -n "$europe" ]; then
+    set -- "$@" -v "$(cd "$(dirname "$europe")" && pwd)/$(basename "$europe"):/disc/europe:ro"
 fi
-exec "$engine" run --rm --platform linux/amd64 -e SOAL_SINGLE="$single" -v "$repo:/repo" -v "$disc:/disc/image:ro" -v soal-3ds-work:/work \
-    soal-3ds-tools
+exec "$engine" run --rm --platform linux/amd64 "$@" -v soal-3ds-work:/work soal-3ds-tools

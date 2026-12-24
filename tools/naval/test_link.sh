@@ -3,6 +3,7 @@
 # cases, all at the same time. Linux (or WSL) with clang and Python 3.
 #
 #   tools/naval/test_link.sh [CASE...]        NAVAL_TEST_LOG=1: also what each link says of itself
+#   NAVAL_TEST_RELAY=FILE.py: another relay than relay.py (worker/local.py, the one for Cloudflare)
 #
 # 32 bits, as the port is; with the address and undefined-behaviour sanitizers where they exist for it.
 set -u
@@ -31,7 +32,7 @@ begin=$SECONDS
 for name in "${names[@]}"; do
     (
         start=$(date +%s%N)
-        timeout -k 2 55 "$folder/link_test" "$name" tools/naval/relay.py > "$folder/$name.txt" 2>&1
+        timeout -k 2 55 "$folder/link_test" "$name" "${NAVAL_TEST_RELAY:-tools/naval/relay.py}" > "$folder/$name.txt" 2>&1
         echo "$? $((($(date +%s%N) - start) / 1000000))" > "$folder/$name.end"
     ) &
 done

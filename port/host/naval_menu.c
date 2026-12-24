@@ -172,10 +172,18 @@ static void trouble(NavalTrouble what)
     go(TROUBLE, ID_BACK);
 }
 
+/* The harbour's address comes with the build (make-cia's --server) or from the player's choices.txt; without one its
+ * rooms are shut. */
+static void open_link(void)
+{
+    naval_link_services(port_setting("SOAL_NAVAL_RELAY", NULL), port_setting("SOAL_NAVAL_STUN", NULL));
+}
+
 void naval_menu_open(void)
 {
     NavalStage stage = naval_session_stage();
 
+    open_link();
     m.now = port_naval_now();
     m.heard = m.said = -1;
     m.frames = 0;
@@ -193,10 +201,8 @@ void naval_menu_open(void)
     }
 }
 
-static void open_link(void)
-{
-    naval_link_services(port_setting("SOAL_NAVAL_RELAY", NULL), port_setting("SOAL_NAVAL_STUN", NULL));
-}
+/* The way there is when nothing was chosen, or the one chosen is shut. */
+static int way_open(int way) { return way == NAVAL_WAY_ROOM && !naval_link_has_relay() ? NAVAL_WAY_DIRECT : way; }
 
 static void host(void)
 {
@@ -268,6 +274,7 @@ static void things(void)
         for (i = 0; i < 4; i++) {
             t = naval_ui_add(ui, ID_LIST + ways[i].way, NAVAL_PLATE, 8, 8 + 47 * i, 304, 45, naval_word(ways[i].name));
             t->icon = ways[i].icon;
+            if (way_open(ways[i].way) != ways[i].way) t->shut = 1, t->note = naval_word("closed");
         }
         back_plate(NAVAL_SAYS("Back"));
         break;
@@ -345,7 +352,8 @@ static void things(void)
     }
     case TROUBLE:
         naval_ui_add(ui, ID_BACK, NAVAL_PLATE, 40, 128, 240, 46, naval_word("Back to harbour"));
-        if (m.problem == NAVAL_PROBLEM_NOT_REACHED && m.trouble == NAVAL_TROUBLE_NONE && m.way == NAVAL_WAY_DIRECT) {
+        if (m.problem == NAVAL_PROBLEM_NOT_REACHED && m.trouble == NAVAL_TROUBLE_NONE && m.way == NAVAL_WAY_DIRECT &&
+            naval_link_has_relay()) {
             t = naval_ui_add(ui, ID_ROOM, NAVAL_PLATE, 40, 76, 240, 46, naval_word("Harbour room"));
             t->icon = "way-room-small";
         }
@@ -422,7 +430,7 @@ static NavalMenuNext chosen(int id)
             break;
         }
         m.save = id - ID_LIST < m.saves_count ? id - ID_LIST : -1;
-        go(WAY, ID_LIST + m.way);
+        go(WAY, ID_LIST + way_open(m.way));
         break;
     case WAY:
         if (id == ID_BACK) {
@@ -790,12 +798,19 @@ static void top_way(NavalCanvas *c)
         {NAVAL_SAYS("A captain beside you."), NAVAL_SAYS("Nothing to say or type: the captains near are listed."), NAVAL_SAYS("No internet needed.")},
         {NAVAL_SAYS("A duel against a captain of the harbour."), NAVAL_SAYS("Learn the orders and the winds alone."), NAVAL_SAYS("No other console needed.")}
     };
+    static const char *const shut[2][4] = {
+        {NAVAL_SAYS("This game was made without a harbour to meet in."), NAVAL_SAYS("The other ways need none."),
+         NAVAL_SAYS("The project's README says how to give it one.")},
+        {NAVAL_SAYS("Your two consoles, over the internet, with nothing between them."), NAVAL_SAYS("You say twelve letters to your friend."),
+         NAVAL_SAYS("Works in about 7 or 8 of 10 homes.")}
+    };
     static const char *const pictures[4] = {"way-room", "way-direct", "way-local", "way-practice"};
     static const char *const names[4] = {NAVAL_SAYS("Harbour room"), NAVAL_SAYS("Direct course"), NAVAL_SAYS("Side by side"), NAVAL_SAYS("Practice")};
     int at = m.ui.focus - ID_LIST;
 
-    if (at < 0 || at > 3) at = m.way;
-    picture_and_words(c, pictures[at], names[at], words[at], words[at][3] ? 4 : 3);
+    if (at < 0 || at > 3) at = way_open(m.way);
+    if (at < 2 && !naval_link_has_relay()) picture_and_words(c, pictures[at], names[at], shut[at], 3);
+    else picture_and_words(c, pictures[at], names[at], words[at], words[at][3] ? 4 : 3);
 }
 
 static void top_role(NavalCanvas *c)
@@ -968,8 +983,9 @@ static const char *what_happened(void)
     case NAVAL_PROBLEM_FULL: return NAVAL_SAYS("That room has its captains already.");
     case NAVAL_PROBLEM_BAD_CODE: return NAVAL_SAYS("That is not a code. Check it with your friend.");
     case NAVAL_PROBLEM_NOT_REACHED:
-        return m.way == NAVAL_WAY_DIRECT ? NAVAL_SAYS("Your consoles could not hear each other: one of the routers does not let them. The harbour room works for everyone.")
-                                         : NAVAL_SAYS("The other captain could not be reached.");
+        return m.way != NAVAL_WAY_DIRECT ? NAVAL_SAYS("The other captain could not be reached.")
+             : naval_link_has_relay() ? NAVAL_SAYS("Your consoles could not hear each other: one of the routers does not let them. The harbour room works for everyone.")
+                                      : NAVAL_SAYS("Your consoles could not hear each other: one of the routers does not let them. Another network may.");
     case NAVAL_PROBLEM_LEFT: return NAVAL_SAYS("The other captain has left.");
     case NAVAL_PROBLEM_LOST: return NAVAL_SAYS("The other captain has not been heard for too long.");
     case NAVAL_PROBLEM_VERSION: return NAVAL_SAYS("The two games are of different versions. Both captains need the same one.");

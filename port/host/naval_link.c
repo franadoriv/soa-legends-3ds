@@ -1827,32 +1827,39 @@ static void lookup_poll(void)
     service_found(ip, service->port);
 }
 
-static void service_set(Service *service, const char *text)
+static void service_set(Service *service, const char *text, unsigned long port)
 {
+    static const char web[] = ".workers.dev";
     const char *start, *end, *colon;
     char *stop;
-    unsigned long port;
+    size_t length;
 
     memset(service, 0, sizeof *service);
     if (!text || !*text) return;
     start = strstr(text, "://");
+    if (start) port = 80;
     start = start ? start + 3 : text;
     end = start + strcspn(start, "/");
     colon = memchr(start, ':', (size_t)(end - start));
-    port = colon ? strtoul(colon + 1, &stop, 10) : 0;
-    if (!colon || colon == start || colon - start >= SERVICE_HOST || stop != end || port < 1 || port > 65535) {
+    length = (size_t)((colon ? colon : end) - start);
+    if (length >= sizeof web && strncasecmp(start + length - (sizeof web - 1), web, sizeof web - 1) == 0) port = 80;
+    stop = (char *)end;
+    if (colon) port = strtoul(colon + 1, &stop, 10);
+    if (!length || length >= SERVICE_HOST || stop != end || port < 1 || port > 65535) {
         SAY("a service that is not HOST:PORT: the default instead");
         return;
     }
-    memcpy(service->host, start, (size_t)(colon - start));
+    memcpy(service->host, start, length);
     service->port = (uint16_t)port;
 }
 
 void naval_link_services(const char *relay_text, const char *stun_text)
 {
-    service_set(&relay_service, relay_text);
-    service_set(&stun_service, stun_text);
+    service_set(&relay_service, relay_text, relay_default.port);
+    service_set(&stun_service, stun_text, 3478);
 }
+
+int naval_link_has_relay(void) { return relay_service.host[0] != 0; }
 
 int naval_link_host(NavalWay way, const char *name, uint32_t now_ms)
 {

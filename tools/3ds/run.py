@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "naval"))
+import harbour  # noqa: E402
 import portraits  # noqa: E402
 import symbols  # noqa: E402
 import texture  # noqa: E402
@@ -167,7 +168,7 @@ def upload_languages(ftp):
     print("language pack on the SD: %d sent, %d already there" % (sent, skipped))
 
 
-def pack(frames, disc, trace="dvd", live=False, extra=()):
+def pack(frames, disc, trace="dvd", live=False, extra=(), server=None):
     if not (OUT / "soal").is_file():
         sys.exit("build the program first: python3 tools/build/build_arm.py --3ds (WSL)")
     romfs = OUT / "romfs"
@@ -194,6 +195,7 @@ def pack(frames, disc, trace="dvd", live=False, extra=()):
     else:
         settings.update({"SOAL_CARD": "sdmc:/3ds/soal/card.raw", "SOAL_3DS_NEW_CARD": "1", "SOAL_FRAMES": str(frames),
                          "SOAL_LATE": "0", "SOAL_TRACE": trace, "SOAL_PAD": PAD})
+    settings.update(harbour.settings(server))
     for item in extra:
         name, _, value = item.partition("=")
         settings[name] = value
@@ -282,13 +284,14 @@ def main():
                         help="a run to play on the console: picture, sound, buttons, no script, no report awaited")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                         help="one more setting for the console's run (SOAL_PICA_FLIP=1, ...); may be repeated")
+    harbour.add_argument(parser)
     args = parser.parse_args()
     if args.ftp:
         upload(args.ftp, args.all)
         if args.address == "-":
             return
     if not args.no_send:
-        pack(args.frames, args.disc, args.trace or ("time" if args.live else "dvd"), args.live, args.set)
+        pack(args.frames, args.disc, args.trace or ("time" if args.live else "dvd"), args.live, args.set, args.server)
         if in_linux("%s/3dslink -a %s build/arm-probe/3ds/soal.3dsx" % (TOOLS, shlex.quote(args.address))).returncode:
             sys.exit("3dslink failed: is the Homebrew Launcher waiting for 3dslink (Y)?")
     if args.live:

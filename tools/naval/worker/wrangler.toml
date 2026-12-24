@@ -1,0 +1,14 @@
+# The harbour on a free Cloudflare account: harbour.cmd --cloud or harbour.sh --cloud puts it there.
+name = "soal-harbour"
+main = "relay.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "HARBOUR"
+class_name = "Harbour"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Harbour"] # the kind a free account has; nothing is stored in it

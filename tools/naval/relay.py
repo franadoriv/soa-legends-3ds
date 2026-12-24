@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The harbour: the small relay through which two captains of a naval battle meet (docs/naval-battles.md, "Meeting").
 
-    python3 tools/naval/relay.py [--host ADDRESS] [--port 7465] [--stun-port 7467] [--quiet]
+    python3 tools/naval/relay.py [--host ADDRESS] [--port 7465] [--stun-port 7467] [--where] [--quiet]
 
-Python 3.8 or later, nothing else. Without --host it listens on every address of the machine. On the consoles the relay
-is given as HOST:PORT; both captains must give the same one. The connection is plain (ws://), at the path /room.
+Python 3.8 or later, nothing else (harbour.cmd and harbour.sh start it, with Docker where there is no Python). Without
+--host it listens on every address of the machine. On the consoles the relay is given as HOST:PORT; both captains must
+give the same one; --where says which. The connection is plain (ws://), at the path /room.
 
 A captain asks for a room and gets a code of six digits from 0 to 5; the other captain comes in with that code; after
 that the relay passes on what one sends to the other. It does not know what the bytes mean, and nothing of the game is
@@ -444,6 +445,52 @@ class Stun(asyncio.DatagramProtocol):
         self.transport.sendto(struct.pack(">HHI", 0x0101, len(mapped), cookie) + data[8:20] + mapped, address)
 
 
+def own_address():
+    """This machine's address on its network, or None. Nothing is sent: only the way there is asked of the system."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # an address nobody has (RFC 5737)
+            return s.getsockname()[0]
+        except OSError:
+            return None
+
+
+def outer_address(server=("stun.l.google.com", 19302)):
+    """The address this house has on the internet, or None: asked of the STUN server the consoles ask too."""
+    ask = struct.pack(">HHI", 1, 0, 0x2112A442) + secrets.token_bytes(12)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1)
+        for _ in range(3):
+            try:
+                s.sendto(ask, server)
+                data = s.recv(600)
+            except OSError:
+                continue
+            at = 20
+            while data[:2] == b"\1\1" and data[8:20] == ask[8:] and at + 12 <= len(data):
+                kind, size = struct.unpack(">HH", data[at:at + 4])
+                if kind == 0x0020:
+                    return socket.inet_ntoa(struct.pack(">I", struct.unpack(">I", data[at + 8:at + 12])[0] ^ 0x2112A442))
+                at += 4 + (size + 3 & ~3)
+    return None
+
+
+def where(port, lan):
+    """What to tell the two consoles."""
+    lan, outside = lan or own_address(), outer_address()
+    print("Both games need the same address of this harbour (README.md, \"Your own harbour\"):")
+    if lan:
+        print("  two consoles on this network:  %s:%d" % (lan, port))
+    if outside and outside != lan:
+        print("  over the internet:             %s:%d" % (outside, port))
+        print("      once your router forwards TCP port %d to %s" % (port, lan or "this computer"))
+    elif outside:
+        print("  over the internet the same one: this computer has an address of its own there")
+    else:
+        print("  over the internet: not known, the internet did not answer")
+    print("Keep this window open while you play. Ctrl+C closes the harbour.", flush=True)
+
+
 async def serve(options):
     harbour = Harbour(options.quiet, options.grace, options.life)
     server = await asyncio.start_server(harbour.connected, options.host, options.port, family=socket.AF_INET,
@@ -453,6 +500,8 @@ async def serve(options):
             Stun, local_addr=(options.host or "0.0.0.0", options.stun_port), family=socket.AF_INET)
     harbour.log("the harbour is open on TCP port %d%s" % (
         options.port, ", STUN on UDP port %d" % options.stun_port if options.stun_port else ""))
+    if options.where:
+        await asyncio.get_running_loop().run_in_executor(None, where, options.port, options.lan)
     async with server:
         await server.serve_forever()
 
@@ -462,6 +511,9 @@ def main():
     parser.add_argument("--host", help="the address to listen on (default: all of this machine's)")
     parser.add_argument("--port", type=int, default=7465, help="TCP, for the rooms (default: %(default)s)")
     parser.add_argument("--stun-port", type=int, default=7467, help="UDP, 0 for none (default: %(default)s)")
+    parser.add_argument("--where", action="store_true", help="say at which addresses the consoles find it (asks a public "
+                        "STUN server for the one on the internet)")
+    parser.add_argument("--lan", help="this machine's address on its network, where it cannot see it (in a container)")
     parser.add_argument("--quiet", action="store_true", help="log nothing")
     parser.add_argument("--grace", type=float, default=GRACE, help=argparse.SUPPRESS)  # for the tests
     parser.add_argument("--life", type=float, default=LIFE, help=argparse.SUPPRESS)

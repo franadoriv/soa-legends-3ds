@@ -702,10 +702,10 @@ static void one_wrong_code(const char *service, NavalProblem problem)
 static const char asking[] = "GET /room HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
 
-/* A room asked for, a ping (so that its place is kept), and gone: the letter of the relay's answer. */
+/* A room asked for, a word to nobody (so that its place is kept), and gone: the letter of the relay's answer. */
 static int room_left_behind(uint16_t port)
 {
-    static const uint8_t frames[] = {0x82, 0x83, 0, 0, 0, 0, 1, 'H', 2, 0x89, 0x80, 0, 0, 0, 0};
+    static const uint8_t frames[] = {0x82, 0x83, 0, 0, 0, 0, 1, 'H', 2, 0x82, 0x84, 0, 0, 0, 0, 1, 'S', 1, 0};
     struct sockaddr_in there = {.sin_family = AF_INET, .sin_port = htons(port)};
     int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     uint8_t got[1024], *end_of_head = NULL;
@@ -716,11 +716,11 @@ static int room_left_behind(uint16_t port)
     CHECK(connect(s, (struct sockaddr *)&there, sizeof there) == 0, "no relay");
     send(s, asking, sizeof asking - 1, MSG_NOSIGNAL);
     send(s, frames, sizeof frames, MSG_NOSIGNAL);
-    /* the answer (2 + 42 bytes, or 2 + 3) and the pong, or the end */
+    /* the answer (2 + 42 bytes, or 2 + 3), or the end */
     while (used < sizeof got && (n = recv(s, got + used, sizeof got - used, 0)) > 0) {
         used += (size_t)n;
         end_of_head = memmem(got, used, "\r\n\r\n", 4);
-        if (end_of_head && used >= (size_t)(end_of_head - got) + 4 + 44 + 2) break;
+        if (end_of_head && used >= (size_t)(end_of_head - got) + 4 + 2 && got + used >= end_of_head + 4 + 2 + end_of_head[4 + 1]) break;
     }
     close(s);
     return end_of_head && used >= (size_t)(end_of_head - got) + 4 + 4 ? end_of_head[4 + 3] : 0;

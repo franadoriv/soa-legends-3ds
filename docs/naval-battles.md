@@ -256,6 +256,36 @@ bytes. Nothing blocks; it is polled once a retrace.
   host's router. Order and repetition are done here (a sequence number, the last one received, a repeat every 200 ms).
 - **Local**: the 3DS's local wireless (`uds`), the same packets as direct. On a PC, broadcast on the local network.
 
+### The harbour
+
+The harbour room needs a relay that both consoles know. A build is given one (`make-cia --server HOST[:PORT]`, the same option in
+`cia.py` and `run.py`, `tools/3ds/harbour.py`), else takes the first line of `port/3ds/naval/server.txt`: the project's own
+public harbour, `soal-harbour.soa-legends-3ds.workers.dev`, which is `tools/naval/worker/` on Cloudflare's free plan
+(`--server none`: no harbour). `SOAL_NAVAL_RELAY` in `sdmc:/3ds/soal/choices.txt` comes after both. The port may be left out:
+7465, or 80 for an address with a scheme and at `.workers.dev`. A game with none shows the room's plate dimmed, "closed", and
+says why above; the other ways do not need it.
+
+`harbour.cmd` and `harbour.sh` open one; README.md says how to use them. Two programs speak the same protocol and pass the same tests:
+
+- **`tools/naval/relay.py`**: Python's standard library only, on any computer. For the internet its TCP port must be reachable.
+- **`tools/naval/worker/`**: a Cloudflare Worker with one Durable Object that holds every room in memory. The free plan takes
+  it (no card asked for, December 2026): 100,000 requests a day, of which 20 messages received are one and a connection another, and 13,000
+  GB-s. Two linked captains say something every four seconds each: a match of ten minutes is some 400 messages and 2
+  connections, 22 requests, so about 4,500 such matches a day. One object awake all day takes 10,800 GB-s. Past the day's share
+  it answers with an error until midnight UTC and nothing is charged. The consoles speak plain `ws://` to its port 80, which a `workers.dev`
+  address takes; a domain of one's own may insist on `https`, which they do not speak.
+
+| Limit | Value |
+|---|---|
+| Rooms open, and of one address | 500, 32 |
+| Connections, and of one address | 1,000 (2,000 in `relay.py`), 32 |
+| A room lasts | 2 hours |
+| A lost captain's place is kept | 2 minutes |
+| Wrong codes of one address | 10 a minute, 60 an hour |
+
+What a harbour sees: the captains' names, ships and orders as they pass, and the consoles' addresses. It keeps none of
+them. Nothing is encrypted.
+
 ### The match over the link
 
 Every message starts with its kind. Figures are little-endian.
@@ -330,6 +360,7 @@ one home network with a relay of its own).
 | The practice rival | `naval_rules.c`, `naval_plan` | the calm one beats the able one 29 times in 100 and the fierce one 19; the able one beats the fierce one 35 (1,500 matches a pair) |
 | Saved games: ships met, pieces had | `naval_saves.c` | `test_saves.sh`: damaged and noisy cards; a real save from the first hours. Not a save from late in the story |
 | Link: relay, direct, near | `naval_link.c`, `relay.py` | `test_link.sh`: 19 cases with loss, repeats, cuts, restarts, wrong input; all on one computer, not across two routers |
+| The harbours | `harbour.cmd`, `harbour.sh`, `relay.py`, `worker/relay.js` | a New 3DS opened a room in `harbour.cmd`'s, its address from the build and from `choices.txt`, and shows the room closed without one; the Docker way and Linux's answered a room. `relay.js` in Cloudflare's own engine on a PC: the link's 8 cases with rooms, and a match of three turns between two copies, the same states. The public one, on its account: a New 3DS and a PC, the same home, a whole match of six turns, the same states; a room opened from the console's menu in a build without `--server`. Not tried: `harbour.sh` on macOS |
 | The match over the link | `naval_session.c` | `session_test.c`, and the game itself: up to five battles running in each of the three ways, the same states on both sides |
 | The battle in the engine | `naval_battle.c`, `port/guest/naval/` | looked at, turn by turn; before the things and the magic, eight ship battles of the story, their turns played up to a defeat, drew the same pictures as without this work (not compared: the captain's own guns, a victory) |
 | Title option, menus, preparing, order table | `naval_menu.c`, `naval_prepare.c`, `naval_table.c`, `naval_words.c`, `naval_screen.c` | every screen looked at; by touch and by buttons; from the title to a battle's end |
@@ -394,7 +425,7 @@ And before it (2026-12-23), with the rules before the preparing, the things, the
 
 Not tried on it: the texts in French and German (only on the PC), two consoles, two routers, the installed title, a console without Wi-Fi.
 
-Not built: the free battle, the 3DS's local wireless (`uds`; the PC's form of "side by side" uses the local network), a public relay, more
+Not built: the free battle, the 3DS's local wireless (`uds`; the PC's form of "side by side" uses the local network), more
 than two captains, coming back into a match after closing the program.
 
 ### Trying it on a PC
@@ -404,7 +435,7 @@ fits beside its card. Settings for one copy:
 
 | Setting | Meaning |
 |---|---|
-| `SOAL_NAVAL_RELAY`, `SOAL_NAVAL_STUN` | HOST:PORT of the relay and of the STUN server |
+| `SOAL_NAVAL_RELAY`, `SOAL_NAVAL_STUN` | HOST[:PORT] of the relay ("The harbour"; none: its room is closed) and of the STUN server |
 | `SOAL_NAVAL_NAME` | the captain's name instead of the console's user name (a PC has none: "Captain") |
 | `SOAL_NAVAL_MENU=0` | no third option in the title |
 | `SOAL_NAVAL_SONG=NNN` | one song for every screen, the disc's bank `m0NNN` |

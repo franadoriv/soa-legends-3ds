@@ -306,7 +306,12 @@ fr %d, et %d pièces pour eux
 es %d, y %d cosas que ponerles
 de %d, und %d Teile für sie
 
-# -- the ways to meet
+# -- the ways to meet; "closed": the harbour room's plate in a game without one
+@12
+en closed
+fr fermée
+es cerrada
+de geschlossen
 @32x3
 en Meet in a harbour over the internet.
 fr Retrouvez-vous dans un port par internet.
@@ -336,6 +341,22 @@ en Works in about 7 or 8 of 10 homes. If it does not, the harbour does.
 fr Marche dans 7 ou 8 foyers sur 10. Sinon, le port marche.
 es Funciona en unas 7 u 8 de cada 10 casas. Si no, usa el puerto.
 de Klappt bei etwa 7 oder 8 von 10. Wenn nicht: der Hafen klappt.
+en Works in about 7 or 8 of 10 homes.
+fr Marche dans 7 ou 8 foyers sur 10.
+es Funciona en unas 7 u 8 de cada 10 casas.
+de Klappt bei etwa 7 oder 8 von 10.
+en This game was made without a harbour to meet in.
+fr Ce jeu a été créé sans port où se retrouver.
+es Este juego se creó sin un puerto donde encontrarse.
+de Dieses Spiel wurde ohne Hafen für Treffen erstellt.
+en The other ways need none.
+fr Les autres moyens s'en passent.
+es Los otros modos no lo necesitan.
+de Die anderen Wege brauchen keinen.
+en The project's README says how to give it one.
+fr Le README du projet dit comment en ajouter un.
+es El README del proyecto dice cómo ponerle uno.
+de Das README des Projekts sagt, wie man einen angibt.
 en A captain beside you.
 fr Un capitaine à côté de vous.
 es Un capitán a tu lado.
@@ -595,6 +616,10 @@ en Your consoles could not hear each other: one of the routers does not let them
 fr Vos consoles n'ont pas pu se joindre : un des routeurs les en empêche. La salle du port marche pour tous.
 es Las consolas no pudieron oírse: uno de los routers no las deja. La sala del puerto funciona para todos.
 de Eure Konsolen konnten sich nicht hören: Einer der Router lässt sie nicht. Der Hafenraum klappt bei allen.
+en Your consoles could not hear each other: one of the routers does not let them. Another network may.
+fr Vos consoles n'ont pas pu se joindre : un des routeurs les en empêche. Un autre réseau y arrivera peut-être.
+es Las consolas no pudieron oírse: uno de los routers no las deja. Quizá otra red sí.
+de Eure Konsolen konnten sich nicht hören: Einer der Router lässt sie nicht. Ein anderes Netzwerk vielleicht schon.
 en The other captain could not be reached.
 fr Impossible de joindre l'autre capitaine.
 es No se pudo contactar con el otro capitán.

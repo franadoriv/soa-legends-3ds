@@ -47,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "build"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "naval"))
 import banner  # noqa: E402
 import disc_art  # noqa: E402
+import harbour  # noqa: E402
 import portraits  # noqa: E402
 import png  # noqa: E402
 import symbols  # noqa: E402
@@ -375,7 +376,7 @@ def make_languages(makerom, pack, out, copy):
     print("%s: %d files of the languages (%.1f MB), format %s" % (out, count, total / 1048576, LANG_VERSION))
 
 
-def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None, single=False, languages=None):
+def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None, single=False, languages=None, server=None):
     """The program's settings, empty card, pictures, symbols and, with --single, the disc and the languages."""
     romfs.mkdir(parents=True, exist_ok=True)
     if single:
@@ -395,6 +396,7 @@ def make_romfs(disc, romfs, copy, extra, sd_disc=None, elf=None, single=False, l
                 "SOAL_CARD": "sdmc:/3ds/soal/play.raw", "SOAL_STEREO": "1"}
     if not sd_disc:
         settings["SOAL_REMOTE"] = "0"  # the title to play: no server on the network
+    settings.update(server or {})
     for item in extra:
         name, _, value = item.partition("=")
         settings[name] = value
@@ -451,6 +453,7 @@ def main():
     parser.add_argument("--languages", metavar="FOLDER",
                         help="the language pack (lang_pack.py's build/lang/files): also soal-lang.cia, or with "
                              "--single into soal.cia")
+    harbour.add_argument(parser)
     parser.add_argument("--still-banner", action="store_true",
                         help="the HOME Menu's banner as one picture (the logo over a sky), not the animated scene")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
@@ -458,6 +461,7 @@ def main():
     args = parser.parse_args()
     if args.sd_disc is not None and not args.sd_disc.startswith("sdmc:/"):
         sys.exit("--sd-disc: a folder of the SD card, sdmc:/...")
+    server = harbour.settings(args.server)
     split = not (args.sd_disc or args.single)
     disc, elf = Path(args.disc), Path(args.elf)
     out = Path(args.out) if args.out else WORK / ("soal-sd.cia" if args.sd_disc else "soal.cia")
@@ -497,7 +501,7 @@ def main():
             make_languages(makerom, languages, out.with_name("soal-lang.cia"), args.copy)
     # Never reuse the all-in-one staging folder for the small program.
     romfs = WORK / ("romfs" if args.single else "romfs-sd" if args.sd_disc else "romfs-program")
-    make_romfs(disc, romfs, args.copy, args.set, args.sd_disc, elf, args.single, languages)
+    make_romfs(disc, romfs, args.copy, args.set, args.sd_disc, elf, args.single, languages, server)
     rsf = RSF
     if split:
         rsf = WORK / "program.rsf"
