@@ -296,6 +296,9 @@ void sb_gun(UnkTask *task)
             state->attackPending=0; state->attackPhase=0; state->targetYawLatched=0; state->targetInRange=0;
             sbResetWeaponShot(leftEffect); sbResetWeaponShot(rightEffect);
             state->targetYawOffsets[0]=0; state->targetYawOffsets[1]=0;
+#ifdef PORT_GUEST
+            if (port_naval_scene()) navalReadyGun(state);
+#endif
         }
         layout=state->layout;
         current=&layout->eventHistory[state->eventDelayIndex]; firstEvent=&layout->eventHistory[0];
@@ -323,6 +326,9 @@ void sb_gun(UnkTask *task)
             case 0:
                 if (GUN_FIRST_EVENT(state)->attackStarted!=0) {
                     state->firing=0; state->returning=0;
+#ifdef PORT_GUEST
+                    if (port_naval_scene()) { navalMeasureGun(state,work); state->targetInRange=1; state->attackPhase=3; break; }
+#endif
                     if (state->targetInRange!=0) state->layout->weapons[state->weaponSlot].aimedGunCount++;
                     else state->skipAttack=1;
                     state->attackPhase=1;
@@ -333,6 +339,13 @@ void sb_gun(UnkTask *task)
                 if (counter->aimedGunCount>=8) { state->skipAttack=counter->alternationCounter&1; counter->alternationCounter++; }
                 state->attackPhase=2;
                 break;
+#ifdef PORT_GUEST
+            case 3: /* a match: all its battery's guns have been measured, and those that bear are counted for case 1 */
+                if (navalGunBears(state,work)) state->layout->weapons[state->weaponSlot].aimedGunCount++;
+                else state->skipAttack=1;
+                state->attackPhase=1;
+                break;
+#endif
             }
             if (GUN_EVENT(state)->attackStarted!=0) state->attackPending=1;
             if (state->attackPending!=0 && (u8)state->attackPhase==2) {
@@ -372,6 +385,9 @@ void sb_gun(UnkTask *task)
                     shotRight=1; GUN_HEADING(state,work);
                 }
             }
+#ifdef PORT_GUEST
+            if (!port_naval_scene())
+#endif
             if (state->aimEnabled!=0 && state->targetInRange!=0) {
                 if (state->firing!=0 && GUN_EVENT(state)->aiming!=0) {
                     sbUpdateInterpolationGroup(state->aimInterpolation);
@@ -393,6 +409,9 @@ void sb_gun(UnkTask *task)
                 }
             }
         }
+#ifdef PORT_GUEST
+        if (port_naval_scene()) navalTurnGun(state,work,state->skipAttack==0 && (state->firing!=0 || shotLeft!=0 || shotRight!=0));
+#endif
         sbBuildAttachedActorMatrix(lbl_80346FC8[state->side]->worldMatrix,work,0,&state->aimAngles,&matrix);
         if (shotLeft!=0) {
             specialImpact=sbTryLatchCommandEffect(state->layout,&control->weapons[state->weaponSlot]);

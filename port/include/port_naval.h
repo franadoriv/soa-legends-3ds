@@ -28,6 +28,14 @@ void *navalCall(void *to);
 int navalCameraTarget(int id);
 /* sb_ship_actors.c */
 void navalPoseShip(int side, float *at, int *angles);
+struct sbGunActorState;
+struct sbShipActorWork;
+void navalReadyGun(struct sbGunActorState *gun);
+void navalMeasureGun(struct sbGunActorState *gun, struct sbShipActorWork *work);
+int navalGunBears(struct sbGunActorState *gun, struct sbShipActorWork *work);
+void navalTurnGun(struct sbGunActorState *gun, struct sbShipActorWork *work, int lays);
+/* actor_burst_and_ship_projectiles.c */
+void navalPlaceShell(int target, int frames, int hits, const int *barrel, float *start, float *offset, float *end, int *rotation);
 /* sb_menu_status.c */
 void navalLoadShips(void);
 /* sb_control.c */

@@ -1,5 +1,8 @@
 /* UNIT_STATUS: Matching */
 #include "game/script/scpt_ship_battle.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 /* [V] scptAnarize returns a single-precision value and advances the cursor.
  * These declarations are local proposals for the lead's shared script API. */
@@ -84,6 +87,9 @@ s32 scptCmdSbShowTurnHud(u32 flags, scptSbCommandRecordView *command)
 {
     if (flags & 1) {
         command->cursor++;
+#ifdef PORT_GUEST
+        if (!port_naval_scene()) /* a match's turns have a chart of their own; this one came in for a frame as each ended */
+#endif
         sbMenuShowTurnHud();
         return 0;
     }

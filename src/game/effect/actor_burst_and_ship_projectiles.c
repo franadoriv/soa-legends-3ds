@@ -1,5 +1,8 @@
 #include "game/effect/actor_burst_and_ship_projectiles.h"
 #include "game/memory.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 typedef struct effBurstDrawState { u8 unk0[0x1C]; s32 sourceBlend, destinationBlend; u8 unk24[4]; } effBurstDrawState;
 typedef struct sbTamaProjection { u8 unk0[0xC]; f32 viewHeight; u8 unk10[8]; f32 projectionScale; u8 unk1C[4]; f32 projectionDistance; } sbTamaProjection;
@@ -691,12 +694,20 @@ void sbTama00InitFlight(sbTama00State *inputAction, sbTamaActorWork *inputWork)
     if (packet->entries[entryIndex].hit == 0) {
         if (rand() & 1) frames = (s32)((f32)frames + (20.0f * (0.000030517578125f * rand()) + 10.0f));
         else frames = (s32)((f32)frames - (20.0f * (0.000030517578125f * rand()) + 10.0f));
+#ifdef PORT_GUEST
+        if (port_naval_scene()) frames = action->flightFrames + (frames - action->flightFrames) / 3; /* over it or under it, not far beside */
+#endif
     } else action->flags |= 0x100;
     track = shipFindIndexById(anchor->actorId);
     sbSampleShipTrackPathPose(&action->targetPose, track, (f32)frames);
     vec3Sub(&delta, &action->targetPose, position);
     vecAnglesFromDirection(&action->projectile->rotation, &delta);
     sbTama00PlaceImpact(action, action->projectile);
+#ifdef PORT_GUEST
+    if (port_naval_scene())
+        navalPlaceShell(action->targetSide, frames, action->flags & 0x100, &work->rotation.x, &position->x, &action->impactOffset.x,
+                        &action->targetPose.position.x, &action->projectile->rotation.x);
+#endif
     action->startPosition.z = position->z; action->startPosition.y = position->y; action->startPosition.x = position->x;
     action->flags |= 1;
 }

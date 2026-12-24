@@ -291,12 +291,21 @@ closed can be sent later (not built).
   beside it (`port/guest/naval/naval_special.c`, at most 270 KB each) and what is asked for goes to the script of the ship
   that fires. Where a ship has changed sides, the numbers of the two ships and of their pieces are changed in its script and
   in its effects' file.
+- **The guns** (`port/guest/naval/naval_guns.c`). The story lays a gun on the place where the rival is when it fires, and its
+  shell on the one where the rival will be; one whose stops or fixed mount do not let it turn that far fires all the same. So
+  half the shells of the story leave more than 13 to 30 degrees beside the barrel, some up to 125 (eight of its battles).
+  In a match a gun follows the place where its shell and the rival will meet, only the guns of a battery that bear on it fire
+  (at least the best one), a shell strikes the hull and not a corner of the box around it, and what misses passes near. The
+  result is decided before and does not depend on any of it. Measured with every ship (20 matches): half the shells within 1
+  to 9 degrees, 11 at most, and between two of the greatest side by side 15 and 20. The story's battles are as they were.
 - What lasts on a ship is given to the engine's own state counters before each result, so its icons and glows are the game's.
 - The scene's script decides its events by the hulls and the turn it is told. In a match it is told full hulls until the
   end, so that no scene of the story starts in the middle.
 - All the game's ships are one kind of object (`sb_ship00`) with their guns, rudders and windows attached by number, the
   captain's with number 0 and the rival's with 9000. An arena can therefore hold any two: the ship's objects are taken
-  from the scene that has it and renumbered.
+  from the scene that has it and renumbered. The captain's is the first the engine lists wherever it was loaded from
+  (`sbRegisterShipTask`): guns, courses, cameras and shells go by that place, and with the rival first each gun stood on
+  the other ship.
 - What says who does what goes to the edges of the wider picture, 10 of the console's pixels from them, as the captains'
   plates: the ships' panels with their hulls and all that jumps on them, and the names of what each does, whose number
   stands beside the name instead of over its end (`sb_status_panel_and_impact.c`, `sb_hud_panels.c`). The story's own ship
@@ -367,10 +376,22 @@ And before it (2026-12-23), with the rules before the preparing, the things, the
 - The music: the crew's meeting (`m0312`) in the menus, the setting out (`m0370`) at the result, the title's own after
   leaving. Asked for once the portraits are read: at the same time, the look-up held the menu's opening 270 ms.
 - The title with the European languages, and a player's own card listed and left as it was, byte for byte.
+- In Spanish, with the console's user name as the captain's: the title's option, the menus, the ship's preparation, the order
+  table, the phrases, a match to its end and its result.
+- The dark clouds at the horizon went out for many frames at a time: layers closer together than a step of the PICA's
+  depth. The depth is reversed in every ship battle now, the story's too, as on the sky map (`SOAL_PICA_SKY_DEPTH`). Every
+  second frame recorded small in stereo, the old depth against the new: under one sky 282 of 1,601 frames without them, in a
+  battle of the story (me554a) 30 of 1,351; with the new depth in none. The story's order menu and its layers are whole.
+- One piece missing for one frame (a cloud, a rock, a ship's part), five times in the 12,000 frames recorded before with
+  either depth: the PICA's fault that made islands vanish on the sky map (`SOAL_PICA_SETTLE`). Four recordings with that setting at 0
+  against 8, 6,154 frames: without it a ship's stern broken in 121 frames of one match and a keel in 3 of the story's battle,
+  with it both as on the PC.
+- The guns: a volley of the two greatest warships, the flashes at the muzzles, the shells straight, the blast on the hull; the
+  first two turns' states as the PC's.
 - What differs from a PC's network: a connection on its way answers -26 to `SO_ERROR` (`relay_connected`), and addresses are
   8 bytes long (`udp_receive`).
 
-Not tried on it: the texts in the other languages and the console's user name as the captain's (both only on the PC), two consoles, two routers, the installed title, a console without Wi-Fi.
+Not tried on it: the texts in French and German (only on the PC), two consoles, two routers, the installed title, a console without Wi-Fi.
 
 Not built: the free battle, the 3DS's local wireless (`uds`; the PC's form of "side by side" uses the local network), a public relay, more
 than two captains, coming back into a match after closing the program.

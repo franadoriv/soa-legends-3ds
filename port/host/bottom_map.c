@@ -272,9 +272,9 @@ void port_bottom_frame(void)
     (void)port_bottom_enabled(); /* reads SOAL_BOTTOM_DUMP before a game begins too */
 #endif
 #ifdef __3DS__
-    /* the sky map's field only (game mode 6): its battles (mode 7) keep the sky flag and area 99, and their HUD's
-     * layers lie near the near plane, which the reversed depth cannot tell apart (gfx_pica.c set_projection) */
-    __atomic_store_n(&sky_frame, sky_map() && word(0x803475CC) == 6, __ATOMIC_RELAXED);
+    /* the sky map's field and the ship battles (scenes from 500 on), which the game runs as fields (game mode 6); the sky
+     * map's own battles (mode 7) keep its flag and area 99, and are drawn as any battle */
+    __atomic_store_n(&sky_frame, word(0x803475CC) == 6 && (sky_map() || word(0x80311AC4) >= 500), __ATOMIC_RELAXED);
 #endif
     int lit = port_bottom_lit();
     static int naval;

@@ -1,4 +1,7 @@
 #include "game/ship_battle/sb_enemy_motion.h"
+#ifdef PORT_GUEST
+#include "port_naval.h"
+#endif
 
 typedef sbEnemyActorWork Work;
 typedef sbEnemyShipState Ship;
@@ -95,6 +98,9 @@ void sbCopyEnemyParentPose(Work *work) { memCopy(&work->pose,&work->parent->acto
 void sbResetEnemyTrajectoryLayout(Work *work) { sbResetActorLayout(&((sbEnemyInlineLayoutWork *)work->bundle)->layout); }
 s32 sbGetShipHitPlacementMode(s32 kind)
 {
+#ifdef PORT_GUEST
+    if (port_naval_scene()) return 0; /* a match has ships only: nothing in it follows the great beasts' courses */
+#endif
     if (kind==28) return 1;
     if (kind==29 && lbl_80310A1C.enemyMotionState==0) return 2;
     return 0;

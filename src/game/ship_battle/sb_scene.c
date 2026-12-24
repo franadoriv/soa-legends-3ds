@@ -283,6 +283,12 @@ void sbRegisterShipTask(UnkTask *task)
     if (strncmp(((sbActorWorkView *)task->unk24)->definition->name, sbPlayerShipTaskNamePrefix, 7) == 0 ||
         strncmp(((sbActorWorkView *)task->unk24)->definition->name, sbEnemyTaskNamePrefix, 7) == 0) {
         ship = &lbl_80308EF8[lbl_8034729C];
+#ifdef PORT_GUEST
+        if (port_naval_scene() && lbl_8034729C == 1 && ((sbActorWorkView *)task->unk24)->objectId == 0) { /* a match's captain is the first ship wherever it is loaded from: its guns, course and shells go by that number */
+            *ship = lbl_80308EF8[0];
+            ship = &lbl_80308EF8[0];
+        }
+#endif
         ship->task = task;
         state = &ship->state;
         state->currentHp = 1000;

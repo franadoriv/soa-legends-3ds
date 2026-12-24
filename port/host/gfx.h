@@ -11,6 +11,7 @@
 #ifndef PORT_GFX_H
 #define PORT_GFX_H
 
+#include <math.h>
 #include <stdint.h>
 
 #include "port_host.h"
@@ -242,11 +243,24 @@ void gfx_gl_span_edges(int on);
 int gfx_pica_span_more(void);
 #endif
 
+/* 2D in a frame whose depth is reversed (gfx_pica.c reverse_z), which keeps the console's precision far away and loses it
+ * near the near plane, where a step is 128 of the console's units and the layers of a HUD lie 17 apart. No model comes
+ * within the nearest sixteenth of the depths (it would be a fifteenth part of the near plane's distance behind it), so
+ * the layers there are spread over it: in the same order, some 370 times as far apart at the near plane. The clip z for
+ * the console's `z` (w is 1); `scale` and `offset` are the viewport's. */
+static inline float gfx_layer_z(float z, float scale, float offset)
+{
+    const float most = 1048576.0f, closest = 256.0f;
+    float depth = offset + scale * z;
+    if (!(depth > 0.0f && depth < most) || scale == 0.0f) return z;
+    return (most * log2f(1.0f + depth / closest) / log2f(1.0f + most / closest) - offset) / scale;
+}
+
 #ifndef __3DS__
 /* SOAL_PICA_DEPTH, a testing aid of the PC's: the 3DS's precision in models' places and depths. The PICA works in floats
  * of 24 bits (17 of them the fraction, with the leading one): 1 takes the depth as the port did before the sky map's
  * was reversed (gfx_pica.c reverse_z), near 1 far away, where a step is 128 of the console's units; 2 reversed, near 0
- * far away. 0 (default): the console's. Only perspective draws. */
+ * far away. 0 (default): the console's. */
 extern int gfx_pica_depth;
 static inline float gfx_float24(float value)
 {

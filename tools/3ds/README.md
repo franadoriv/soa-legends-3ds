@@ -81,8 +81,9 @@ nearer comes out of the screen, in hundredths of that shift; `SOAL_STEREO_SLIDER
 hundredths) the slider's place whatever the slider says. `SOAL_PICA_MIPS=0` (default 1) uploads only
 the first level of each texture: by default a texture the game samples with mipmaps gets its smaller levels
 too (down to 8x8, as many as the game's largest level of detail names), and the GPU filters between them
-with the game's filter, bias and levels of detail. While the ship flies on the sky map (not in its battles) the GPU stores
-distant depths near zero to keep the islands' translucent layers from flickering against the rock. `SOAL_PICA_SKY_DEPTH=0`
+with the game's filter, bias and levels of detail. While the ship flies on the sky map (not in its battles) and in the ship battles the GPU stores
+distant depths near zero to keep the islands' translucent layers from flickering against the rock, and the clouds at
+the horizon from vanishing in some frames. `SOAL_PICA_SKY_DEPTH=0`
 (default 1) restores the old depth mapping for comparison. This works with either bottom screen setting.
 `SOAL_PICA_COPIES=0` (default 1) leaves the game's copies of
 the frame into textures (the change to a battle) as a constant texture: by default the GPU copies its own frame where

@@ -611,6 +611,12 @@ static void to_screen(const GfxVertex *in, Screen *out)
         z = gfx_float24(gfx_float24(gfx_float24(a) * -w) + gfx_float24(b));
         z = gfx_float24(z * gfx_float24(1.0f / w)); /* Z - 1, or -Z */
         out->z = gfx_pica_depth == 2 ? units + units * z : -units * z;
+    } else if (gfx_pica_depth) { /* 2D: its place comes from the CPU, z + w or, reversed, the console's z (put_in) */
+        const float units = 16777216.0f;
+        float sz = gfx_float(viewport[2]) / units, oz = gfx_float(viewport[5]) / units, z;
+        if (gfx_pica_depth == 2) z = gfx_float24(gfx_float24(gfx_float24(sz) * gfx_float24(gfx_layer_z(in->z, sz * units, oz * units))) + gfx_float24(oz - 1.0f));
+        else z = gfx_float24(gfx_float24(gfx_float24(-sz) * gfx_float24(in->z + in->w)) + gfx_float24(sz - oz));
+        out->z = (gfx_pica_depth == 2 ? units + units * z : -units * z) + 0.5f; /* a step's middle: the interpolation here rounds a whole one down */
     }
 #endif
     out->iw = iw;

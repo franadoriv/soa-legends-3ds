@@ -873,7 +873,10 @@ static void wait_frame_done(void)
  * 128 GX depth units apart near 1, a single float24 step. Adding w to the GX
  * clip z before dividing by w loses that separation on the PICA.
  * Keep distant depths near zero instead. All draws sharing a depth buffer,
- * including the HUD and GX clears, must agree on which end is near. */
+ * including the HUD and GX clears, must agree on which end is near.
+ * The ship battles too: their clouds at the horizon are layers as close, and
+ * went whole from one frame to the next. The HUD's layers, at the other end,
+ * are spread (gfx.h gfx_layer_z). */
 static int reverse_z, reverse_at, sky_depth;
 static int projection_flip = -1;
 
@@ -3899,6 +3902,8 @@ static void put_in(const GfxVertex *v, int slot)
         out->normal[3] = 1.0f;
     } else {
         if (!reverse_z) out->position[2] = v->z + v->w; /* set_projection */
+        else if (gfx.xf_register[0x26] & 1)
+            out->position[2] = gfx_layer_z(v->z, gfx_float(gfx.xf_register[0x1C]), gfx_float(gfx.xf_register[0x1F]));
         out->position[3] = v->w;
         memset(out->normal, 0, sizeof out->normal);
         batch_cpu_colours = 1;
@@ -4658,6 +4663,7 @@ static int native_batch_timed(const NmBatch *b, const float *matrices, unsigned 
     const uint16_t *in;
 
     if (cull_all) return 1;
+    if (reverse_z && (gfx.xf_register[0x26] & 1)) return 0; /* 2D: the CPU's, which spreads its layers (put_in) */
     memset(gen, 0, sizeof gen);
     for (u = 0; u < (unsigned)unit_count; u++) {
         unsigned coord = (unsigned)units[u].coord;
