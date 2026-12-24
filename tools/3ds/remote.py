@@ -184,27 +184,19 @@ def get(address, path, out):
 
 
 def burst(address, start, end, step, tag, left=False):
-    """Exact shots of the frames made at START, START + STEP... to END, which the program writes to its SD card
-    (remote_3ds.c) and this then reads: SHOTS/TAG-RETRACE.png, by the retrace each frame was made at."""
-    folder = "sdmc:/3ds/soal/burst"
+    """Exact shots of the frames made at START, START + STEP... to END, which the program keeps in memory while they
+    come and then sends (remote_3ds.c): SHOTS/TAG-RETRACE.png, by the retrace each frame was made at."""
     wait_for(address, start - 120)
-    answer, connection = ask(address, "burst %d %d %d%s" % (start, end, step, " left" if left else ""), timeout=600)
-    connection.close()
+    answer, connection = ask(address, "burst %d %d %d%s" % (start, end, step, " left" if left else ""), timeout=90)
     print(answer.strip())
-    answer, connection = ask(address, "list %s" % folder)
     words = answer.split()
-    if len(words) != 2 or words[0] != "list":
+    if len(words) != 3 or words[0] != "burst":
         connection.close()
-        sys.exit(answer)
-    names = read_exactly(connection, int(words[1])).decode("utf-8", "replace").split()
+        sys.exit(1)
+    for _ in range(int(words[1])):
+        header = read_line(connection).split()
+        write_shot(header, read_exactly(connection, int(header[5])), SHOTS / ("%s-%05d.png" % (tag, int(header[6]))))
     connection.close()
-    for name in sorted(n for n in names if n.endswith(".bin")):  # the program left only this burst's there
-        made = int(name[:-4])
-        if made < start or made > end + 120:
-            continue
-        data = get(address, "%s/%s" % (folder, name), None)
-        line, _, pixels = data.partition(b"\n")
-        write_shot(line.decode().split(), pixels, SHOTS / ("%s-%05d.png" % (tag, made)))
 
 
 def list_folder(address, path):
@@ -309,7 +301,7 @@ def send(address, settings, do_pack, do_restart, trace):
         run.pack(0, "sd", trace, True, settings)
     program = (run.OUT / "soal.3dsx").read_bytes()
     print("sending %.1f MB" % (len(program) / 1048576))
-    if not simple(address, "put %d" % len(program), program, timeout=120):
+    if not simple(address, "put %d" % len(program), program, timeout=600):
         sys.exit(1)
     if do_restart:
         if not simple(address, "restart"):
@@ -326,7 +318,7 @@ def main():
     one = commands.add_parser("shot", help="a screenshot, as a PNG")
     one.add_argument("--bottom", action="store_true", help="the bottom screen (its picture)")
     one.add_argument("--out", help="the PNG to write (default build/arm-probe/3ds/shots/SCREEN-TIME.png)")
-    one = commands.add_parser("burst", help="exact shots of many frames, written on the SD card, then read")
+    one = commands.add_parser("burst", help="exact shots of many frames, kept in memory, then read")
     one.add_argument("start", type=int)
     one.add_argument("end", type=int)
     one.add_argument("step", type=int, nargs="?", default=2, help="retraces between shots (default 2: each frame)")

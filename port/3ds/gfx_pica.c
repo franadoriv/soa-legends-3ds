@@ -98,8 +98,10 @@ static void eye_again(int first, u32 from)
     if (start < to && at + (to - start) <= size) GPUCMD_AddRawCommands(buffer + start, to - start);
 }
 
+static void state_settle(void);
 #define EYE_DRAW(call)                                                                                                 \
     do {                                                                                                               \
+        state_settle();                                                                                                \
         u32 *eye_buffer_, eye_size_, eye_from_;                                                                        \
         int eye_first_;                                                                                                \
         if (eyes != 2) {                                                                                               \
@@ -2558,6 +2560,33 @@ void gfx_gl_log_state(void)
     }
 }
 
+/* A texture changed right before a draw could lose that draw: when the draw before was still being worked on and the
+ * list's fetch happened to fall so (measured: the same list again and again, moved by a few words, failed for some of
+ * its places in memory), a mountain of the sky map was gone for a frame, a wrong triangle in its place. The lists, the
+ * indices and the vertices were right in memory. Three or more writes that do nothing between the texture's registers
+ * and the draw's set-up were enough at every place; before the texture's registers they were not. SOAL_PICA_SETTLE: how
+ * many (default 8, 0 none, at most 32). citro3d writes its state at each draw, so it is made to write it here first. */
+#define SETTLE_MOST 32
+extern void C3Di_UpdateContext(void);
+static int texture_changed;
+static void state_settle(void)
+{
+    static u32 writes[2 * SETTLE_MOST];
+    static int count = -1;
+
+    if (count < 0) {
+        int i;
+        count = (int)port_setting_number("SOAL_PICA_SETTLE", 8);
+        if (count < 0) count = 0;
+        if (count > SETTLE_MOST) count = SETTLE_MOST;
+        for (i = 0; i < count; i++) writes[2 * i] = 0, writes[2 * i + 1] = GPUCMD_HEADER(0, 0x8, GPUREG_PRIMITIVE_CONFIG);
+    }
+    if (!texture_changed || !count) return;
+    texture_changed = 0;
+    C3Di_UpdateContext();
+    GPUCMD_AddRawCommands(writes, (u32)count * 2);
+}
+
 static void bind_units(const UnitBinding bound[UNITS], unsigned used)
 {
     static const GPU_TEXTURE_WRAP_PARAM wrap[4] = {GPU_CLAMP_TO_EDGE, GPU_REPEAT, GPU_MIRRORED_REPEAT, GPU_REPEAT};
@@ -2624,6 +2653,7 @@ static void bind_units(const UnitBinding bound[UNITS], unsigned used)
         unit_upload[u] = bound[u].texture->upload;
         unit_texture[u] = tex;
         C3D_TexBind(u, &unit_texture[u]);
+        texture_changed = 1;
     }
 }
 
@@ -3482,7 +3512,7 @@ static void set_transform(void)
  * taken, go without fog (counted). SOAL_PICA_FOG=0 turns it off; SOAL_PICA_FOG_COLOUR=0 leaves the second way out. (A
  * first form stopped the console at its first fogged draw: see the shader's note on the coordinate's clamp.) */
 enum { FOG_RAMP = 1, FOG_COLOUR = 2, FOG_REV = 4, FOG_SQ = 8, FOG_EXP = 16, FOG_FLIP = 32 }; /* the shader's bools */
-static int fog_setting = 1, fog_colour_setting = 1, fog_at = -1, fog_bool_at[6] = {-1, -1, -1, -1, -1, -1};
+static int fog_setting = 1, fog_colour_setting = 1, fog_cutting = 1, fog_at = -1, fog_bool_at[6] = {-1, -1, -1, -1, -1, -1};
 static int fog_bool;  /* a fog stage after the environment's */
 static int fog_bools; /* the shader's fog bools as set, FOG_* */
 static C3D_Tex fog_ramp[8];
@@ -3502,6 +3532,7 @@ static void fog_init(void)
 
     fog_setting = port_setting_number("SOAL_PICA_FOG", 1) != 0;
     fog_colour_setting = port_setting_number("SOAL_PICA_FOG_COLOUR", 1) != 0;
+    fog_cutting = port_setting_number("SOAL_PICA_FOG_CUTS", 1) != 0;
     second_setting = port_setting_number("SOAL_PICA_SECOND", 1) != 0;
     idiom_setting = (int)port_setting_number("SOAL_PICA_IDIOMS", 1);
     for (c = 0; c < 6; c++) {
@@ -3544,7 +3575,13 @@ static void fog_init(void)
 }
 
 /* The shader's fog row for the state (q, p, s, r: the ramp's coordinate, or with `amount` the amount before the curve,
- * is (p + q z) / (r + s z)); 0 when there is none. */
+ * is (p + q z) / (r + s z)); 0 when there is none. Under a perspective projection and the usual kind the row is scaled so
+ * that the amount is slope w / (1 + bend w) - c, the bend next to nothing (it is where GXSetFog's numbers are rounded):
+ * nearly affine in view space, so the PICA's interpolation of it is the console's value at each pixel as long as no
+ * vertex's is cut short. The denominator is 1 at the eye and only reaches 0 past the far plane, where the shader keeps
+ * it above 0. */
+static double fog_slope, fog_bend; /* of the last row; slope 0: not that kind */
+
 static int fog_row(const GfxState *state, float row[4], int amount)
 {
     const uint32_t *p = &gfx.xf_register[0x20], *viewport = &gfx.xf_register[0x1A];
@@ -3553,19 +3590,23 @@ static int fog_row(const GfxState *state, float row[4], int amount)
     double alpha = sz * p4 - oz, beta = -sz * p5, num[2], den[2]; /* constant, z */
     int perspective = !(p[6] & 1);
 
+    fog_slope = fog_bend = 0.0;
     if (perspective && alpha == 0.0) return 0;
     if (!state->fog_orthographic) {
         double m = (double)state->fog_magnitude / 16777216.0, k = ldexp(1.0, -state->fog_shift);
-        if (perspective) { /* a / (m - k Z), Z = -z alpha / (z - beta) */
-            num[0] = -a * beta, num[1] = a;
-            den[0] = -m * beta, den[1] = m + k * alpha;
+        if (perspective) { /* a / (m - k Z), Z = -z alpha / (z - beta), z = alpha w + beta */
+            double eye = k * alpha * beta; /* the denominator at w 0 */
+            if (eye == 0.0) return 0;
+            num[0] = -a * beta / eye, num[1] = a / eye;
+            den[0] = -m * beta / eye, den[1] = (m + k * alpha) / eye;
+            fog_slope = a / (k * beta), fog_bend = (m + k * alpha) / (k * beta);
         } else { /* Z = -z */
             num[0] = a, num[1] = 0.0;
             den[0] = m, den[1] = k;
         }
     } else if (perspective) { /* a Z */
-        num[0] = 0.0, num[1] = -a * alpha;
-        den[0] = -beta, den[1] = 1.0;
+        num[0] = 0.0, num[1] = -a;
+        den[0] = -beta / alpha, den[1] = 1.0 / alpha;
     } else {
         num[0] = 0.0, num[1] = -a;
         den[0] = 1.0, den[1] = 0.0;
@@ -3578,6 +3619,33 @@ static int fog_row(const GfxState *state, float row[4], int amount)
     row[2] = (float)den[1];
     row[3] = (float)den[0];
     return 1;
+}
+
+/* The fog's amount in the vertices' colour alpha is cut to 0..1 and curved at each vertex, so within a triangle that
+ * goes on past the fog's end, or behind the eye, the interpolation would be far from the console's (the sky map's sheets
+ * of cloud and sea run some 14000 units each way, the fog's end at a tenth of that: they came out hardly fogged, with a
+ * line where they end). Such draws give their triangles one by one (fog_cut_count: no kept mesh, no fast draw), and
+ * gfx_gl_triangle cuts each along the distances where the amount has these values, between which the curve is nearly
+ * straight. The two triangles of an edge cut it at the same points. */
+#define FOG_CUTS 8
+static int fog_cut_count;
+static float fog_cut[FOG_CUTS]; /* clip w, rising */
+
+static void fog_cuts(const GfxState *state, int curve)
+{
+    static const float linear[] = {0.0f, 1.0f}, exponential[] = {0.0f, 0.05f, 0.1f, 0.17f, 0.25f, 0.4f, 0.6f, 1.0f},
+                       squared[] = {0.0f, 0.1f, 0.2f, 0.3f, 0.42f, 0.55f, 0.7f, 1.0f};
+    const float *at = curve == 4 || curve == 6 ? exponential : curve == 5 || curve == 7 ? squared : linear;
+    int n = at == linear ? 2 : FOG_CUTS, i;
+
+    fog_cut_count = 0;
+    if (fog_slope == 0.0) return;
+    for (i = 0; i < n; i++) {
+        double t = curve >= 6 ? 1.0 - (double)at[n - 1 - i] : (double)at[i], e = t + state->fog_c, d = fog_slope - fog_bend * e;
+        double w = d != 0.0 ? e / d : 0.0;
+        if (!(w > 0.0 && w < 1.0e9) || (fog_cut_count && w <= fog_cut[fog_cut_count - 1])) continue;
+        fog_cut[fog_cut_count++] = (float)w;
+    }
 }
 
 /* Whether a stage of the environment reads the vertices' colour alpha. */
@@ -3618,6 +3686,7 @@ static void set_fog(const GfxState *state, const Environment *e)
     int k = e->count, on = 0, bools = 0, curve = fog_curve(state->fog_type), b;
     float row[4];
 
+    fog_cut_count = 0;
     if (fog_setting && state->fog_type) {
         fog_draws++;
         if (k >= PICA_STAGES) {
@@ -3627,6 +3696,7 @@ static void set_fog(const GfxState *state, const Environment *e)
             else fog_missed++;
         } else if (fog_colour_setting && !reads_primary_alpha(e) && fog_row(state, row, 1)) {
             on = 1, bools = fog_colour_bools(curve);
+            if (fog_cutting) fog_cuts(state, curve);
             fog_coloured++;
         } else {
             fog_missed++;
@@ -3660,6 +3730,7 @@ static void set_fog(const GfxState *state, const Environment *e)
             unit_upload[2] = mark;
             unit_texture[2] = fog_ramp[curve];
             C3D_TexBind(2, &unit_texture[2]);
+            texture_changed = 1;
         }
     }
     if (on) uniform_row(fog_at, row[0], row[1], row[2], row[3], 0);
@@ -3963,12 +4034,128 @@ static int room_for(uint32_t count)
     return 1;
 }
 
+static void triangle_in(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c);
+
+/* A corner of a triangle to cut: the console's clip x and y, and w, the distance before the eye. */
+typedef struct FogCorner {
+    GfxVertex v;
+    float x, y, w;
+} FogCorner;
+
+static void fog_corner(FogCorner *o, const GfxVertex *v)
+{
+    const uint32_t *m = &gfx.xf_memory[(v->matrix & 63) * 4], *p = &gfx.xf_register[0x20];
+    float at[3];
+    int i;
+
+    o->v = *v;
+    if (!v->untransformed) {
+        o->x = v->x, o->y = v->y, o->w = v->w;
+        return;
+    }
+    for (i = 0; i < 3; i++, m += 4)
+        at[i] = gfx_float(m[0]) * v->x + gfx_float(m[1]) * v->y + gfx_float(m[2]) * v->z + gfx_float(m[3]);
+    o->x = gfx_float(p[0]) * at[0] + gfx_float(p[1]) * at[2];
+    o->y = gfx_float(p[2]) * at[1] + gfx_float(p[3]) * at[2];
+    o->w = -at[2];
+}
+
+/* The edges a corner is beyond: behind the eye, or well outside the picture (FOG_SIDE times the console's half: the wider
+ * picture is 1.25 of it, an eye's shift some hundredths more). A piece whose corners share one shows nothing. */
+#define FOG_SIDE 1.6f
+static unsigned fog_beyond(const FogCorner *c)
+{
+    float side = FOG_SIDE * c->w;
+    return (c->w <= 0.0f) | (c->x > side) << 1 | (c->x < -side) << 2 | (c->y > side) << 3 | (c->y < -side) << 4;
+}
+
+/* The point of the edge from `a` (nearer) to `b` at distance w. */
+static void fog_between(FogCorner *o, const FogCorner *a, const FogCorner *b, float w)
+{
+    float t = (w - a->w) / (b->w - a->w);
+    unsigned i, k;
+
+#define FOG_MIX(field) o->field = a->field + (b->field - a->field) * t
+    FOG_MIX(v.x), FOG_MIX(v.y), FOG_MIX(v.z), FOG_MIX(v.w);
+    for (k = 0; k < 2; k++)
+        for (i = 0; i < 4; i++) FOG_MIX(v.color[k][i]);
+    for (k = 0; k < 8; k++)
+        if (unit_coords >> k & 1)
+            for (i = 0; i < 3; i++) FOG_MIX(v.tex[k][i]);
+    for (i = 0; i < 3; i++) FOG_MIX(v.normal[i]);
+    FOG_MIX(x), FOG_MIX(y);
+#undef FOG_MIX
+    o->v.matrix = a->v.matrix, o->v.untransformed = a->v.untransformed;
+    o->w = w;
+}
+
+static void triangle_in(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c);
+
+/* A piece as a fan, when any of it can show. */
+static void fog_piece(FogCorner *const *c, int count)
+{
+    unsigned beyond = ~0u;
+    int i;
+    for (i = 0; i < count; i++) beyond &= fog_beyond(c[i]);
+    if (beyond) return;
+    for (i = 1; i + 1 < count; i++) triangle_in(&c[0]->v, &c[i]->v, &c[i + 1]->v);
+}
+
+/* The triangle cut at the fog's distances, the nearest piece first. 0 when it goes as it is. */
+static int fog_triangle(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c)
+{
+    static FogCorner corner[3 + 2 * FOG_CUTS];
+    FogCorner *lists[2][8], **rest = lists[0], **far = lists[1], *near[8];
+    float low, high;
+    int count = 3, used = 3, i, k;
+
+    if (a->untransformed != b->untransformed || a->untransformed != c->untransformed ||
+        (a->untransformed && (a->matrix != b->matrix || a->matrix != c->matrix)))
+        return 0;
+    fog_corner(&corner[0], a), fog_corner(&corner[1], b), fog_corner(&corner[2], c);
+    if (fog_beyond(&corner[0]) & fog_beyond(&corner[1]) & fog_beyond(&corner[2])) return 1;
+    low = high = corner[0].w, rest[0] = &corner[0];
+    for (i = 1; i < 3; i++) {
+        rest[i] = &corner[i];
+        if (corner[i].w < low) low = corner[i].w;
+        if (corner[i].w > high) high = corner[i].w;
+    }
+    if (high <= fog_cut[0] || low >= fog_cut[fog_cut_count - 1]) return 0;
+    for (k = 0; k < fog_cut_count; k++) {
+        float w = fog_cut[k];
+        FogCorner **swap = rest;
+        int nears = 0, fars = 0;
+        if (w <= low) continue;
+        if (w >= high) break;
+        for (i = 0; i < count; i++) {
+            FogCorner *p = rest[i], *q = rest[i + 1 == count ? 0 : i + 1];
+            if (p->w <= w) near[nears++] = p;
+            if (p->w >= w) far[fars++] = p;
+            if ((p->w < w && q->w > w) || (p->w > w && q->w < w)) {
+                fog_between(&corner[used], p->w < q->w ? p : q, p->w < q->w ? q : p, w);
+                near[nears++] = far[fars++] = &corner[used++];
+            }
+        }
+        fog_piece(near, nears);
+        rest = far, far = swap, count = fars;
+        if (count < 3) return 1;
+    }
+    fog_piece(rest, count);
+    return 1;
+}
+
 void gfx_gl_triangle(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c)
+{
+    prepare_pica();
+    if (cull_all) return;
+    if (fog_cut_count && fog_triangle(a, b, c)) return;
+    triangle_in(a, b, c);
+}
+
+static void triangle_in(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c)
 {
     int slot[3] = {0, 0, 0};
 
-    prepare_pica();
-    if (cull_all) return;
     if (command_words() > COMMAND_LIMIT || !room_for(3)) {
         drop_triangles(1);
         return;
@@ -4308,6 +4495,7 @@ int gfx_pica_lit_strip(const GfxVertex *strip, unsigned count)
     unsigned i, made = 3 * (count - 2);
     prepare_pica();
     if (cull_all) return 1;
+    if (fog_cut_count) return 0;
     if (command_words() > COMMAND_LIMIT || !room_for(made)) return 0;
     if (index_used != batch_index)
         for (i = 0; i < made; i++) indices[index_used++] = (uint16_t)(vertex_used - window + i);
@@ -4345,6 +4533,7 @@ static int draw_fast_timed(unsigned primitive, unsigned count, const GfxLayout *
     unsigned base, first = 0;
 
     if (cull_all) return 1;
+    if (fog_cut_count) return 0; /* its triangles one by one, cut (fog_cuts) */
     { /* SOAL_PICA_PROBE=2 (a measuring aid): draws of position, normal and colour direct with a coordinate by index
        * (Ninja's fn_802A52C4 and the strip sets made from it) left out. */
         static int probe = -1;
@@ -4664,6 +4853,7 @@ static int native_batch_timed(const NmBatch *b, const float *matrices, unsigned 
 
     if (cull_all) return 1;
     if (reverse_z && (gfx.xf_register[0x26] & 1)) return 0; /* 2D: the CPU's, which spreads its layers (put_in) */
+    if (fog_cut_count) return 0; /* its triangles one by one, cut (fog_cuts) */
     memset(gen, 0, sizeof gen);
     for (u = 0; u < (unsigned)unit_count; u++) {
         unsigned coord = (unsigned)units[u].coord;

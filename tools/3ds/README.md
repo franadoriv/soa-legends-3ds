@@ -90,7 +90,11 @@ the frame into textures (the change to a battle) as a constant texture: by defau
 the game asks, and the draws that read that texture read the copy (`SOAL_PICA_COPY_CHECK=1`, a measuring aid, logs what
 each copy wrote into its texture). `SOAL_PICA_FOG=0` (default 1) leaves out the game's fog. It is drawn with a ramp texture of the fog's curve on the
 third texture unit, its coordinate made per vertex from the depth, and a combiner stage after the game's that mixes in
-the fog's colour; draws whose combiners take all three units or all six stages go without it. `SOAL_SOUND_THREAD` (default 1) runs the sound
+the fog's colour. When a draw's combiners take all three units, the amount goes in the vertices' alpha instead, and the
+draw's triangles are cut where the fog's curve bends (`SOAL_PICA_FOG_CUTS=0`, default 1, leaves them whole: the sky map's
+sheets of cloud then end in a line at the horizon); draws whose combiners also read that alpha, or take all six stages,
+go without fog. `SOAL_PICA_SETTLE` (default 8, at most 32) is how many writes that do nothing go between a new texture's
+registers and the draw that uses it: with 0 the GPU at times loses such a draw (islands blinked for a frame). `SOAL_SOUND_THREAD` (default 1) runs the sound
 processor's work (AX's mixing, MusyX's reverb and chorus) on a thread of its own on the second core, in the share of its
 time `SOAL_CORE1_SHARE` gives (percent, default 40); `SOAL_SOUND_CORE=2` puts that thread on the New 3DS's third core
 instead, below the drawing thread, where it runs while that thread waits for work. `SOAL_AX_CHECK=1` (a testing aid)
