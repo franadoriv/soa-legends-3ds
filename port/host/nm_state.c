@@ -813,6 +813,14 @@ void port_gx_native_sync(void)
     port_gx_bp_sent_set(sent);
 }
 
+/* Before a material, texture, blend or culling that goes to the GX library: what is kept of that `kind` goes there first,
+ * as the call that made it would have. Else a memo that finds the new one in the registers leaves it at that, and the
+ * kept one lands on top of it later (a mast lit in five stages came out in the one of the model before). */
+static inline void nat_before(unsigned kind)
+{
+    if (port_gx_native_pending & kind) port_gx_native_sync();
+}
+
 /* Before a walk makes a strip material: one of fn_80289390's (owner 2) and one of the others' write different registers
  * (fn_80289390's leave channel 1's controls, the others' its ambient colour), so a kept material of the other kind is
  * given to the GX library first, as the calls would have left it there. */
@@ -941,6 +949,7 @@ static void walk_blend(uint32_t mode)
         port_gx_native_pending |= NAT_BLEND;
         return;
     }
+    nat_before(NAT_BLEND);
     walk_apply_kept(w, &blend_epoch);
 }
 
@@ -1375,6 +1384,7 @@ static void walk_texture(int c, int v)
             texture_kept(nat.texture_buf, n, t.ci);
             return;
         }
+        if ((t.map & 7) == 0) nat_before(NAT_TEXTURE);
         if (map_kept(t.map & 7, writes, n)) return;
         map_set(t.map & 7, writes, n, walk_apply(writes, n));
     }
@@ -1489,6 +1499,7 @@ static int material_take(const PortGxWrite *w, unsigned count, int tex, int nati
         nat.material_native = 1;
         return 1;
     }
+    nat_before(NAT_MATERIAL);
     if (memo_same(w, count)) {
         walk.materials_kept++;
         return 1;
@@ -1514,6 +1525,7 @@ static void walk_cull(uint32_t mode)
         port_gx_native_pending |= NAT_CULL;
         return;
     }
+    nat_before(NAT_CULL);
     walk_apply_kept(w, &cull_epoch);
 }
 

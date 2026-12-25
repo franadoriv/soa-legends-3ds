@@ -159,6 +159,7 @@ typedef struct NmEntry {
 typedef struct Retired {
     struct Retired *next;
     void *memory;
+    NmBatch *batch; /* the memory as a batch whose number still counts (retire_batch) */
     uint32_t frame;
 } Retired;
 
@@ -268,19 +269,36 @@ static void retire(void *memory, uint32_t bytes)
     r = malloc(sizeof *r);
     if (!r) port_fatal("Ninja native: no memory");
     r->memory = memory;
+    r->batch = NULL;
     r->frame = port_frame;
     r->next = retired;
     retired = r;
     memory_used -= bytes;
 }
 
-/* Memory a frame drawn late may still read: freed a second after it was given up. */
+/* A batch given up. Its number still counts for a second or more: a display list recorded before, and not called yet,
+ * draws the model as it was then, as the console's list would (two flames of one model, its texture coordinates moved
+ * between them: the first one's batch is given up while its list waits). */
+static void retire_batch(NmBatch *b, uint32_t bytes)
+{
+    if (!b) return;
+    retire(b, bytes);
+    retired->batch = b;
+}
+
+/* Memory a frame drawn late may still read: freed a second after it was given up; a batch, first its number, and its
+ * memory the next time. */
 static void free_retired(void)
 {
     Retired **at = &retired;
     while (*at) {
         Retired *r = *at;
-        if (port_frame - r->frame > 60) {
+        if (port_frame - r->frame > 60 && r->batch) {
+            handle_drop(r->batch);
+            r->batch = NULL;
+            r->frame = port_frame;
+            at = &r->next;
+        } else if (port_frame - r->frame > 60) {
             *at = r->next;
             free(r->memory);
             free(r);
@@ -1381,7 +1399,7 @@ static void convert(NmEntry *e, const uint8_t *vlist, const uint8_t *plist, int 
 static void free_entry(NmEntry *e)
 {
     unsigned i;
-    for (i = 0; i < e->strip_count; i++) handle_drop(e->strips[i].batch), retire(e->strips[i].batch, e->strips[i].bytes);
+    for (i = 0; i < e->strip_count; i++) retire_batch(e->strips[i].batch, e->strips[i].bytes);
     for (i = 0; i < e->chunk_count; i++) free(e->chunks[i].slots);
     memory_used -= e->bytes + sizeof *e;
     free(e->copy), free(e->chunks), free(e->strips), free(e->external);
@@ -1951,8 +1969,7 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
         uint32_t sum = 0;
         for (i = 0; i < s->slot_count; i++) sum += slot_hash[s->slots[i]];
         if (sum != s->expected) {
-            handle_drop(s->batch);
-            retire(s->batch, s->bytes);
+            retire_batch(s->batch, s->bytes);
             s->batch = NULL;
             stats.mismatches++;
         }
@@ -2369,6 +2386,8 @@ void port_nj_census_tree(const uint32_t *vlist, const int16_t *plist)
  * - the GX calls go the typed way now, and did when the material was set (not into a display list).
  * The caller sets the material when this returns 0, then calls port_nj_material_set. */
 unsigned int port_gx_material_writes;
+extern unsigned int port_gx_native_pending;
+void port_gx_native_sync(void);
 unsigned int port_gx_texture_loads;
 int port_gx_setters_counted;
 
@@ -2405,6 +2424,7 @@ int port_nj_material_same(uint32_t key0, uint32_t key1, const uint8_t *chan, con
         port_log("Ninja material memo %s", material_memo.on ? "on" : "off");
     }
     if (!material_memo.on) return 0;
+    if (port_gx_native_pending & 2 /* NAT_MATERIAL */) port_gx_native_sync(); /* as the first of the calls would */
     material_memo.total++;
     if (port_frame - material_memo.since >= 600) {
         port_log("Ninja material memo, retraces %u-%u: strip materials %u, skipped %u", material_memo.since, port_frame,
@@ -2453,8 +2473,6 @@ void port_nj_material_set(void)
  * which the calls would mark dirty, holds their value already. */
 unsigned int port_gx_light_loads; /* GXLight.c: lights loaded into the transform unit (a load that changes nothing apart) */
 extern uint8_t lbl_80300760[], lbl_803457A8[];
-extern unsigned int port_gx_native_pending;
-void port_gx_native_sync(void);
 uint32_t port_gx_memo_epoch(void);
 void port_gx_bp_sent_set(int sent);
 #define THIRD_KEY 9

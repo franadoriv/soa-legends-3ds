@@ -249,8 +249,11 @@ void port_gx_bp_sent_set(int sent) {
  * colour a vertex too). Ninja draws nearly everything with blending by alpha, opaque models too, so the blending alone does
  * not tell. Any order will do for light added to the picture with no depth written; where the depth test keeps the nearest,
  * for a model that is not blended, or whose material's alpha is full; and for the shine laid over a model, of which only
- * what lies on that model's surface passes the test. A model seen through itself needs its own order. */
+ * what lies on that model's surface passes the test. A model seen through itself needs its own order, and its shine then
+ * the same one: with one of them joined otherwise than the other, the PICA rounded the depths of the same triangles
+ * differently (seen on the console alone, only with indexed draws), and the shine had holes while its model faded in. */
 int port_gx_any_order(u32 kind) {
+  static int below = 1; /* the answer for the last strips that wrote their depth: what a shine lies on */
   const u32 blend = __GXData->cmode0, depth = __GXData->zmode;
   const u32 from = blend >> 8 & 7, to = blend >> 5 & 7, test = depth >> 1 & 7;
   const int written = (depth & 0x11) == 0x11;
@@ -265,7 +268,14 @@ int port_gx_any_order(u32 kind) {
   if (!(depth & 1) || (test != GX_LESS && test != GX_LEQUAL)) {
     return 0;
   }
-  return kind == 0 || (written && (!(blend & 1) || (kind == 1 && (__GXData->matColor[0] & 0xFF) == 0xFF)));
+  if (kind == 0) {
+    return below;
+  }
+  if (!written) {
+    return 0;
+  }
+  below = !(blend & 1) || (kind == 1 && (__GXData->matColor[0] & 0xFF) == 0xFF);
+  return below;
 }
 
 /* A blend or cull write (PORT_GX_CMODE0, PORT_GX_GENMODE) that leaves the shadow as it is, no state dirty: the
