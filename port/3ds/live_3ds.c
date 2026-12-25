@@ -457,6 +457,16 @@ static int8_t axis(int value)
     return (int8_t)(scaled > -15 && scaled < 15 ? 0 : scaled);
 }
 
+/* The C stick by degrees, for the first person's view (port_first_person.h): it reaches about 146 and rests a little
+ * off the middle. The game's own camera keeps getting it all or nothing (KEY_CSTICK_...). */
+static int8_t look_axis(int value)
+{
+    int size = value < 0 ? -value : value, scaled = (size - 18) * 100 / (120 - 18);
+    if (scaled < 0) scaled = 0;
+    if (scaled > 100) scaled = 100;
+    return (int8_t)(value < 0 ? -scaled : scaled);
+}
+
 /* The game waits for the menu (menu_3ds.c): the sound stops where it is; after it, no retraces to catch up on. */
 void port_3ds_hold(int on)
 {
@@ -512,6 +522,9 @@ void port_live_pad(PortPad *pad)
     pad->stick_y = axis(circle.dy);
     pad->c_x = (int8_t)(keys & KEY_CSTICK_RIGHT ? 100 : keys & KEY_CSTICK_LEFT ? -100 : 0);
     pad->c_y = (int8_t)(keys & KEY_CSTICK_UP ? 100 : keys & KEY_CSTICK_DOWN ? -100 : 0);
+    hidCstickRead(&circle);
+    pad->look_x = look_axis(circle.dx);
+    pad->look_y = look_axis(circle.dy);
     if (remote.stick_x) pad->stick_x = remote.stick_x;
     if (remote.stick_y) pad->stick_y = remote.stick_y;
     if (remote.c_x) pad->c_x = remote.c_x;

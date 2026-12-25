@@ -7,6 +7,7 @@
 
 #include "port_host.h"
 #include "port_cheats.h"
+#include "port_first_person.h"
 
 #define PAD_STATUS_SIZE 12
 #define PAD_ERR_NO_CONTROLLER (-1)
@@ -80,6 +81,8 @@ uint32_t PADRead(void *status)
     pads[3] = (uint8_t)(held & 0x8000 ? -80 : held & 0x0080 ? 80 : pad.stick_y); /* stick Y, up is positive */
     pads[4] = (uint8_t)(held & 0x10000 ? -80 : held & 0x20000 ? 80 : pad.c_x);
     pads[5] = (uint8_t)(held & 0x40000 ? -80 : held & 0x80000 ? 80 : pad.c_y);
+    port_look_set(held & 0x10000 ? -100 : held & 0x20000 ? 100 : pad.look_x ? pad.look_x : pad.c_x,
+                  held & 0x40000 ? -100 : held & 0x80000 ? 100 : pad.look_y ? pad.look_y : pad.c_y);
     pads[6] = held & 0x0040 ? 255 : pad.trigger_left;
     pads[7] = held & 0x0020 ? 255 : pad.trigger_right;
     for (channel = 1; channel < 4; channel++) {

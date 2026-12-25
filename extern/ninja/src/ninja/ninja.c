@@ -1192,7 +1192,7 @@ void fn_80288FC8(NjObj* obj) {
 
 #ifdef PORT_GUEST
 /* fn_802890A4's models drawn from meshes the port keeps (port/host/ninja_native.c port_nm_third_model, SOAL_NM_THIRD):
- * their vertex chunks (types 0x29 and 0x2C only) are not transformed, but their effects on Ninja's globals are
+ * their vertex chunks (types 0x29, 0x2A and 0x2C only) are not transformed, but their effects on Ninja's globals are
  * fn_80289228's. */
 extern s32 port_nm_third_model(u32* vlist, s16* plist, f32* matrix, void* base, f32* scale, u32 type);
 extern void port_nj_census_r1(u32* vlist, s16* plist, s32 pass);
@@ -1218,6 +1218,7 @@ static inline s32 ThirdVtxChunksSkipped(u32* v, u8* base) {
         lbl_80347EF8 += cnt;
         flags = w & 0x7fff;
         env->dst = (NjPosNrm*)base + (h & 0xffff);
+        if ((w & 0xff) == 0x2a) env->dst = (NjPosNrmCol*)base + (h & 0xffff);
         if ((w & 0xff) == 0x2c) flags = 0x29;
         v += (w >> 16) - 1;
     }
@@ -1376,11 +1377,13 @@ void fn_80289390(s16* p, s32 n, void* data) {
             case 0x41:
             case 0x42:
 #ifdef PORT_GUEST
+                s32 check;
                 /* the material's calls skipped when it is the one set last (ninja_native.c, SOAL_NJ_THIRD_MEMO) */
                 if (type == 0x29 && port_nj_third_same(kind, mode, tex, alpha, spc, dif)) {
                     fn_802A49F4(p, data, cnt, 1, kind);
                     break;
                 }
+                check = type == 0x2a && !fn_8029CFF0() ? NJ_STATE_BEFORE() : 0;
 #endif
                 GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 0x3c, 0, 0x7d);
                 GXSetNumTexGens(1);
@@ -1417,6 +1420,9 @@ void fn_80289390(s16* p, s32 n, void* data) {
                     } else {
                         fn_8029DA24(kind, n, mode);
                         fn_8029AE38(alpha);
+#ifdef PORT_GUEST
+                        if (check) NJ_STATE_AFTER(4, mode | (alpha ? 4 : 0), 0);
+#endif
                         fn_802A52C4(p, data, cnt, 1, kind);
                     }
                     break;

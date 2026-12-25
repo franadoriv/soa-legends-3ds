@@ -25,7 +25,8 @@
  * Until the scene runs (state 8 of
  * the field mode, where its script is updated) the port goes as fast as it can, drawing nothing and
  * playing no sound (port_fast): the logos take no time, and the scene starts about a second after the
- * window opens. */
+ * window opens. SOAL_FAST=RETRACE goes on so until that retrace (default 0), past a cutscene that SOAL_EVENT started,
+ * say; SOAL_EVENT, SOAL_PLACE and SOAL_PAD act meanwhile. */
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -48,6 +49,7 @@
 #define SCENE_PART 0x80311AC8u   /* lbl_80311AC0.part, a letter */
 
 int port_fast;
+static int scene_waited; /* SOAL_SCENE's scene does not run yet */
 
 /* The game's own new-game setup (src/game/graphics/presentation.c, src/game/system/party_inventory.c). */
 void scptClearSavedVariables(void);
@@ -107,17 +109,24 @@ static int parse_scene(const char *name, long *number, int *part)
 static void start_scene(const char *name)
 {
     static int done;
+    static long fast_until = -1;
     long number;
     int part;
 
+    if (fast_until < 0) fast_until = port_setting_number("SOAL_FAST", 0);
+
     if (done == 1 && word(MAIN_MODE) == 6 && word(FIELD_STATE) == 8) {
         done = 2;
+        scene_waited = 0;
+        port_log("retrace %u: the scene runs%s", port_frame, (long)port_frame < fast_until ? "" : "; real time from here");
+    }
+    if (done == 2 && port_fast && (long)port_frame >= fast_until) {
         port_fast = 0;
-        port_log("retrace %u: the scene runs; real time from here", port_frame);
+        if (fast_until) port_log("retrace %u: real time from here (SOAL_FAST)", port_frame);
     }
     if (done == 0 && port_frame > 6000) { /* the field never came: stop hurrying */
         done = 2;
-        port_fast = 0;
+        scene_waited = port_fast = 0;
     }
     if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 1 || word(SCENE_CHOSEN) != 1) return;
     done = 1;
@@ -127,7 +136,7 @@ static void start_scene(const char *name)
         part = 'a';
     } else if (!parse_scene(name, &number, &part)) {
         done = 2;
-        port_fast = 0;
+        scene_waited = port_fast = 0;
         port_log("SOAL_SCENE=%s is not a scene name (me, three digits, a letter): the game's own scene", name);
         return;
     }
@@ -296,7 +305,7 @@ static void sky_warp(const char *place)
     long at = 0;
     const char *at_text;
 
-    if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || scene_waited) return;
     at_text = strchr(place, '@');
     if (at_text) at = strtol(at_text + 1, NULL, 10);
     if ((long)port_frame < at) return;
@@ -324,7 +333,7 @@ static void start_event(const char *events)
     uint32_t labels, count, i;
 
     if (!begun) begun = 1, next = events;
-    if (!next || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    if (!next || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || scene_waited) return;
     spec = next, whole = strcspn(spec, ";"), at_text = memchr(spec, '@', whole);
     length = at_text ? (size_t)(at_text - spec) : whole;
     if (at_text && (long)port_frame < strtol(at_text + 1, NULL, 10)) return;
@@ -369,7 +378,7 @@ static void actors_log(const char *list)
     char now[160];
     int i = 0;
 
-    if (word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    if (word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || scene_waited) return;
     for (;;) {
         char *end = NULL;
         uint32_t id = i ? (uint32_t)strtoul(list, &end, 10) : 0, work = i ? 0 : word(PLAYER_WORK);
@@ -401,7 +410,7 @@ static void place_player(const char *spec)
     static uint32_t done;
     int i;
 
-    if (word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || port_fast) return;
+    if (word(MAIN_MODE) != 6 || word(FIELD_STATE) != 8 || scene_waited) return;
     for (i = 0; spec && i < 32; i++) {
         unsigned ground;
         float x, y, z, yaw;
@@ -658,7 +667,7 @@ void port_debug_frame(void)
         places = port_setting("SOAL_PLACE", NULL);
         heap_every = port_setting_number("SOAL_HEAP_LOG", 0);
         minimap_every = port_setting_number("SOAL_MINIMAP_LOG", 0);
-        port_fast = scene != NULL;
+        port_fast = scene_waited = scene != NULL;
     }
     if (scene) start_scene(scene);
     if (select) scene_select();

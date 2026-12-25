@@ -1,5 +1,8 @@
 #include "game/status_menu/status_menu_lifecycle.h"
 #include "game/system/game_state.h"
+#ifdef PORT_GUEST
+#include "port_first_person.h"
+#endif
 
 #pragma dont_inline on
 
@@ -97,7 +100,11 @@ void statusMenuControllerTask(UnkTask *task)
     case 1:
         if(lbl_803473EC==1) break;
         if(lbl_80310B3C.flags84&0x80000000U) break;
-        if((s8)cameraGetActiveMode()==12) break;
+        if((s8)cameraGetActiveMode()==12
+#ifdef PORT_GUEST
+           && !portFirstPersonWalks()
+#endif
+           ) break;
         if(lbl_80347508==1) break;
         if(lbl_803473E8!=1) break;
         if(!(BUTTONS&0x400)) break;

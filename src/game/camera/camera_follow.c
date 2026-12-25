@@ -1,5 +1,8 @@
 #include "game/camera/camera_follow.h"
 #include "game/controller.h"
+#ifdef PORT_GUEST
+#include "port_first_person.h"
+#endif
 
 /* Pass 1: all 40 prefix bodies are preserved from the reviewed candidate.
  * Shared camera/math state and original switch tables remain external.
@@ -2273,6 +2276,9 @@ void cameraUpdateFirstPersonLook(CameraState *camera) {
     if ((s32) lbl_80346C38 == -1) {
         camera->desiredAngles.x = (s32) ((f32) camera->desiredAngles.x + cameraLookAngleDelta.x);
         camera->desiredAngles.y = (s32) ((f32) camera->desiredAngles.y + cameraLookAngleDelta.y);
+#ifdef PORT_GUEST
+    } else if (portFirstPersonTurn(camera)) { /* the C stick's, the party walking */
+#endif
     } else {
         controller = lbl_80311A60[lbl_8034757C];
         yawInput = 5.0f * (f32) controller->unk14 * 0.0078125f;
@@ -2298,6 +2304,9 @@ void cameraUpdateFirstPersonLook(CameraState *camera) {
     njRotate(&rotation, &rightAxis, camera->desiredAngles.x);
     njCalcVector(&rotation, &camera->forward, &rightAxis);
     vecAnglesFromDirection(&camera->angles, &rightAxis);
+#ifdef PORT_GUEST
+    portFirstPersonPlace(camera);
+#endif
 }
 
 void cameraSetLookInputOverride(vec3f *angleDelta, s32 controlMode) {

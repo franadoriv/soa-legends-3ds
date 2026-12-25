@@ -7,7 +7,8 @@
  * holds (remote.py press) work it too: their clock goes on while the game waits.
  *
  * Its first page holds the port's settings. The language (port/host/lang.c), the two bottom maps (the field's minimap
- * and the chart in flight, each on or off), the random encounters' multipliers and the cheats are kept for later starts
+ * and the chart in flight, each on or off), the first person (Y on foot: walking, or only looking as in the original,
+ * port_first_person.h), the random encounters' multipliers and the cheats are kept for later starts
  * (sdmc:/3ds/soal/choices.txt). The language: the console's, the American text, or one of the language pack's. The game
  * takes it from the start (its scripts, font and text), so a new one asks for a restart: X starts the program again in
  * it, else the next start has it. The multipliers (port/host/debug.c), one for the field and one for the sky map, 0.0x
@@ -29,6 +30,7 @@
 #include "menu_3ds.h"
 #include "naval_battle.h"
 #include "port_cheats.h"
+#include "port_first_person.h"
 
 #define MENU_KEYS (KEY_L | KEY_R | KEY_START)
 #define BUTTON_KEYS (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)
@@ -56,8 +58,8 @@ int port_3ds_keep_choice(const char *name, const char *value);
  * between them, a line at the foot 40; the title 20. */
 enum {
     SAY_TITLE, SAY_CHEATS, SAY_HELP, SAY_HELP_CHEAT, SAY_HELP_GIFT, SAY_RESTART,
-    SAY_LANGUAGE, SAY_RESOLUTION, SAY_FONT, SAY_WIDTH, SAY_FPS, SAY_MAP_FIELD, SAY_MAP_SKY, SAY_FIELD, SAY_SKY,
-    SAY_ON, SAY_OFF, SAY_ORIGINAL, SAY_ALL, SAY_SYSTEM, SAY_NONE, SAY_SOME, SAY_DONE,
+    SAY_LANGUAGE, SAY_RESOLUTION, SAY_FONT, SAY_WIDTH, SAY_FPS, SAY_MAP_FIELD, SAY_MAP_SKY, SAY_VIEW, SAY_FIELD, SAY_SKY,
+    SAY_WALKING, SAY_ON, SAY_OFF, SAY_ORIGINAL, SAY_ALL, SAY_SYSTEM, SAY_NONE, SAY_SOME, SAY_DONE,
     SAY_AMERICAN, SAY_ENGLISH, SAY_FRENCH, SAY_SPANISH, SAY_GERMAN,
     SAY_CHEAT, /* PORT_CHEATS of them, then the rewards */
     SAY_REWARDS = SAY_CHEAT + PORT_CHEATS,
@@ -87,8 +89,10 @@ static const char *const words[SAYINGS][4] = {
     [SAY_FPS] = {"FPS counter", "Compteur d'images/s", "Contador de FPS", "FPS-Anzeige"},
     [SAY_MAP_FIELD] = {"Bottom map (field)", "Carte en bas (à pied)", "Mapa abajo (a pie)", "Karte unten (zu Fuß)"},
     [SAY_MAP_SKY] = {"Bottom map (sky)", "Carte en bas (ciel)", "Mapa abajo (cielo)", "Karte unten (Himmel)"},
+    [SAY_VIEW] = {"First person (Y)", "Vue subjective (Y)", "Primera persona (Y)", "Ego-Ansicht (Y)"},
     [SAY_FIELD] = {"Encounters (field)", "Rencontres (à pied)", "Encuentros (a pie)", "Zufallskämpfe (zu Fuß)"},
     [SAY_SKY] = {"Encounters (sky)", "Rencontres (ciel)", "Encuentros (cielo)", "Zufallskämpfe (Himmel)"},
+    [SAY_WALKING] = {"walking", "en marchant", "andando", "im Gehen"},
     [SAY_ON] = {"on", "oui", "sí", "an"},
     [SAY_OFF] = {"off", "non", "no", "aus"},
     [SAY_ORIGINAL] = {"original", "originale", "original", "original"},
@@ -157,7 +161,7 @@ static const char *say(int what)
 
 /* -- the pages --------------------------------------------------------------------------------------- */
 
-enum { MENU_LANGUAGE, MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_MAP_FIELD, MENU_MAP_SKY, MENU_FIELD, MENU_SKY,
+enum { MENU_LANGUAGE, MENU_RESOLUTION, MENU_FONT, MENU_WIDTH, MENU_FPS, MENU_MAP_FIELD, MENU_MAP_SKY, MENU_VIEW, MENU_FIELD, MENU_SKY,
        MENU_CHEATS, MENU_ITEMS };
 enum { CHEATS_REWARDS = PORT_CHEATS, CHEATS_GIFTS, CHEATS_ITEMS = CHEATS_GIFTS + PORT_GIFTS };
 enum { VALUE_ROOM = 48 };
@@ -190,7 +194,7 @@ static const char *language_name(int which) { return say(SAY_AMERICAN + which + 
 static void page_settings(void)
 {
     static const uint8_t labels_say[MENU_ITEMS] = {SAY_LANGUAGE, SAY_RESOLUTION, SAY_FONT, SAY_WIDTH, SAY_FPS,
-                                                   SAY_MAP_FIELD, SAY_MAP_SKY, SAY_FIELD, SAY_SKY, SAY_CHEATS};
+                                                   SAY_MAP_FIELD, SAY_MAP_SKY, SAY_VIEW, SAY_FIELD, SAY_SKY, SAY_CHEATS};
     char width[VALUE_ROOM], note[64], spoken[VALUE_ROOM], field[16], sky[16], cheats[VALUE_ROOM];
     const char *labels[MENU_ITEMS], *values[MENU_ITEMS];
     int w = gfx_pica_picture_width_now(), count = port_cheats_count(), i;
@@ -214,6 +218,7 @@ static void page_settings(void)
     values[MENU_FPS] = say(port_3ds_fps > 0 ? SAY_ON : SAY_OFF);
     values[MENU_MAP_FIELD] = say(port_minimap_enabled() ? SAY_ON : SAY_OFF);
     values[MENU_MAP_SKY] = say(port_bottom_enabled() ? SAY_ON : SAY_OFF);
+    values[MENU_VIEW] = say(port_first_person() ? SAY_WALKING : SAY_ORIGINAL);
     snprintf(field, sizeof field, "%s", port_encounter_shown(port_encounter_quarters(0)));
     snprintf(sky, sizeof sky, "%s", port_encounter_shown(port_encounter_quarters(1)));
     values[MENU_FIELD] = field;
@@ -324,6 +329,10 @@ static void change_setting(int step)
         port_3ds_keep_choice("SOAL_BOTTOM_MAP", port_bottom_enabled() ? "1" : "0");
         port_log("menu: the chart in flight %s, kept for later starts",
                  port_bottom_enabled() ? "on the bottom screen" : "off (the game's map)");
+    } else if (item == MENU_VIEW) {
+        port_first_person_set(!port_first_person());
+        port_3ds_keep_choice("SOAL_FIRST_PERSON", port_first_person() ? "1" : "0");
+        port_log("menu: first person %s, kept for later starts", port_first_person() ? "walking" : "as in the original");
     } else if (item == MENU_FPS) {
         port_3ds_fps = port_3ds_fps <= 0;
         port_log("menu: the frames a second %s", port_3ds_fps ? "shown" : "hidden");

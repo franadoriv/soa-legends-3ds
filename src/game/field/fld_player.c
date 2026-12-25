@@ -1,6 +1,12 @@
 #include "game/field/fld_player.h"
 #include "game/memory.h"
 #include "game/system/mem_string.h"
+#ifdef PORT_GUEST
+#include "port_first_person.h"
+#define FIRST_PERSON_WALKS portFirstPersonWalks()
+#else
+#define FIRST_PERSON_WALKS 0
+#endif
 
 #pragma dont_inline on
 
@@ -514,7 +520,7 @@ s32 fldPlayerScanContactCollider(Work *work,Sensor *sensor)
 }
 #define SCAN_INTERACTIONS(work,result) do { \
     Sensor *sensor; \
-    if (!(lbl_80310B3C.flags&0x80000000) && cameraGetActiveMode()!=12 && lbl_80347508!=1) { \
+    if (!(lbl_80310B3C.flags&0x80000000) && (cameraGetActiveMode()!=12 || FIRST_PERSON_WALKS) && lbl_80347508!=1) { \
         sensor=work->bodyCollider; PREPARE_SENSOR(work,sensor); colliderUpdateWorldShapes(sensor); \
         result=fldPlayerScanInteractionCollider(0,work,sensor); \
         if ((lbl_80311A60[0]->pressedButtons&0x100) && fldPlayerGetStateCategory()==0) { \
@@ -801,6 +807,9 @@ void fldPlayerInit(Work *work)
     /* [V] The reference compares this zero-extended u16 against 0x7FFFFFFF. */
     if ((u32)lbl_80347478!=0x7FFFFFFF && lbl_80347488!=3.4028235e38f) collisionContactInit(0xFFFF,lbl_80347478,work->groundContact);
     lbl_80347400=0; lbl_80347448=0; lbl_80347410=0.0f; lbl_80347440=0;
+#ifdef PORT_GUEST
+    portFirstPersonSceneBegins();
+#endif
 }
 
 void fldPlayerUpdateFirstPersonVisibility(Work *work)
@@ -812,7 +821,11 @@ void fldPlayerUpdateFirstPersonVisibility(Work *work)
             if (distance<36.0f) work->visibilityOffset=-1.0f; else work->visibilityOffset=0.0f;
         } else if (lbl_80347440>=2) {
             if (distance>=36.0f || ++lbl_80347440>=10) {
-                work->visibilityOffset=0.0f; lbl_80347444=0; lbl_80347440=0;
+                work->visibilityOffset=0.0f; lbl_80347440=0;
+#ifdef PORT_GUEST
+                if (!portFirstPersonWalked()) /* it holds nobody: what is held now is another's */
+#endif
+                lbl_80347444=0;
             } else work->visibilityOffset=-1.0f;
         }
     }
@@ -831,16 +844,25 @@ void fldPlayerUpdate(Task *task)
     if (lbl_80347448==1) return;
     work=task->work; fldPlayerApplyPlacementRequest(work);
     if (fldPlayerGetStateCategory()!=0) lbl_80347444=0;
+#ifdef PORT_GUEST
+    portFirstPersonBefore(&A(work).y);
+#endif
     lbl_8034740E=0; fldPlayerStateHandlers[work->state](work);
+#ifdef PORT_GUEST
+    portFirstPersonAfter(&A(work).y);
+#endif
     if (fldPlayerGetStateCategory()==0) {
         CHECK_BLOCKED(blocked);
-        if (blocked!=1 && lbl_80347440==0) { fldPlayerSpawnFootstepEffects(work); playFootstepSound(work); }
+        if (blocked!=1 && (lbl_80347440==0 || FIRST_PERSON_WALKS)) { fldPlayerSpawnFootstepEffects(work); playFootstepSound(work); }
     }
     if (lbl_8034740E<1 || lbl_8034740E>8) lbl_80347410=0.0f;
     else lbl_80347410+=fn_80290008(&V(work),&work->previousPose.position);
     CHECK_BLOCKED(blocked);
     if (blocked==0) { SCAN_INTERACTIONS(work,result); fldPlayerInteractionScanResult=result; }
     if (lbl_80347440!=-1) {
+#ifdef PORT_GUEST
+        if (!portFirstPersonButton((lbl_80311A60[0]->pressedButtons&0x800)!=0,work->state,A(work).y))
+#endif
         if ((lbl_80311A60[0]->pressedButtons&0x800) && lbl_80346E80==0 && fldPlayerGetStateCategory()==0) {
             if (lbl_80347440==0) {
                 if (cameraTryEnterFirstPerson()==1) { lbl_80347440=1; lbl_80347444=1; }

@@ -195,7 +195,7 @@ static struct {
     uint32_t models[WHY_COUNT], model_vertices[WHY_COUNT], not_ready[2], not_ready_vertices[2], skinned_models, batches, vertices, blended, bones, strip_fallbacks,
         made_slots, lost, builds, changed, evicted, fails[FAIL_COUNT], built[2], built_vertices, built_blended,
         terms[4], bone_sizes[3], max_bones, mismatches, given_up, links, walk, dirty, dirty_since, list_batches,
-        list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], third_models[2], made_records, again;
+        list_vertices, no_handle, kept_native, kept_faithful, tree_models[3], third_models[3], made_records, again;
     /* batches the screen shows nothing of, not drawn (cull): into the pipe, into a list, in a called list; their
      * vertices; boxed batches not tested because the view was not known; NM_LIST_VIEW written */
     uint32_t hidden[3], hidden_vertices, unboxed, view_unknown, view_marks, models_hidden;
@@ -1595,9 +1595,9 @@ static __attribute__((noinline, cold)) void log_stats(void)
         port_log("Ninja native, retraces %u-%u: models of fn_80287C14 %u native, %u the faithful way, %u not walkable then; "
                  "records made %u", stats.since, port_frame, stats.tree_models[0], stats.tree_models[1],
                  stats.tree_models[2], stats.made_records);
-    if (stats.third_models[0] || stats.third_models[1])
-        port_log("Ninja native, retraces %u-%u: models of fn_802890A4 %u native, %u the faithful way", stats.since, port_frame,
-                 stats.third_models[0], stats.third_models[1]);
+    if (stats.third_models[0] || stats.third_models[1] || stats.third_models[2])
+        port_log("Ninja native, retraces %u-%u: models of fn_802890A4 %u native, %u more of type 0x2A, %u the faithful way",
+                 stats.since, port_frame, stats.third_models[0], stats.third_models[2], stats.third_models[1]);
     if (stats.kept_native || stats.kept_faithful)
         port_log("Ninja native, retraces %u-%u: kept lists drawn by native models %u, of them the faithful way %u", stats.since,
                  port_frame, stats.kept_native + stats.kept_faithful, stats.kept_faithful);
@@ -1668,9 +1668,12 @@ int port_nm_tree_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t
 /* fn_802890A4, Ninja's third drawer (fn_80288FC8's object trees and single models), before its vertex chunks
  * (SOAL_NM_THIRD, on on the 3DS; it needs SOAL_NINJA_NATIVE): 1 when the model is drawn natively, its vertex chunks then
  * met and not transformed (fn_80289228's effects on Ninja's globals kept by the caller) and its strips drawn from
- * meshes. fn_80289228 transforms more vertex types than fn_802873BC's chunks: a model with any but 0x29 and 0x2C goes
- * the faithful way (its strips' slots made by port_nm_make). `type` is the vertex type the model before left
- * (lbl_80347E24). */
+ * meshes. A model whose chunks are of type 0x2A (position, normal and colour) is met and drawn as fn_80287C14's are, by
+ * its records (SOAL_NM_THIRD_RECORDS, default 1; nm_state.c port_nm_third_records). fn_80289228 transforms more vertex
+ * types: a model with any of those goes the faithful way (its strips' slots made by port_nm_make). `type` is the vertex
+ * type the model before left (lbl_80347E24). */
+int port_nm_third_records(void); /* nm_state.c */
+static int third_records = -1;
 int port_nm_third_model(const uint8_t *vlist, const uint8_t *plist, const uint8_t *matrix, const uint8_t *base,
                         const uint8_t *scale, uint32_t type)
 {
@@ -1687,6 +1690,17 @@ int port_nm_third_model(const uint8_t *vlist, const uint8_t *plist, const uint8_
     for (v = vlist; v;) {
         uint32_t w = be32(v), t = w & 0xFF;
         if (t == 0xFF) break;
+        if (t == 0x2A && v == vlist) { /* (chunks of another type after it: convert leaves the model to Ninja) */
+            int native;
+            if (third_records < 0) third_records = port_setting_number("SOAL_NM_THIRD_RECORDS", 1) != 0;
+            if (!third_records) {
+                stats.third_models[1]++;
+                return 0;
+            }
+            native = model_begin(vlist, plist, matrix, base, NULL, type, 1, port_nm_third_records());
+            stats.third_models[native ? 2 : 1]++;
+            return native;
+        }
         if (t != 0x29 && t != 0x2C) {
             stats.third_models[1]++;
             return 0;

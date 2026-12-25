@@ -175,6 +175,7 @@ int port_sys_reader(void (*run)(void)); /* `run` once, on a thread that reads be
 typedef struct PortPad {
     uint16_t buttons;                    /* the bits of PADStatus.button */
     int8_t stick_x, stick_y, c_x, c_y;   /* about -100..100, up and right positive */
+    int8_t look_x, look_y;               /* the C stick by degrees where c_x and c_y are all or nothing, else 0 */
     uint8_t trigger_left, trigger_right; /* 0..255 */
 } PortPad;
 int port_live_open(void);                /* 1 when the run is live (opens the window at the first call) */

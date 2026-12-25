@@ -1,5 +1,8 @@
 #include "game/camera/camera_control.h"
 #include "game/controller.h"
+#ifdef PORT_GUEST
+#include "port_first_person.h"
+#endif
 
 /* Pass 1: all 40 suffix bodies are preserved from the reviewed candidate.
  * Only the private load state is defined here; shared camera/math and
@@ -58,6 +61,9 @@ void cameraInit(UnkTask *task, CameraState *camera) {
     colliderUpdateWorldShapes(camera->collider);
     camera->actorTask = 0;
     if ((s16) lbl_80346C3C == 1) {
+#ifdef PORT_GUEST
+        portFirstPersonCameraKept(camera);
+#endif
         mode = camera->mode;
         if (mode == 7) {
             camera->targetMotion = 0;

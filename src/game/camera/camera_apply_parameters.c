@@ -2,6 +2,9 @@
 #include "game/camera/camera_follow.h"
 #include "game/camera/camera_modes.h"
 #include "game/camera/camera_grid_navigation.h"
+#ifdef PORT_GUEST
+#include "port_first_person.h"
+#endif
 
 /* Code and callback-table contents match. MWCC gives .data alignment 8,
  * while this split begins at 802E0044 with alignment 4; retain the assembly
@@ -25,6 +28,9 @@ CameraInitializer cameraModeInitializers[16] = {
 /* ORIGINAL_BUG: cameraApplyParameters - a null player skips the angle output, then the unwritten local playerAngles.y (original SP+0C) is stored as yaw. */
 void cameraApplyParameters(CameraState *camera, CameraParameters *parameters) {
     vecAngles3 playerAngles;
+#ifdef PORT_GUEST
+    s32 savedKept = portFirstPersonLeave(camera);
+#endif
 
     camera->movement = 0;
     camera->position.x = lbl_80311970.position.x;
@@ -44,6 +50,9 @@ void cameraApplyParameters(CameraState *camera, CameraParameters *parameters) {
         cameraRestoreSavedState(camera);
         camera->flags |= parameters->flags & 1;
     } else {
+#ifdef PORT_GUEST
+        if (!savedKept)
+#endif
         cameraSaveState(camera);
         camera->mode = (s16) (s8) (u8) parameters->mode;
         camera->desired.x = lbl_80311970.position.x;

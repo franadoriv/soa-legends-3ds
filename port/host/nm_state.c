@@ -1864,15 +1864,16 @@ static void walk_tree_material(int kind, int mode, int alpha)
     fn_8029AE38(alpha);
 }
 
-/* fn_802A52C4(p, data, cnt, 0, kind): from the mesh, else Ninja's strips after the records they read are made */
-static void walk_tree_strips(const uint8_t *p, void *data, int cnt, int kind)
+/* fn_802A52C4(p, data, cnt, side, kind): from the mesh, else Ninja's strips after the records they read are made. 1 from
+ * the mesh. */
+static int walk_record_strips(const uint8_t *p, void *data, int cnt, int kind, unsigned side)
 {
-    uint32_t hdr = (uint32_t)cnt, skip = (hdr >> 14) & 3, pass = be32(lbl_80347E20) % 5, front, back, drawn;
+    uint32_t hdr = (uint32_t)cnt, skip = (hdr >> 14) & 3, pass = 5 * side + be32(lbl_80347E20) % 5, front, back, drawn;
     int flip;
 
     hdr &= 0x3FFF;
     if (port_ninja_strips() && port_nm_active()) {
-        front = be32(lbl_803008C0 + 4 * pass); /* [side 0][pass] */
+        front = be32(lbl_803008C0 + 4 * pass); /* [side][pass] */
         back = be32(lbl_80300898 + 4 * pass);
         flip = front != back;
         if (!flip || ((front ^ back) == 3 && front != 0 && back != 0)) {
@@ -1892,14 +1893,13 @@ static void walk_tree_strips(const uint8_t *p, void *data, int cnt, int kind)
                 drawn = port_nm_strip_result();
                 if ((drawn >> 31) && flip) walk_cull(back);
                 put_be32(lbl_80347EF0, be32(lbl_80347EF0) + (drawn & 0x7FFFFFFF));
-                walk.tree_strips++;
-                return;
+                return 1;
             }
         }
     }
     port_nm_make_tree(p, hdr, 3 + skip);
-    fn_802A52C4((int16_t *)p, data, cnt, 0, (float)kind);
-    walk.tree_strips_ninja++;
+    fn_802A52C4((int16_t *)p, data, cnt, (int32_t)side, (float)kind);
+    return 0;
 }
 
 /* fn_80287C14's fn_80287F00(p, n, data) for a model drawn natively (port_nm_tree_model): 1 when walked here, 0 for the
@@ -1948,7 +1948,8 @@ int port_nm_walk_tree(int16_t *list, int32_t n, void *data)
             }
             put_be32(lbl_80347FB4, 1); /* fn_802A8F40(1) */
             walk_tree_material((int)kind, fl & 1 ? 0 : fl & 2 ? 2 : 1, alpha);
-            walk_tree_strips(p, data, cnt, (int)kind);
+            if (walk_record_strips(p, data, cnt, (int)kind, 0)) walk.tree_strips++;
+            else walk.tree_strips_ninja++;
             p += 2 * (size - 1);
         }
     }
@@ -1961,8 +1962,9 @@ int port_nm_walk_tree(int16_t *list, int32_t n, void *data)
  * kept from the GX library (SOAL_NM_PICA) or applied, and its strips drawn as the walk's. fn_802A1B54's lights are
  * Ninja's call, made only when its inputs, the two light objects or the transform unit's lights may differ from the last
  * call's (third_lights: fn_802A1B54 writes the light objects from its inputs, fn_802A210C their place, counted).
- * Other strip chunks (untextured, mode 1) are Ninja's calls. Lists of another type than 0x29 or
- * with kept lists (chunks 4, 5) go the faithful way whole. */
+ * Other strip chunks (untextured, mode 1) are Ninja's calls. Lists of models of type 0x2A (position, normal and colour:
+ * rooms whose light is in their vertices) are port_nm_walk_third_records'. Lists of another type or with kept lists
+ * (chunks 4, 5) go the faithful way whole. */
 extern unsigned int port_gx_light_loads;
 extern void fn_8029DA24(int16_t kind, int32_t type, int32_t mode);
 extern void fn_8029A4EC(int32_t alpha), fn_8029A41C(int32_t alpha);
@@ -1973,6 +1975,7 @@ static struct {
     int valid;
     uint32_t key[THIRD_LIGHT_KEY], light_writes, loads, epoch;
     uint32_t lists, faithful, materials, ninja, lights, lights_kept, textures_replaced, since;
+    uint32_t record_lists, record_strips, record_ninja; /* of type 0x2A: lists, strip chunks from meshes, by Ninja */
 } third;
 
 static __attribute__((noinline, cold)) void third_log(void)
@@ -1982,6 +1985,10 @@ static __attribute__((noinline, cold)) void third_log(void)
                  " strip materials %u as writes, %u by Ninja; lights loaded %u, kept %u; textures replaced before use %u",
                  third.since, port_frame, third.lists, third.faithful, third.materials, third.ninja, third.lights,
                  third.lights_kept, third.textures_replaced);
+    if (third.record_lists)
+        port_log("Ninja walk, fn_80289390's lists of type 0x2A, retraces %u-%u: %u walked; strip chunks %u from meshes, %u by"
+                 " Ninja", third.since, port_frame, third.record_lists, third.record_strips, third.record_ninja);
+    third.record_lists = third.record_strips = third.record_ninja = 0;
     third.lists = third.faithful = third.materials = third.ninja = third.lights = third.lights_kept = 0;
     third.textures_replaced = 0;
     third.since = port_frame;
@@ -2117,22 +2124,146 @@ static int third_material(int alpha, unsigned dif_alpha)
     return 1;
 }
 
+static int third_walk_on = -1;
+static int third_walking(void)
+{
+    if (third_walk_on < 0) {
+        third_walk_on = port_nm_walking() && port_setting_number("SOAL_NM_THIRD_WALK", 1) != 0;
+        third.since = port_frame;
+        if (third_walk_on) port_log("Ninja's third drawer's poly lists walked in host code (SOAL_NM_THIRD_WALK)");
+    }
+    return third_walk_on;
+}
+
+/* port_nm_third_model's question for a model of type 0x2A: its list walked here if its entry is native (convert took it:
+ * textured strips of its own records only, no kept lists), not under the environment map's materials of fn_8029CFF0. */
+int port_nm_third_records(void)
+{
+    return third_walking() && !fn_8029CFF0() && (port_gx_registers_ready_now() || port_gx_recording_now());
+}
+
+/* fn_80289390's strip chunk's material of type 0x2A: the registers' writes are fn_80287F00's (port_nj_tree_material_writes),
+ * so made once for each mode, alpha flag, render mode's flag and alpha compare settings and kept as chunk_material's are.
+ * They leave the channel's colours as they were: the state gets the material's before first (as material_take, `whole`
+ * 0). */
+static struct {
+    PortGxWrite w[24];
+    unsigned n;
+    uint32_t epoch;
+    NmFields f;
+} record_materials[8];
+
+static void third_record_material(int kind, int mode, int alpha)
+{
+    unsigned at = (unsigned)(mode == 2) | (unsigned)(alpha != 0) << 1 | (unsigned)(be16(lbl_803457A8 + 0x2A) == 1) << 2;
+
+    nat_owner(1);
+    if (!chunk_memo() || !nat_ready()) {
+        walk_tree_material(kind, mode, alpha);
+        return;
+    }
+    walk.materials++;
+    if (nat.material_stale && nat.fields != &record_materials[at].f) nat_material_state();
+    if (!record_materials[at].n || record_materials[at].epoch != port_nj_alpha_epoch) {
+        PortGxWrite w[32];
+        unsigned count = port_nj_tree_material_writes(w, mode, alpha);
+        if (!count || count > 24) {
+            walk.materials--;
+            walk_tree_material(kind, mode, alpha);
+            return;
+        }
+        if (nat.material == record_materials[at].w) { /* the slot's writes are kept: out of it first */
+            memcpy(nat.material_buf, record_materials[at].w, nat.material_n * sizeof *nat.material_buf);
+            nat.material = nat.material_buf;
+        }
+        if (nat.fields == &record_materials[at].f) { /* the same for its values */
+            if (nat.material_stale) nat_material_state();
+            nat.fields = NULL;
+        }
+        memcpy(record_materials[at].w, w, count * sizeof *w);
+        record_materials[at].n = count;
+        record_materials[at].epoch = port_nj_alpha_epoch;
+        fields_of(&record_materials[at].f, record_materials[at].w, count);
+        chunk_counts[3]++;
+    } else {
+        chunk_counts[2]++;
+    }
+    nat.material = record_materials[at].w;
+    nat.material_n = record_materials[at].n;
+    nat.fields = &record_materials[at].f;
+    nat.material_stale = 1;
+    port_gx_native_pending |= NAT_MATERIAL;
+    nat.material_native = 1;
+}
+
+/* fn_80289390(p, n, data) for a model of type 0x2A drawn natively: 1 when walked here, 0 for the faithful way (after the
+ * records its strips read are made). */
+static int third_records_walk(const uint8_t *p, void *data)
+{
+    uint8_t dif[4] = {0xFF, 0xFF, 0xFF, 0xFF}, spc[4] = {0, 0, 0, 0}, unused[4] = {0, 0, 0, 0};
+    int kept = 0, kept_c = 0, kept_v = 0; /* the texture chunk met last, not made yet (texture_droppable) */
+
+    if (!port_nm_third_records()) {
+        tree_list_make(p);
+        third.faithful++;
+        return 0;
+    }
+    third.record_lists++;
+    for (;;) {
+        int c = (int16_t)be16(p);
+        unsigned kind = (unsigned)c & 0xFF;
+        p += 2;
+        if (c == 0xFF) {
+            if (kept) walk_texture(kept_c, kept_v);
+            return 1;
+        }
+        if (kind < 8) {
+            if (kind == 1) walk_blend((uint32_t)c);
+        } else if (kind < 0x10) {
+            if (kept) { /* replaced before anything used it */
+                if (texture_droppable(kept_v)) third.textures_replaced++;
+                else walk_texture(kept_c, kept_v);
+            }
+            kept = 1, kept_c = c, kept_v = (int16_t)be16(p);
+            p += 2;
+            if (be16(p) & 0x18) p += 16;
+        } else if (kind < 0x40) {
+            int length = (int16_t)be16(p);
+            p += 2;
+            walk_colours(c, p, dif, unused, spc);
+            p += 2 * length;
+        } else {
+            unsigned size = be16(p);
+            int cnt = (int16_t)be16(p + 2), fl = tree_flags(c) & 0x2A, alpha = (fl & 8) != 0;
+            uint32_t pass = be32(lbl_80347E20);
+            p += 4;
+            put_be32(lbl_80347EA0, (uint32_t)(fl & 0x20));
+            if (alpha ? pass != 1 : pass != 2 && pass != 3 && pass != 4) {
+                if (kept) {
+                    walk_texture(kept_c, kept_v);
+                    kept = 0;
+                }
+                put_be32(lbl_80347FB4, 1); /* fn_802A8F40(1) */
+                third_record_material((int)kind, fl & 2 ? 2 : 1, alpha);
+                if (walk_record_strips(p, data, cnt, (int)kind, 1)) third.record_strips++;
+                else third.record_ninja++;
+            }
+            p += 2 * (size - 1);
+        }
+    }
+}
+
 int port_nm_walk_third(int16_t *list, int32_t n, void *data)
 {
-    static int on = -1;
     uint8_t dif[4] = {0xFF, 0xFF, 0xFF, 0xFF}, spc[4] = {0, 0, 0, 0}, unused[4] = {0, 0, 0, 0};
     int kept = 0, kept_c = 0, kept_v = 0; /* the texture chunk met last, not made yet (texture_droppable) */
     const uint8_t *p = (const uint8_t *)list;
     unsigned type = (unsigned)n & 0xFF;
 
-    if (on < 0) {
-        on = port_nm_walking() && port_setting_number("SOAL_NM_THIRD_WALK", 1) != 0;
-        third.since = port_frame;
-        if (on) port_log("Ninja's third drawer's poly lists walked in host code (SOAL_NM_THIRD_WALK)");
-    }
-    if (!on || !port_nm_active()) return 0;
+    if (!third_walking() || !port_nm_active()) return 0;
     if (port_frame - third.since >= 600) third_log();
     if (port_frame - walk.since >= 600) walk_log();
+    if (type == 0x2A) return third_records_walk(p, data);
     if (type != 0x29 || (!port_gx_registers_ready_now() && !port_gx_recording_now())) {
         third.faithful++;
         return 0;

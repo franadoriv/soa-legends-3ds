@@ -205,6 +205,19 @@ At the splash screens, the title and in the attract demo the bottom screen has n
 backlight off, until a new game begins or a save is loaded, and goes dark again when the title comes back. The HOME
 Menu, sleep and the program's end light it again. `SOAL_BOTTOM_EARLY=1` lights it from the start.
 
+### First person
+
+On foot, Y looks through the party's eyes. In the original it holds the party still, for looking around and for the
+Moonfish; here the party walks too: the Circle Pad walks and steps sideways, the C stick looks (up and down to nearly
+straight; slower the less it is pushed), and L and R turn as they turn the camera in third person. A talks, opens and
+climbs what is looked at, and the status menu opens. The options' **Camera: Reverse** turns up and down round, as it did.
+Conversations, ladders and scenes with a camera of their own are shown from outside as always; the view comes back by
+itself when the party is free, also after a battle or in the next place, until Y is pressed again. While a Moonfish is
+aimed at the party stands still, as before. Where the game allows no first person there is none.
+
+The menu's **First person (Y)** chooses between *walking* and *original*, kept in `sdmc:/3ds/soal/choices.txt`;
+`SOAL_FIRST_PERSON=0` (default 1) starts with the original. `port/guest/game/first_person.c` is the way it works.
+
 ### The cheats
 
 The last item of the menu, **Cheats**, opens a page of its own; B goes back to the first one. None is on until it is chosen,
