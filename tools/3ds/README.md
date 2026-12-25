@@ -125,15 +125,22 @@ are the copies of the frame that scene changes draw across the console's width (
 picture of the console's width whose first and last columns are plain (one colour, or colours that change only down the
 screen, for 16 of the console's pixels inward; the emblem of the new game's opening) gets bands of those columns out to
 the screen's edges; one that goes on a little past the console's width (the spyglass's mask) is drawn whole, its bands
-starting from its own edges. A rectangle of the console's width whose picture repeats both ways and shows one whole
-repeat across it at least (a pattern that scrolls over the screen: Bleigock's bile in battle) is stretched across at
-its scale, showing more of the pattern. Other flat draws are cut at the 4:3 edges, as on the console (menus park panels
-and icons just outside it). `SOAL_SPAN_EXTEND=0` (default 1) leaves layers, copies and plain pictures at 4:3 too, for
-comparisons; `SOAL_SPAN_MORE=0` (default 1) only the repeated patterns and the draws a little wider than the console's.
+starting from its own edges. A rectangle of the console's width whose picture repeats both ways and shows more than one
+repeat across it (a pattern that scrolls over the screen: Bleigock's bile in battle) is stretched across at its scale,
+showing more of the pattern. Any other picture shown whole across the console's width is an effect laid over the screen
+(the sepia of a memory, fog, fire, rays of light) or a picture that fills it, and is drawn wider, out to the screen's
+edges; one that only adds light and does nothing at its edges (a fighter's outline) stays as it is, shown past the 4:3
+too. `port/host/gfx_span.c` has these rules. Other flat draws are cut at the 4:3 edges, as on the console (menus park
+panels and icons just outside it). `SOAL_SPAN_EXTEND=0` (default 1) leaves layers, copies and plain pictures at 4:3 too,
+for comparisons; `SOAL_SPAN_FILL=0` (default 1) only the effects and pictures drawn wider; `SOAL_SPAN_MORE=0` (default 1)
+only the repeated patterns and the draws a little wider than the console's.
 The log names the first pictures these two rules take.
 `SOAL_SPAN_CENSUS=1` (a measuring aid) logs each texture larger than 16x16 that a flat draw of the console's width
 reads, once, with its size, format, blend and the draw's extent, and every 600 retraces how many such draws there
 were; on the PC `SOAL_SPAN_DUMP=FOLDER` writes those textures' colours and alpha there as PNG files.
+On the PC `SOAL_WIDE_VIEW=1` shows the wider picture squeezed into 640 pixels, and `SOAL_SPAN_CUT=1` with it logs what is
+still cut at the 4:3 edges. `SOAL_BATTLE=ENEMY@RETRACE` starts a battle against one enemy and `SOAL_BATTLE_ORDERS` gives
+the party's moves, so that each move of each fighter can be looked at (`port/host/debug.c`).
 
 L, R and START together open the **Captain's Quarters**, the port's menu (`port/3ds/menu_3ds.c`), a panel over the top
 screen's last picture darkened, in the language of the game's text: the game waits while it is open (its retraces

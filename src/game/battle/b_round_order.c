@@ -3,6 +3,9 @@
 #include "game/battle/battle_action_helpers.h"
 #include "game/battle/b_battle_calculations.h"
 #include "game/system/game_state.h"
+#ifdef PORT_GUEST
+#include "port_battle_test.h"
+#endif
 
 /* The service header has an incompatible shared-plan declaration. */
 extern s32 bGetActionTurnPriorityClass(s32);
@@ -53,6 +56,21 @@ void bPrepareRoundTurnOrder(void)
         return;
     }
     lbl_8034732C = (s8)lbl_8030B4D4.unk2D4[0];
+#ifdef PORT_GUEST
+    for (rowIndex = 0; rowIndex <= 3; rowIndex++) { /* the tests' orders (port_battle_test.h) */
+        if (!battleIsSlotActive((s8)rowIndex) || !port_battle_order(rowIndex)) continue;
+        command = &plan_rows()[rowIndex];
+        if (port_battle_order_part(PORT_ORDER_TARGET) == rowIndex) {
+            command->commandKind = port_battle_order_part(PORT_ORDER_KIND);
+            command->actionId = port_battle_order_part(PORT_ORDER_ACTION);
+            command->targetSlot = 4;
+        } else {
+            command->commandKind = 4;
+            command->actionId = -1;
+            command->targetSlot = rowIndex;
+        }
+    }
+#endif
     if (plan_rows()[0].commandKind == 8) {
         lbl_80347344 = 2;
     }

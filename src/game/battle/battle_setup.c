@@ -2,6 +2,10 @@
 #include "game/system/game_state.h"
 #ifdef PORT_GUEST
 #include "port_cheats.h"
+#include "port_battle_test.h"
+#define BATTLE_TEST || port_battle_enemy() >= 0 /* its enemy is in no formation */
+#else
+#define BATTLE_TEST
 #endif
 
 typedef battleActorStats Actor;
@@ -297,6 +301,12 @@ void battleSetupEncounter(void)
     }
     lbl_80347388[0] = -1; lbl_80347388[1] = -1;
     lbl_80347388[2] = -1; lbl_80347388[3] = -1;
+#ifdef PORT_GUEST
+    if (port_battle_enemy() >= 0) { /* a test's battle (port_battle_test.h) */
+        for (slotOrEncounterId = 4; slotOrEncounterId <= 11; slotOrEncounterId++) lbl_80347384->slots[slotOrEncounterId].actorId = -1;
+        lbl_80347384->slots[4].actorId = port_battle_enemy();
+    }
+#endif
     for (slotOrEncounterId = 4; slotOrEncounterId <= 11; slotOrEncounterId++) {
         actorId = lbl_80347384->slots[slotOrEncounterId].actorId;
         if (actorId == -1) { lbl_80309DCC[slotOrEncounterId] = actorId; lbl_80309DE4[slotOrEncounterId] = 0; }
@@ -307,7 +317,7 @@ void battleSetupEncounter(void)
                 if (templateId == lbl_80347388[cacheIndex]) break;
                 if (lbl_80347388[cacheIndex] == -1) {
                     lbl_80347388[cacheIndex] = templateId;
-                    if (lbl_803097F0[1] == -1) {
+                    if (lbl_803097F0[1] == -1 BATTLE_TEST) {
                         if (templateId >= 128) {
                             templateId -= 128; sprintf(filename, "../battle/ebinit%03d.dat", templateId);
                             if (dvdFileExists(filename) == 0) sprintf(filename, "../battle/ecinit000.dat", templateId);

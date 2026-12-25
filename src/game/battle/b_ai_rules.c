@@ -1,4 +1,27 @@
 #include "game/battle/b_ai_rules.h"
+#ifdef PORT_GUEST
+#include "port_battle_test.h"
+
+/* The tests' battles (port_battle_test.h): the rule that gives the enemy's `turn`-th move, round and round. */
+static bAiRule *bAiTestedRule(bAiEnemyDefinitionView *definition, s32 slot, s32 turn)
+{
+    s32 count = 0, i, pass, move = turn;
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < 64 && (u16)definition->actionRules[i].ruleKind <= 1; i++) {
+            if (definition->actionRules[i].ruleKind != 1) continue;
+            if (definition->actionRules[i].operand == 551 || definition->actionRules[i].operand == 552) continue; /* guards, flees */
+            if (pass && turn-- == 0) {
+                port_battle_enemy_move(slot, move, count, definition->actionRules[i].operand);
+                return &definition->actionRules[i];
+            }
+            if (!pass) count++;
+        }
+        if (count == 0) return 0;
+        if (!pass) turn %= count;
+    }
+    return 0;
+}
+#endif
 
 s32 bAiEvaluateEnemyActionRules(s32 actorSlot)
 {
@@ -34,6 +57,13 @@ s32 bAiEvaluateEnemyActionRules(s32 actorSlot)
         definition = actor->definition;
         ruleIndex = 0;
         rule = definition->actionRules;
+#ifdef PORT_GUEST
+        {
+            s32 turn = port_battle_enemy_turn(actorSlot);
+            bAiRule *tested = turn < 0 ? 0 : bAiTestedRule(definition, actorSlot, turn);
+            if (tested) rule = tested, ruleIndex = (s32)(tested - definition->actionRules);
+        }
+#endif
         for (;;) {
             operand = rule->operand;
             jumpOrTargetSelector = rule->jumpOrTargetSelector;

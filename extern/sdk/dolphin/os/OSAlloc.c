@@ -173,6 +173,10 @@ void* OSAllocFromHeap(int heap, u32 size) {
     }
 
     hd->allocated = DLAddFront(hd->allocated, cell);
+#ifdef PORT_GUEST
+    /* It draws models from meshes made once: a block given again may hold a model where another one was. */
+    DCStoreRange((u8*)cell + HEADERSIZE, size);
+#endif
     return (u8*)cell + HEADERSIZE;
 }
 

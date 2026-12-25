@@ -1,4 +1,5 @@
 #include "game/effect/eff_particle_draw.h"
+#include "game/effect/eff_screen_edges.h"
 
 extern s32 effGetTextureFrameId(effParticleDrawTextureFrame *, s32, s32);
 extern void effMatrixToAnglesZYX(void *, effParticleDrawAngles *);
@@ -99,6 +100,7 @@ void effDrawParticleAndAdvanceMotion(effParticleDrawWork *work, effParticleDrawW
             }
             cullRadius = work->cullRadius;
             njProjectScreen(0, &particle->position, &screen);
+            screen.x = effScreenPlace(screen.x);
             if (screen.x < lbl_80348DE8 + cullRadius) {
                 lowerScreenBound = -cullRadius;
                 if (screen.x > lowerScreenBound && screen.y < lbl_80348DEC + cullRadius && screen.y > lowerScreenBound) {
@@ -151,6 +153,7 @@ void effDrawParticleAndAdvanceMotion(effParticleDrawWork *work, effParticleDrawW
         lbl_80347530 = 1;
         cullRadius = work->cullRadius;
         njProjectScreen(0, &work->position, &screen);
+        screen.x = effScreenPlace(screen.x);
         if (screen.x < lbl_80348DE8 + cullRadius) {
             lowerScreenBound = -cullRadius;
             if (screen.x > lowerScreenBound && screen.y < lbl_80348DEC + cullRadius && screen.y > lowerScreenBound) {

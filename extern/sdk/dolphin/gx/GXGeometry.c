@@ -244,6 +244,30 @@ void port_gx_bp_sent_set(int sent) {
   __GXData->bpSentNot = (u16)sent;
 }
 
+/* Whether the triangles of a draw may come in any order with the blending, depth test and material set last, for Ninja's
+ * strips (ninja_fast.c port_ninja_strip_groups; `kind` is port_ninja_strips.h's: 0 without a texture, 1 with one, 2 with a
+ * colour a vertex too). Ninja draws nearly everything with blending by alpha, opaque models too, so the blending alone does
+ * not tell. Any order will do for light added to the picture with no depth written; where the depth test keeps the nearest,
+ * for a model that is not blended, or whose material's alpha is full; and for the shine laid over a model, of which only
+ * what lies on that model's surface passes the test. A model seen through itself needs its own order. */
+int port_gx_any_order(u32 kind) {
+  const u32 blend = __GXData->cmode0, depth = __GXData->zmode;
+  const u32 from = blend >> 8 & 7, to = blend >> 5 & 7, test = depth >> 1 & 7;
+  const int written = (depth & 0x11) == 0x11;
+
+  if (blend & 2 && !(blend & 1)) { /* a logic operation */
+    return 0;
+  }
+  if (blend & 1 && !written && to == GX_BL_ONE && from != GX_BL_DSTCLR && from != GX_BL_INVDSTCLR &&
+      from != GX_BL_DSTALPHA && from != GX_BL_INVDSTALPHA) {
+    return 1;
+  }
+  if (!(depth & 1) || (test != GX_LESS && test != GX_LEQUAL)) {
+    return 0;
+  }
+  return kind == 0 || (written && (!(blend & 1) || (kind == 1 && (__GXData->matColor[0] & 0xFF) == 0xFF)));
+}
+
 /* A blend or cull write (PORT_GX_CMODE0, PORT_GX_GENMODE) that leaves the shadow as it is, no state dirty: the
  * caller, knowing the registers hold the shadow's values (no display list since it last applied one), need not
  * apply it. The shadow is left as port_gx_apply would leave it (a raster register written last). */
@@ -341,7 +365,10 @@ void GXBegin(GXPrimitive type, GXVtxFmt vtxfmt, u16 nverts) {
 }
 
 #ifdef PORT_GUEST
-/* GXBegin without its command: for a draw that host code then writes whole (port/host/ninja_fast.c). */
+/* GXBegin without its command: for a draw that host code then writes whole (port/host/ninja_fast.c). Without the flush
+ * primitive either, eight vertices of zeros that the console's transform unit needs after a raster register's write: it
+ * draws nothing, and the many of a set of strips drawn by runs (some 200 bytes each) overran the buffer that a frame's
+ * display lists share, which the console's own fill by 1.45 of its 1.5 MB in Ramirez's Tempest Dance. */
 void __GXBeginState(void) {
 
   GX_COUNT_BEGIN();
@@ -351,7 +378,7 @@ void __GXBeginState(void) {
   }
 
   if (*(u32 *)&__GXData->vNumNot == 0) {
-    __GXSendFlushPrim();
+    __GXData->bpSentNot = 1; /* as after it */
   }
 }
 #endif

@@ -1,4 +1,5 @@
 #include "game/effect/eff_particle_tasks.h"
+#include "game/effect/eff_screen_edges.h"
 #pragma dont_inline on
 
 extern EffectTransformDefaults lbl_802B0FD0;
@@ -1464,6 +1465,7 @@ void effSmoke2ParticleTask(EffectTask *task) {
             }
             screenRadius = effCalcScaledModelRadius(7, mldGetChunkPayload(work->model), &work->scaleX);
             njProjectScreen(0, &work->positionX, &screenPosition);
+            screenPosition.x = effScreenPlace(screenPosition.x);
             njCalcPoint(0, &work->positionX, &viewPosition);
             task->sortDepth = (f32) (lbl_80348E3C + viewPosition.z);
             if (screenPosition.x < (lbl_80348DE8 + screenRadius)) {
@@ -1967,6 +1969,15 @@ void eff_Sprite2D(EffectTask *task) {
         quad->vertices[1].x = (f32) ((1.1f * (quad->vertices[1].x - 320.0f)) + 320.0f);
         quad->vertices[2].x = (f32) ((1.1f * (quad->vertices[2].x - 320.0f)) + 320.0f);
         quad->vertices[3].x = (f32) ((1.1f * (quad->vertices[3].x - 320.0f)) + 320.0f);
+#ifdef PORT_GUEST
+        {
+            f32 rows[4];
+            s32 corner;
+            for (corner = 0; corner < 4; corner++) rows[corner] = quad->vertices[corner].y;
+            effScreenReach(&quad->vertices[0].x, &quad->vertices[1].x, &quad->vertices[2].x, &quad->vertices[3].x, rows,
+                           work->config->parameters->unk2C.u == 1U);
+        }
+#endif
         parameters5 = work->config->parameters;
         if ((u32) parameters5->unk3C.u == 1U) {
             quad->vertices[0].color.r = (u8)parameters5->unk60.u;

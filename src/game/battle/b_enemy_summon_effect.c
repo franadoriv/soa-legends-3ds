@@ -26,6 +26,9 @@ void bApplyEnemySummonEffect(s16 sourceSlot, s16 targetSlot, s32 effectMode, s8 
         if (*enemyActors == 0) {
             bActionEnemyTemplateView *enemyTemplate = battleGetEnemyTemplate((u8)enemyTemplateId);
             bActionActorView *enemyActor;
+#ifdef PORT_GUEST
+            if (enemyTemplate == 0) break; /* a battle forced by the tests has loaded only its own enemy */
+#endif
 
             lbl_80309DCC[enemySlot] = enemyTemplateId;
             enemyActor = fn_801E1C7C(0x114);

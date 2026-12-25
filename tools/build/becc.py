@@ -45,6 +45,10 @@ the parameters kind by kind, in order. An argument the definition needs and the 
 real error of the source (the console's callee would read a stale register): it is passed as zero and
 counted; tools/build/check_calls.py lists those calls.
 
+Small integers. Each of the original compiler's functions widens the 8 and 16-bit values it is given itself, and the ones
+that a call gives back: a caller that declares an s8 parameter as an s32 or a u8 may leave 255 in the register where the
+callee reads -1. clang, for ARM (and in part for x86), leaves that to the other side and trusts it. See widen_own_side.
+
 --stage ir stops after step 1 and leaves OUT.ll and OUT.sig; --stage obj starts from that OUT.ll. The
 build uses the two stages to collect every signature before any call is rewritten.
 
@@ -925,9 +929,35 @@ def rewrite(text, externs=frozenset(), replaced=frozenset(), signatures=None, re
     text = image_copies(text, externs)
     module = Module(text, externs, replaced, signatures)
     out, declared = match_declarations(module.run(), module.signatures)
+    out = widen_own_side(out)
     if report is not None:
         report.extend([module.adapted, module.missing, module.lost, declared])
     return out
+
+
+WIDENS = re.compile(r" (?:signext|zeroext)\b")
+CALL_RETURN = re.compile(r"(= (?:tail |musttail |notail )?call (?:noundef )?)(?:signext|zeroext) ")
+
+
+def widen_own_side(text):
+    """No function trusts another to have widened a small integer: the parameters of the functions defined here and the
+    values their calls give back lose the attribute that says so, and the code generator widens them where they are used.
+    The arguments of the calls and the values returned keep it: they are still widened for the other side (the port's own
+    code, compiled without this script, does trust it)."""
+    lines = text.split("\n")
+    for number, line in enumerate(lines):
+        if line.startswith("define "):
+            at = DEFINE.match(line)
+            if at:
+                end = balanced_end(line, at.end() - 1)
+                lines[number] = line[:at.end()] + WIDENS.sub("", line[at.end():end]) + line[end:]
+        elif line.startswith("declare "):
+            at = DECLARE.match(line)
+            if at:
+                lines[number] = "declare " + WIDENS.sub("", " " + at.group(1))[1:] + line[at.end(1):]
+        elif "call " in line:
+            lines[number] = CALL_RETURN.sub(r"\1", line)
+    return "\n".join(lines)
 
 
 DECLARE = re.compile(r'declare ([^@]*)(@(?:"[^"]*"|[-\w.$]+))\(')

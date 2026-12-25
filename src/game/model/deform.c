@@ -23,6 +23,13 @@ extern void njPushMatrixEx(void);
 extern void fn_80286EE8(void);
 extern void fn_8028B498(void);
 __declspec(section ".sdata2") extern const f32 deformNegativePhaseScale[2];
+#ifdef PORT_GUEST
+/* The port draws models from meshes made once: positions written here are told, as the game's other writers do. */
+extern void DCStoreRange(void *, u32);
+#define DEFORM_WRITTEN(from, records, stride) DCStoreRange((from), (u32)(records) * (u32)(stride) * 4)
+#else
+#define DEFORM_WRITTEN(from, records, stride) ((void)0)
+#endif
 
 /* [V] Mutable plane origins and axis directions, checked in the reference
  * .data and all writes in deformCalcBoundsFalloff. These are numeric parameters. */
@@ -158,6 +165,7 @@ s32 deformRestoreVertices(deformEntry *entry, s32 count)
                 if (stride > 0) {
                     dest = (f32 *)data;
                     total += remaining;
+                    DEFORM_WRITTEN(dest, remaining, stride);
                     do {
                         dest[0] = vertex->basePosition[0];
                         dest[1] = vertex->basePosition[1];
@@ -260,6 +268,7 @@ void deformApplySineWave(f32 *parameters, deformEntry *entry, s32 count, f32 pha
                     words = stride & 0xFFFF;
                 }
                 if (stride > 0) {
+                    DEFORM_WRITTEN(data, remaining, stride);
                     do {
                         amount = amplitude * njSin((s32)(182.04445f * (frequency * (vertex->phaseDistance + phase))));
                         ((f32 *)data)[0] = vertex->displacementVector[0] * amount + vertex->basePosition[0];

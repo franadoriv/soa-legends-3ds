@@ -208,8 +208,10 @@ typedef struct GfxSpan {
      * them), rows y_top to y_bottom; each square coordinate's s at the middle of the console's first and last
      * columns, and its t at the middle of the first and last rows of the console's picture the draw covers. */
     int rect;
+    float x_low, x_high; /* its own first and last columns, wherever they are */
     float y_top, y_bottom;
     float s_left[8], s_right[8], t_top[8], t_bottom[8];
+    float row_first, row_last; /* the rows t_top and t_bottom are at */
     /* The rectangle goes on past the console's width on a side, but not past the wider picture's edges (the spyglass's
      * mask, from -32 to 672): s_left and s_right are then at its own first and last columns on that side, where
      * edge_draw's bands start, and its pictures are tested for plain edges there. x_left and x_right: the columns s_left
@@ -220,9 +222,32 @@ typedef struct GfxSpan {
      * or rect. */
     int mesh;
     /* Not across the console's width (kind 0), but over one of its edges, and it only adds light to what is there: a flash,
-     * whose light goes on in the wider picture. What the menus park at the edges is not such. */
+     * whose light goes on in the wider picture. What the menus park at the edges is not such. Nor across, but from the
+     * console's picture out to the wider one's edge (the effects' screen sprites: eff_screen_edges.h). Drawn whole. */
     int glow;
+    /* gfx_span_rule, GFX_SPAN_FILL: the draw goes to 320 + fill_scale * (x - 320) + fill_move across (the console's
+     * pixels), and to 240 + fill_rows * (y - 240) down. */
+    float fill_scale, fill_move, fill_rows;
 } GfxSpan;
+
+/* gfx_span.c: what a draw of kind 1 with a picture on it becomes in the wider picture. */
+enum {
+    GFX_SPAN_AS_IT_IS, /* the console's 4:3, or what the caller does with copies of the frame and patterns */
+    GFX_SPAN_BANDS,    /* as it is, with bands of its edge columns beyond it */
+    GFX_SPAN_FILL,     /* wider: out to the picture's edges */
+    GFX_SPAN_WHOLE     /* as it is, past the console's width too */
+};
+#define GFX_SPAN_FLAT 16 /* a texture of at most so many texels a side is a colour or a gradient, not a picture */
+int gfx_span_rule(GfxSpan *span);
+int gfx_span_copy_at(uint32_t address); /* a copy of the frame may be there (gfx_pica.c; gfx_draw.c on the PC) */
+/* The console's pixels from the middle column to the picture's edge (320: no wider than the console's). */
+extern float gfx_pica_span_reach;
+/* SOAL_SPAN_MORE (default 1; 0 for comparisons): patterns shown whole across the console's width stretched at their
+ * scale, and draws a little wider than the console's drawn whole (GfxSpan.beyond). */
+int gfx_pica_span_more(void);
+#ifndef __3DS__
+extern int gfx_wide_clip; /* SOAL_WIDE_VIEW (gfx_draw.c): this draw keeps the console's 4:3, columns 64 to 576 there */
+#endif
 
 #ifdef __3DS__
 /* A triangle strip already transformed and lit on the CPU, in original vertex order. */
@@ -237,12 +262,8 @@ extern int (*gfx_pica_draw)(unsigned primitive, unsigned count, const GfxLayout 
  * then draws the draw itself, within the console's columns (gfx_gl_span_edges(0)), and after it bands of its edge
  * columns beyond them, out to the picture's edges (gfx_gl_span_edges(1), then 0 again). */
 extern int gfx_pica_spans;
-extern float gfx_pica_span_reach;
 int gfx_gl_span(const GfxSpan *span);
 void gfx_gl_span_edges(int on);
-/* SOAL_SPAN_MORE (default 1; 0 for comparisons): patterns shown whole across the console's width stretched at their
- * scale, and draws a little wider than the console's drawn whole (GfxSpan.beyond). */
-int gfx_pica_span_more(void);
 #endif
 
 /* 2D in a frame whose depth is reversed (gfx_pica.c reverse_z), which keeps the console's precision far away and loses it

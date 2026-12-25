@@ -1,4 +1,5 @@
 #include "game/effect/eff_shield_beam_trail.h"
+#include "game/effect/eff_screen_edges.h"
 void *memcpy(void *, const void *, u32);
 f32 __fmadds(f32, f32, f32);
 f32 __fmsubs(f32, f32, f32);
@@ -1287,7 +1288,7 @@ loop_70:
         } else {
             widthScale = lbl_80348E70;
         }
-        if ((!(points[0].x < screenWidth) || !(points[0].x > lbl_80348E88) || !(points[0].y < lbl_80348E90) || !(points[0].y > lbl_80348E88)) && (!(points[1].x < lbl_80348E8C) || !(points[1].x > lbl_80348E88) || !(points[1].y < lbl_80348E90) || !(points[1].y > lbl_80348E88))) {
+        if ((!(effScreenPlace(points[0].x) < screenWidth) || !(effScreenPlace(points[0].x) > lbl_80348E88) || !(points[0].y < lbl_80348E90) || !(points[0].y > lbl_80348E88)) && (!(effScreenPlace(points[1].x) < lbl_80348E8C) || !(effScreenPlace(points[1].x) > lbl_80348E88) || !(points[1].y < lbl_80348E90) || !(points[1].y > lbl_80348E88))) {
             culled = 1;
         }
         screenDeltaYSquared = (f32) pow((f64) (points[1].y - points[0].y), 2.0);

@@ -1,4 +1,5 @@
 #include "game/effect/eff_model.h"
+#include "game/effect/eff_screen_edges.h"
 #include "game/memory.h"
 
 /* [V] Two private state words at 80346D10, observed in 800BC960/800BD9E4.
@@ -1684,6 +1685,16 @@ void effUpdateModel3Animation(EffectWork *work, EffectWork *parentWork, EffectMo
     njPopMatrixEx();
 }
 
+#ifdef PORT_GUEST
+/* The columns of light around the figures shown in scene 28 (objects 16003, 16013 and 16022) grow around the camera
+ * until they reach 64 pixels past the console's picture on each side: across a wider one their edges stood upright near its
+ * sides. How much wider they are drawn there. */
+static f32 effColumnWidth(const EffectWork *work) {
+    if (lbl_80311AC0.unk4 != 28 || (work->unk17A != 0x3E83 && work->unk17A != 0x3E8D && work->unk17A != 0x3E96)) return 1.0f;
+    return port_hud_shift(100) > 64 ? 1.0f + (f32)(port_hud_shift(100) - 64) * 0.004f : 1.0f;
+}
+#endif
+
 /* NON_MATCHING: effModel3ChildTask - pass 1: typed draw state, explicit FE case and defined alpha conversions change code generation. */
 void effModel3ChildTask(EffectTask *task) {
     EffectVec viewPosition;
@@ -2071,11 +2082,18 @@ block_109:
                     njClipZ(lbl_80347560, -61000.0f);
                 }
                 modelTextureFrames = controller->textureFrames;
+#ifdef PORT_GUEST
+                scaleFactorX = work->scale.x, scaleFactorY = work->scale.z;
+                work->scale.x *= effColumnWidth(work), work->scale.z *= effColumnWidth(work);
+#endif
                 if (modelTextureFrames != 0) {
                     effDrawModelAndAdvanceMotion(work, effGetTextureFrameId(modelTextureFrames, controller->textureIndex, controller->textureFrameCount), textureFlags);
                 } else {
                     effDrawModelAndAdvanceMotion(work, 0, textureFlags);
                 }
+#ifdef PORT_GUEST
+                work->scale.x = scaleFactorX, work->scale.z = scaleFactorY;
+#endif
                 fn_80296EEC(1, 3, 1);
                 parameters5 = work->resource->parameters;
                 if ((s32) parameters5->count > 4) {
@@ -2889,6 +2907,7 @@ void effSmoke3ParticleTask(EffectTask *task) {
                 }
                 if (((u32) (-isBattleArea | isBattleArea) >> 0x1FU) == 0) {
                     njProjectScreen(0, &work->position.x, &screenPosition);
+                    screenPosition.x = effScreenPlace(screenPosition.x);
                     clipRadius = particle->clipRadius;
                     if (!(screenPosition.x > (lbl_80348F90 + clipRadius))) {
                         negativeClipRadius = -clipRadius;

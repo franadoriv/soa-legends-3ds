@@ -152,7 +152,7 @@ typedef struct NmEntry {
     unsigned external_count;
     uint32_t changes, used;
     uint32_t bytes;          /* its memory but the batches' and its own */
-    uint32_t walk_note;      /* nm_state.c's answer about its poly list (port_nm_walk_note), 0 none yet */
+    uint32_t walk_notes[2];  /* nm_state.c's two walks' answers about its poly list (port_nm_walk_note), 0 none yet */
     uint8_t whole_scan;      /* port_nm_model_hidden: 1 its poly list keeps no list for later (chunks 4 and 5), 2 it does */
 } NmEntry;
 
@@ -1837,10 +1837,11 @@ int port_nm_active(void)
 
 /* A word nm_state.c keeps about list `list` while the current model's (or kept list's) entry holds it: the lists are
  * those the entry was converted from (entry_for), so what follows from their bytes alone stays true. NULL when no
- * entry holds the list. */
-uint32_t *port_nm_walk_note(const uint8_t *list)
+ * entry holds the list. One word for each walk (0 port_nm_walk's, 1 port_nm_walk_third's): a model that both drawers
+ * draw (Fina in her Lunar Light: herself and her shadow) keeps lists the one walks and the other leaves to Ninja. */
+uint32_t *port_nm_walk_note(const uint8_t *list, int third_drawer)
 {
-    return current && current->plist == list ? &current->walk_note : NULL;
+    return current && current->plist == list ? &current->walk_notes[third_drawer] : NULL;
 }
 
 /* The slots strip chunk `p` reads (`strips` strips, `skip` more shorts a vertex) made, before it is drawn

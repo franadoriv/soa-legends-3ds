@@ -71,7 +71,7 @@ GROUPS = {
     "naval": (["port/guest/naval/*.c", "port/guest/game/*.c"], ["-std=gnu99", "-Wall", "-Wno-unknown-pragmas", "-Dsprintf=port_sprintf",
                                          "-I", "include", "-I", "port/include", "-I", f"build/{VERSION}/include",
                                          *SHIM]),
-    "ninja": (["extern/ninja/src/ninja/*.c"], ["-std=gnu89", "-w", "-I", "extern/ninja/include",
+    "ninja": (["extern/ninja/src/ninja/*.c"], ["-std=gnu89", "-w", "-I", "extern/ninja/include", "-I", "port/include",
                                                *SDK_INCLUDES, *SHIM]),
     # SDK sources that run as they are: they compute on memory, or (GX) write the graphics FIFO, which
     # the port receives. They are libraries: where port/guest or port/host defines one of their

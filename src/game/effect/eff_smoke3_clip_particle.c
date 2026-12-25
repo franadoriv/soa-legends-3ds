@@ -1,4 +1,5 @@
 #include "game/effect/eff_smoke3_clip_particle.h"
+#include "game/effect/eff_screen_edges.h"
 #include "game/memory.h"
 
 extern EffectVec lbl_802B1288;
@@ -157,6 +158,7 @@ void effSmoke3ClipParticleTask(EffectTask *task)
                 cameraDepth = viewPosition.z + viewTranslation.z;
                 screenClipRadius = lbl_80348F8C * (lbl_803118AC.distance * (particle->clipRadius * (lbl_80348F70 / cameraDepth)));
                 njProjectScreen(0, &particleWork->position, screenPosition);
+                screenPosition[0] = effScreenPlace(screenPosition[0]);
                 if (screenPosition[0] < lbl_80348F90 + screenClipRadius && screenPosition[0] > -screenClipRadius &&
                     screenPosition[1] < lbl_80348F94 + screenClipRadius && screenPosition[1] > -screenClipRadius &&
                     cameraDepth >= lbl_80348F80) {

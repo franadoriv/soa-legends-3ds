@@ -433,20 +433,64 @@ static float row24(const float m[4], const float at[3])
 
 /* SOAL_WIDE_VIEW=1, a testing aid of the PC's: the 3DS's picture of 400 pixels (gfx_pica.c picture_begin) squeezed into
  * the console's 640, to see what the game draws at the sides that its own picture does not show. Models get the wider
- * view; flat draws keep their size in it, but those gfx_pica.c stretches (no picture, or a copy of the frame). */
+ * view; flat draws go where gfx_pica.c puts them (wide_place): stretched, wider, with bands at their sides, or within
+ * the console's 4:3 (columns 64 to 576 here). */
 static float wide_view = 1.0f; /* this draw's: 0.8 squeezed */
-static float wide_shift;       /* and what an anchored widget moves by (gfx.h gfx_anchor) */
+static float wide_shift;       /* and what it moves by: an anchored widget (gfx.h gfx_anchor), GFX_SPAN_FILL's */
+static float wide_rows = 1.0f; /* and its height, about the middle row (GfxSpan.fill_rows) */
+int gfx_wide_clip;             /* gfx.h */
+float gfx_pica_span_reach = 320.0f; /* gfx.h: 400 with SOAL_WIDE_VIEW */
+int gfx_pica_span_more(void) { return 1; }
 static int wide_copy = -1;      /* this draw's: the coordinate that reads a copy of the squeezed frame, -1 none */
 static float wide_scale, wide_move; /* that coordinate's s: times this, plus this */
-static uint32_t wide_copied[4]; /* where the last copies of the frame went: Ninja's shadows make two in a round */
+/* Where the last copies of the frame went (Ninja's shadows make two in a round, at four places), how many texels they cover, and some of
+ * their words: a place holds a copy until the game writes something else there. */
+#define WIDE_SAMPLES 64
+#define WIDE_COPIES 16
+static struct WideCopy {
+    uint32_t address, bytes, sample[WIDE_SAMPLES];
+    unsigned across, down;
+} wide_copied[WIDE_COPIES];
 
-void gfx_wide_copy(uint32_t address) /* gfx_tex.c, at each */
+static void wide_sample(const struct WideCopy *copy, uint32_t sample[WIDE_SAMPLES])
+{
+    const uint8_t *at = gfx_ram(copy->address, copy->bytes);
+    unsigned i;
+    for (i = 0; i < WIDE_SAMPLES; i++) sample[i] = at ? be32(at + (copy->bytes / WIDE_SAMPLES * i & ~3u)) : 0;
+}
+
+void gfx_wide_copy(uint32_t address, unsigned bytes, unsigned across, unsigned down) /* gfx_tex.c, after each */
 {
     static unsigned next;
     unsigned i;
 
-    for (i = 0; i < 4; i++) if (wide_copied[i] == (address & 0x1FFFFFFF)) return;
-    wide_copied[next++ & 3] = address & 0x1FFFFFFF;
+    for (i = 0; i < WIDE_COPIES; i++) if (wide_copied[i].address == (address & 0x1FFFFFFF)) break;
+    if (i == WIDE_COPIES) i = next++ % WIDE_COPIES;
+    wide_copied[i].address = address & 0x1FFFFFFF, wide_copied[i].bytes = bytes;
+    wide_copied[i].across = across, wide_copied[i].down = down;
+    wide_sample(&wide_copied[i], wide_copied[i].sample);
+}
+
+static int gfx_gl_copy_texels(uint32_t address, unsigned *across, unsigned *down)
+{
+    uint32_t now[WIDE_SAMPLES];
+    unsigned i;
+
+    address &= 0x1FFFFFFF;
+    for (i = 0; address && i < WIDE_COPIES; i++) {
+        if (wide_copied[i].address != address) continue;
+        wide_sample(&wide_copied[i], now);
+        if (memcmp(now, wide_copied[i].sample, sizeof now)) return 0;
+        *across = wide_copied[i].across, *down = wide_copied[i].down;
+        return 1;
+    }
+    return 0;
+}
+
+int gfx_span_copy_at(uint32_t address)
+{
+    unsigned across, down;
+    return gfx_gl_copy_texels(address, &across, &down);
 }
 #endif
 
@@ -495,6 +539,7 @@ static void transform(const Raw *raw, GfxVertex *out)
     }
 #ifndef __3DS__
     out->x = out->x * wide_view + wide_shift;
+    out->y *= wide_rows;
 #endif
 
     for (i = 0; i < 2; i++) {
@@ -1037,7 +1082,7 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
     int kind, mesh = count > 8; /* a mesh: only its extent across is found (see GfxSpan) */
     Raw raw;
 
-    if (out) out->kind = 0, out->mesh = 0, out->rect = 0, out->beyond = 0, out->glow = 0;
+    if (out) memset(out, 0, sizeof *out);
     if (!(p[6] & 1) || count < 3 || count > SPAN_MESH_MOST || primitive > 4 || layout->pos != DIRECT) return 0;
     if (layout->nrm > DIRECT || layout->col[0] > DIRECT || layout->col[1] > DIRECT) return 0;
     for (i = 0; i < 8; i++) {
@@ -1068,16 +1113,21 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
             for (k = 0; k < generators; k++) memcpy(st[i][k], v.tex[k], sizeof st[i][k]);
         }
     }
+    if (out) out->x_low = low, out->x_high = high;
     if (low > 1.0f || high < 639.0f) {
         /* blended, not subtracted, all of what is there kept (its factor one), with a picture */
         if (out && generators && (gfx.bp[0x41] & 0x8E3) == 0x21)
             out->glow = (low < -1.0f && high > 1.0f) || (high > 641.0f && low < 639.0f);
+        /* or one that goes on from the console's picture to the wider one's edge */
+        if (out && !mesh && gfx_pica_span_reach > 321.0f && gfx_pica_span_more() &&
+            ((low <= 321.0f - gfx_pica_span_reach && high > 1.0f) || (high >= 319.0f + gfx_pica_span_reach && low < 639.0f)))
+            out->glow = 1;
         return 0;
     }
     kind = 1;
-#ifdef __3DS__
-    if (low <= 320.0f - gfx_pica_span_reach + 1.0f && high >= 320.0f + gfx_pica_span_reach - 1.0f) kind = 2;
-#endif
+    if (gfx_pica_span_reach > 321.0f && low <= 320.0f - gfx_pica_span_reach + 1.0f &&
+        high >= 320.0f + gfx_pica_span_reach - 1.0f)
+        kind = 2;
     if (out && mesh) {
         out->kind = kind, out->square = 0, out->rect = 0, out->mesh = 1;
         return kind;
@@ -1089,14 +1139,13 @@ static int spans_width(unsigned primitive, const Layout *layout, unsigned count,
         float left = 0.5f, right = 639.5f; /* the columns the edges are taken at */
         out->kind = kind, out->square = 0, out->beyond = 0;
         out->y_top = ys[top], out->y_bottom = ys[bottom];
-#ifdef __3DS__
+        out->row_first = first, out->row_last = last;
         if (kind == 1 && gfx_pica_span_more() && (low < -1.0f || high > 641.0f) && low >= 319.0f - gfx_pica_span_reach &&
             high <= 321.0f + gfx_pica_span_reach) {
             out->beyond = 1;
             if (low < 0.0f) left = low + 0.5f;
             if (high > 640.0f) right = high - 0.5f;
         }
-#endif
         out->x_left = left, out->x_right = right;
         /* a rectangle: four vertices, each at one of its four corners (a quad, or a strip or fan of the four) */
         for (i = 0; count == 4 && primitive != 2 && i < count; i++) {
@@ -1156,16 +1205,7 @@ static int copy_read(float *texels)
         if (!(order >> 6 & 1)) continue;
         base = (order & 7) < 4 ? (order & 7) : 0x20 + (order & 7) - 4;
         address = (gfx.bp[0x94 + base] & 0xFFFFFF) << 5;
-#ifdef __3DS__
-        {
-            unsigned across, down;
-            if (!gfx_gl_copy_texels(address, &across, &down)) continue;
-        }
-#else
-        address &= 0x1FFFFFFF;
-        if (!address || (address != wide_copied[0] && address != wide_copied[1] && address != wide_copied[2] &&
-                         address != wide_copied[3])) continue;
-#endif
+        if (!gfx_span_copy_at(address)) continue;
         if (texels) *texels = (float)((gfx.bp[0x88 + base] & 0x3FF) + 1);
         return (int)(order >> 3 & 7);
     }
@@ -1209,7 +1249,7 @@ static int copy_points_span(unsigned count, unsigned coord, Span *out)
         if (v[2] > far) far = v[2];
     }
     if (far - near > 1.0e-3f * far) return 0;
-    if (copy_points[lo][0] > 1.0f || copy_points[hi][0] < 639.0f) return 0;
+    if (copy_points[lo][0] > 2.0f || copy_points[hi][0] < 638.0f) return 0; /* Zelos's battle draws it from 1 to 640 */
     if (copy_points[lo][0] <= 321.0f - reach && copy_points[hi][0] >= 319.0f + reach) return 0;
     if (copy_points[bottom][1] - copy_points[top][1] < 1.0f) return 0;
     ds = (copy_points[hi][3] - copy_points[lo][3]) / (copy_points[hi][0] - copy_points[lo][0]);
@@ -1405,7 +1445,6 @@ void gfx_draw(unsigned primitive, unsigned format, unsigned count, const uint8_t
 }
 
 /* gfx_draw with the layout given (`format` only names it in traces). */
-#ifdef __3DS__
 /* A flat draw whose pictures are plain at the console's edges (gfx_gl_span: a background of one colour, or of colours
  * that change only down the screen): within the console's columns as it is, and beyond them, out to the wider picture's
  * edges, a band on each side that holds the draw's first or last column (its texture coordinates' s there, the rest as
@@ -1491,12 +1530,18 @@ static void edge_draw(unsigned primitive, const GfxVertex *v, const Span *span)
         if (x < low) low = x;
         if (x > high) high = x;
     }
+#ifndef __3DS__
+    low = 320.0f + (low - 320.0f) / 0.8f, high = 320.0f + (high - 320.0f) / 0.8f; /* SOAL_WIDE_VIEW's vertices */
+#endif
     /* a band on each side, from the column where the draw ends within the console's (or its own end, when it goes on
      * past the console's width: span->beyond) out to the picture's edge, made of each triangle's values on that column
      * (so the colours follow the draw's own down the column) */
     for (side = 0; side < 2; side++) {
         float at = side ? (high < 640.0f || span->beyond ? high : 640.0f) : (low > 0.0f || span->beyond ? low : 0.0f);
         float far = side ? 320.0f + gfx_pica_span_reach + 2.0f : 320.0f - gfx_pica_span_reach - 2.0f;
+#ifndef __3DS__
+        at = 320.0f + 0.8f * (at - 320.0f), far = 320.0f + 0.8f * (far - 320.0f); /* back into the squeezed picture */
+#endif
         for (i = 0; i < 2; i++) {
             const GfxVertex *corner[3] = {&v[t[i][0]], &v[t[i][1]], &v[t[i][2]]};
             if (!edge_cut(&e, corner, at, &band[1])) continue;
@@ -1517,9 +1562,143 @@ static void edge_draw(unsigned primitive, const GfxVertex *v, const Span *span)
 /* The bands, after the draw itself, with the picture's scissor. */
 static void edge_bands(unsigned primitive, const GfxVertex *v, const Span *span)
 {
+#ifdef __3DS__
     gfx_gl_span_edges(1);
     edge_draw(primitive, v, span);
     gfx_gl_span_edges(0);
+#else
+    gfx_wide_clip = 0;
+    edge_draw(primitive, v, span);
+#endif
+}
+
+#ifndef __3DS__
+/* A measuring aid (SOAL_SPAN_CUT=1, with SOAL_WIDE_VIEW=1): the draws that the wider picture shows cut at the console's
+ * edges: the flat ones kept within the 4:3 that reach a side of it, and those of models that cover the console's
+ * picture and not the wider one. Each texture, blend and place (to 16 pixels) logged once. */
+static int span_named(Span s) { return gfx_span_rule(&s); }
+
+static int copy_outside_of(const Layout *layout, unsigned count, const uint8_t *data);
+
+static void span_cut(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data, const Span *across)
+{
+    static uint32_t seen[4096][3];
+    static unsigned seen_count;
+    static const char *const names[4] = {"kept", "bands", "wider", "whole"};
+    int flat = gfx.xf_register[0x26] & 1;
+    float low = across->x_low, high = across->x_high, at[5], st[3] = {0.0f, 0.0f, 1.0f}, top = 1.0e30f, bottom = -1.0e30f;
+    uint32_t image = gfx.bp[0x88], address = (gfx.bp[0x94] & 0xFFFFFF) << 5, palette = gfx.bp[0x98], key[3];
+    GfxTexture *t = NULL;
+    unsigned i;
+    Raw raw;
+
+    if (flat) {
+        if (!gfx_wide_clip || !(low < high) || high <= 0.0f || low >= 640.0f || (low > 1.0f && high < 639.0f)) return;
+    } else {
+        const uint8_t *references = given;
+        int good = count >= 3 && primitive <= 4 && layout->pos;
+        if (!across->kind && copy_read(NULL) >= 0 && !copy_outside_of(layout, count, data)) { /* a copy not stretched */
+            static uint32_t last;
+            if (port_frame != last) {
+                const uint8_t *q = data;
+                port_log("span cut: retrace %u, a copy of the frame in perspective, %u vertices:", port_frame, count);
+                reference_mode = given ? GIVEN : FROM_MEMORY;
+                for (i = 0; i < count && i < 12 && good; i++) {
+                    GfxVertex v;
+                    q = decode(q, layout, &raw);
+                    memset(&v, 0, sizeof v);
+                    generate(&raw, &v, gfx.xf_register[0x3F] & 15, ~0u);
+                    good = copy_point(at, &gfx.xf_memory[raw.matrix[0] * 4], raw.pos, v.tex[copy_read(NULL)]);
+                    port_log("span cut:   %.1f %.1f at %.3f, s %.4f t %.4f%s", at[0], at[1], at[2], at[3], at[4],
+                             good ? "" : " (behind the eye, or q not 1)");
+                }
+                reference_mode = FROM_MEMORY;
+                given = references;
+                good = 1;
+            }
+            last = port_frame;
+        }
+        low = 1.0e30f, high = -1.0e30f;
+        reference_mode = given ? GIVEN : FROM_MEMORY;
+        for (i = 0; i < count && good; i++) {
+            data = decode(data, layout, &raw);
+            good = copy_point(at, &gfx.xf_memory[raw.matrix[0] * 4], raw.pos, st);
+            if (at[0] < low) low = at[0];
+            if (at[0] > high) high = at[0];
+            if (at[1] < top) top = at[1];
+            if (at[1] > bottom) bottom = at[1];
+        }
+        reference_mode = FROM_MEMORY;
+        given = references;
+        if (!good || low > 1.0f || high < 639.0f || low <= -79.0f || high >= 719.0f || bottom - top < 120.0f) return;
+        if (across->kind) return; /* copy_span took it */
+    }
+    if (gfx.bp[0x28] >> 6 & 1)
+        t = gfx_texture(address, (image & 0x3FF) + 1, (image >> 10 & 0x3FF) + 1, image >> 20 & 15, palette & 0x3FF,
+                        palette >> 10 & 3);
+    key[0] = t ? t->sum : 0;
+    key[1] = (gfx.bp[0x41] & 0x8E3) << 1 | (uint32_t)flat;
+    key[2] = (uint32_t)((int)(low + 4096.0f) >> 4) << 16 | (uint32_t)((int)(high + 4096.0f) >> 4);
+    for (i = 0; i < seen_count; i++) if (!memcmp(seen[i], key, sizeof key)) return;
+    if (seen_count == 4096) return;
+    memcpy(seen[seen_count++], key, sizeof key);
+    port_log("span cut: retrace %u, %s, %s, kind %d%s%s, texture %08X %ux%u format %u sum %08X, blend %06X, x %.0f to %.0f, "
+             "%u vertices, s %.3f to %.3f, colour %06X alpha %06X", port_frame, flat ? "flat" : "model",
+             names[across->kind == 1 ? span_named(*across) : 0], across->kind, across->rect ? " rect" : "",
+             across->mesh ? " mesh" : "", t ? address : 0, (image & 0x3FF) + 1, (image >> 10 & 0x3FF) + 1,
+             image >> 20 & 15, key[0], gfx.bp[0x41] & 0xFFFFFF, low, high, count, across->s_left[0], across->s_right[0],
+             gfx.bp[0xC0] & 0xFFFFFF, gfx.bp[0xC1] & 0xFFFFFF);
+}
+
+/* SOAL_WIDE_VIEW: where the draw goes in the squeezed picture, as gfx_pica.c places it (gfx_gl_span, find_units,
+ * apply_with). Gives nonzero when it gets bands (edge_bands) after it. */
+static int wide_place(unsigned primitive, const Layout *layout, unsigned count, const uint8_t *data, Span *across)
+{
+    unsigned stages = (gfx.bp[0x00] >> 10 & 15) + 1, i;
+    int stretched = 0, coord, how = GFX_SPAN_AS_IT_IS, pictures = 0, repeats = 1;
+    float texels;
+
+    if (!spans_width(primitive, layout, count, data, across)) copy_span(primitive, layout, count, data, across);
+    wide_view = 0.8f, wide_shift = 0.0f, wide_rows = 1.0f;
+    coord = wide_copy = copy_outside_of(layout, count, data) ? -1 : copy_read(&texels);
+    for (i = 0; across->kind && i < stages; i++) {
+        uint32_t order = gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0), base, image, mode;
+        if (!(order >> 6 & 1)) continue;
+        base = (order & 7) < 4 ? (order & 7) : 0x20 + (order & 7) - 4, image = gfx.bp[0x88 + base];
+        mode = gfx.bp[0x80 + base];
+        if ((image & 0x3FF) < GFX_SPAN_FLAT && (image >> 10 & 0x3FF) < GFX_SPAN_FLAT) continue;
+        pictures++;
+        if (!(mode & 3) || !(mode >> 2 & 3)) repeats = 0;
+        if (coord < 0 && across->rect && (across->square >> (order >> 3 & 7) & 1)) wide_copy = (int)(order >> 3 & 7);
+    }
+    if (across->kind && coord >= 0) { /* a copy of the frame at its own scale */
+        stretched = across->square >> coord & 1;
+    } else if (across->kind) {
+        stretched = !pictures || (across->mesh && repeats);
+        if (!stretched) how = gfx_span_rule(across);
+        /* a pattern that shows one whole repeat at least, at its own scale (gfx_span.c leaves it to the callers) */
+        if (!stretched && how == GFX_SPAN_AS_IT_IS && repeats && wide_copy >= 0 && !across->beyond &&
+            fabsf(across->s_right[wide_copy] - across->s_left[wide_copy]) * 640.0f / 639.0f >= 0.999f)
+            stretched = 1;
+        else wide_copy = -1;
+    }
+    if (stretched) wide_view = 1.0f;
+    if (how == GFX_SPAN_FILL) {
+        wide_view = 0.8f * across->fill_scale, wide_rows = across->fill_rows;
+        wide_shift = 0.8f * across->fill_move / 320.0f;
+    }
+    if (!stretched && gfx_anchor && how != GFX_SPAN_FILL && (gfx.xf_register[0x26] & 1))
+        wide_shift = (float)gfx_anchor * 0.01f * port_nm_cull_wide / 320.0f * 0.8f;
+    gfx_wide_clip = (gfx.xf_register[0x26] & 1) && !stretched && !gfx_anchor && !across->glow && across->kind != 2 &&
+                    (how == GFX_SPAN_AS_IT_IS || (how == GFX_SPAN_BANDS && !across->beyond));
+    if (wide_copy >= 0 && coord >= 0) { /* s about the draw's middle column when stretched, then into the squeezed copy */
+        float k = stretched ? 1.25f : 1.0f, middle = across->kind ? across->s_middle[coord] : 0.0f;
+        wide_scale = 0.8f * k;
+        wide_move = 0.8f * (1.0f - k) * middle + 0.2f * 320.0f / texels;
+    } else if (wide_copy >= 0) {
+        wide_scale = 1.25f, wide_move = -0.25f * across->s_middle[wide_copy];
+    }
+    return how == GFX_SPAN_BANDS;
 }
 #endif
 
@@ -1608,7 +1787,6 @@ static void sides_draw(unsigned primitive, const Layout *layout, const uint8_t *
 
 static float anchor_left, anchor_right; /* the "anchor" trace's */
 
-#ifdef __3DS__
 /* 1 when map 0 holds a copy of the frame that covers only part of the texture (gfx_gl_copy_texels) and every vertex's
  * first coordinate falls outside the copied texels: the draw reads the game's pictures beside the copy. Coordinates
  * direct only, taken as the texture's (the menus' tiles). */
@@ -1628,7 +1806,6 @@ static int copy_outside_of(const Layout *layout, unsigned count, const uint8_t *
     }
     return s * (float)width >= (float)across - 0.5f || t * (float)height >= (float)down - 0.5f;
 }
-#endif
 
 #ifdef __3DS__
 /* drawTriStripsFixedNormal, with the UV pairs already collected by the framer. Only the first
@@ -1661,16 +1838,33 @@ static int fixed_lit_strip(unsigned count, const uint8_t *p, const uint8_t *uv)
 }
 #endif
 
+/* The four vertices of a draw that gets bands (edge_draw), made on the CPU; the draw's data is left to be read again. */
+static void band_corners(const Layout *layout, unsigned count, const uint8_t *data, GfxVertex corner[4])
+{
+    const uint8_t *references = given;
+    unsigned i;
+    Raw raw;
+
+    reference_mode = given ? GIVEN : FROM_MEMORY;
+    for (i = 0; i < count && i < 4; i++) {
+        data = decode(data, layout, &raw);
+        vertex(&raw, &corner[i], 0);
+    }
+    reference_mode = FROM_MEMORY;
+    given = references;
+}
+
 static void draw_layout(unsigned primitive, unsigned format, const Layout *layout, unsigned count,
                         const uint8_t *data)
 {
     GfxVertex ring[4], *r[4] = {&ring[0], &ring[1], &ring[2], &ring[3]}, *spare;
     Raw raw;
     unsigned i, gpu;
-#ifdef __3DS__
-    int copy_outside, bands = 0;
+    int bands = 0;
     GfxVertex all[4];
     Span span;
+#ifdef __3DS__
+    int copy_outside;
 #endif
 
     gfx.draws++;
@@ -1686,36 +1880,12 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
         if (wide < 0) {
             gfx_pica_depth = (int)port_setting_number("SOAL_PICA_DEPTH", 0);
             wide = port_setting_number("SOAL_WIDE_VIEW", 0) != 0;
-            if (wide) port_nm_cull_wide = 80.0f; /* the game's own code asks it too (port_hud_shift) */
+            if (wide) port_nm_cull_wide = 80.0f, gfx_pica_span_reach = 400.0f; /* the game's code asks too (port_hud_shift) */
         }
-        if (wide) {
-            Span across;
-            int stretched = 0, coord;
-            float middle = 0.0f, texels;
-            if (!spans_width(primitive, layout, count, data, &across)) copy_span(primitive, layout, count, data, &across);
-            coord = copy_read(&texels);
-            if (across.kind && coord >= 0) { /* gfx_pica.c find_units: a copy of the frame at its own scale */
-                stretched = across.square >> coord & 1;
-                middle = across.s_middle[coord];
-            } else if (across.kind) {
-                unsigned stages = (gfx.bp[0x00] >> 10 & 15) + 1;
-                stretched = 1;
-                for (i = 0; i < stages; i++) {
-                    uint32_t order = gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0), base, image;
-                    if (!(order >> 6 & 1)) continue;
-                    base = (order & 7) < 4 ? (order & 7) : 0x20 + (order & 7) - 4, image = gfx.bp[0x88 + base];
-                    if ((image & 0x3FF) >= 16 || (image >> 10 & 0x3FF) >= 16) stretched = 0;
-                }
-            }
-            wide_view = stretched ? 1.0f : 0.8f;
-            wide_shift = !stretched && (gfx.xf_register[0x26] & 1) ? (float)gfx_anchor * 0.01f * port_nm_cull_wide / 320.0f * 0.8f : 0.0f;
-            wide_copy = coord;
-            if (coord >= 0) { /* s about the draw's middle column when stretched, then into the squeezed copy */
-                float k = stretched ? 1.25f : 1.0f, copy_middle = 320.0f / texels;
-                wide_scale = 0.8f * k;
-                wide_move = 0.8f * (1.0f - k) * middle + 0.2f * copy_middle;
-            }
-        }
+        static int cut = -1;
+        if (wide) bands = wide_place(primitive, layout, count, data, &span);
+        if (cut < 0) cut = port_setting_number("SOAL_SPAN_CUT", 0) != 0;
+        if (cut && wide) span_cut(primitive, layout, count, data, &span);
 #endif
     }
     if (gfx.skip_drawing) return;
@@ -1762,16 +1932,9 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     if (gfx_pica_spans && gfx.gl) {
         if (!spans_width(primitive, layout, count, data, &span)) copy_span(primitive, layout, count, data, &span);
         if (gfx_gl_span(&span)) { /* its pictures plain at the console's edges: bands of them beyond (edge_draw) */
-            const uint8_t *first = data, *references = given;
             prepare_lighting();
-            reference_mode = given ? GIVEN : FROM_MEMORY;
-            for (i = 0; i < count; i++) {
-                data = decode(data, layout, &raw);
-                vertex(&raw, &all[i], 0);
-            }
-            bands = 1; /* after the draw itself (edge_draw) */
-            reference_mode = FROM_MEMORY;
-            data = first, given = references; /* the draw itself below, within the console's columns */
+            band_corners(layout, count, data, all);
+            bands = 1; /* after the draw itself (edge_draw), which is below, within the console's columns */
             gfx_gl_span_edges(0);
         }
         if (count == 4 && !span.kind) sides_draw(primitive, layout, data);
@@ -1802,6 +1965,7 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     gfx_raster_tag = layout->pos == 1 && layout->nrm == 1 && layout->col[0] == 1 && layout->tex[0] == 3;
     gfx_raster_census();
     prepare_lighting();
+    if (bands) band_corners(layout, count, data, all);
     gpu = gfx.gl && !port_trace("vertex") ? gfx_gl_gpu_draw(primitive) : 0;
 #endif
     reference_mode = given ? GIVEN : FROM_MEMORY;
@@ -1915,6 +2079,6 @@ static void draw_layout(unsigned primitive, unsigned format, const Layout *layou
     given = NULL;
 #ifdef __3DS__
     if (copy_outside) gfx_gl_copy_outside(0);
-    if (bands) edge_bands(primitive, all, &span);
 #endif
+    if (bands) edge_bands(primitive, all, &span);
 }

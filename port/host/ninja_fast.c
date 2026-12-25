@@ -274,15 +274,14 @@ strip_vertex(uint8_t *out, uint8_t **refs, const uint8_t *record, const uint8_t 
 
 /* fn_802A49F4's whole set of `strips` strips (each a length, negative for one drawn with the other face
  * culled, then its vertices) as one strip: the strips joined by their last and first vertices repeated,
- * whose triangles have no area. With `flip`, the culling of a strip of negative length is the other face's,
- * so it starts at an odd place, where the console turns a strip's triangles the other way round; without,
- * both kinds are culled alike. Each vertex reads its texture coordinate where the console's strip would
- * (`base`, 6 bytes a vertex, from the strip's first). One draw instead of one a strip: each strip was a
- * GXSetArray, GXBegin's state and a draw of its own on both threads. The caller sets the culling of a
- * strip of positive length. Returns the stream after the set, or NULL, with nothing drawn, when the draw
- * cannot go straight to the drawing thread or is too long; then port_ninja_strip_result gives the vertices
- * of the strips, and 1 << 31 if the last strip's length was negative (a value, as guest code takes it: a
- * word it reads from memory would be the other way round). */
+ * whose triangles have no area, each from an even place, so that every triangle has its vertices in the
+ * console's order. The strips of one culling, which the caller sets: all of them, or those that `which` says
+ * (port_ninja_strip_groups). Each vertex reads its texture coordinate where the console's strip would (`base`,
+ * 6 bytes a vertex, from the set's first). One draw instead of one a strip: each strip was a GXSetArray,
+ * GXBegin's state and a draw of its own on both threads. Returns the stream after the strips, or NULL, with
+ * nothing drawn, when the draw cannot go straight to the drawing thread or is too long;
+ * port_ninja_strip_result then gives the vertices drawn (a value, as guest code takes it: a word it reads
+ * from memory would be the other way round). */
 static uint32_t strip_set_result;
 
 uint32_t port_ninja_strip_result(void)
@@ -310,8 +309,67 @@ strip_vertex_indexed(uint8_t *out, const uint8_t *record, const uint8_t *uv, con
 
 static int strip_sets_recorded = -1; /* SOAL_NINJA_SETS_RECORDED */
 
+/* What the callers draw at once when the strips of positive and of negative length are culled differently (fn_802A49F4,
+ * fn_802A52C4 and fn_802A2F84): the strips from `p` of one sign (STRIPS_POSITIVE or STRIPS_NEGATIVE), then those of the
+ * other, when the triangles may come in any order (port_gx_any_order, GXGeometry.c); else those up to the first of the
+ * other sign (STRIPS_RUN), again and again. `kind` is 0 for strips without a texture, 1 with one, 2 with a colour a vertex
+ * too, `skip` the halfwords more of a vertex in the stream. The groups two bits each, the first strip's the lowest, and
+ * bit 4 the last strip's sign (port/include/port_ninja_strips.h draws them).
+ *
+ * Both in one draw, those of the other sign turned round by starting them at an odd place, gives their triangles' vertices
+ * another order than the console's, and so their depths another rounding: a second pass over the same faces, drawn another
+ * way (the shine of the battles' metal enemies), failed the depth test here and there, and left dots all over them. */
+enum { STRIPS_ALL, STRIPS_POSITIVE, STRIPS_NEGATIVE, STRIPS_RUN };
+
+int port_gx_any_order(uint32_t kind);
+
+uint32_t port_ninja_strip_groups(const uint8_t *p, uint32_t strips, uint32_t kind, uint32_t skip)
+{
+    const uint32_t words = (kind ? 3 : 1) + skip;
+    const uint32_t first = p[0] >> 7 ? STRIPS_NEGATIVE : STRIPS_POSITIVE;
+    uint32_t k, seen = 0, last = 0, count = 0;
+
+    for (k = 0; k < strips; k++) {
+        int length = (int16_t)(p[0] << 8 | p[1]);
+        last = length < 0 ? STRIPS_NEGATIVE : STRIPS_POSITIVE;
+        seen |= last;
+        if (length < 0) length = -length;
+        count += (uint32_t)length + 3;
+        p += 2 + 2 * (uint32_t)length * words;
+    }
+    last = last == STRIPS_NEGATIVE ? 16 : 0;
+    if (seen != (STRIPS_POSITIVE | STRIPS_NEGATIVE)) return seen | last;
+    return last | (count <= 0xFFFF && port_gx_any_order(kind) ? first | (first ^ 3) << 2 : STRIPS_RUN);
+}
+
+static inline int strip_left_out(int length, uint32_t which)
+{
+    return which && (length < 0) != (which == STRIPS_NEGATIVE);
+}
+
+static uint32_t strip_run_count;
+
+/* The strips the last port_ninja_strip_set, _colour or port_ninja_strip_run went through. */
+uint32_t port_ninja_strip_count(void)
+{
+    return strip_run_count;
+}
+
+/* The strips of a run at `p`, and in `which` their sign. */
+static uint32_t strip_run_of(const uint8_t *p, uint32_t strips, uint32_t words, uint32_t *which)
+{
+    uint32_t k;
+    *which = p[0] >> 7 ? STRIPS_NEGATIVE : STRIPS_POSITIVE;
+    for (k = 0; k < strips; k++) {
+        int length = (int16_t)(p[0] << 8 | p[1]);
+        if (strip_left_out(length, *which)) break;
+        p += 2 + 2 * (uint32_t)(length < 0 ? -length : length) * words;
+    }
+    return k;
+}
+
 static inline __attribute__((always_inline)) const uint8_t *
-strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, uint32_t skip, int flip,
+strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, uint32_t skip, uint32_t which,
           const unsigned words)
 {
     const uint32_t size = 4 * words + 2; /* a vertex of the draw */
@@ -319,25 +377,20 @@ strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, 
     const uint8_t *q = p, *last_record = NULL, *last_uv = NULL;
     uint8_t array[12] = {0x08, 0xA4, 0, 0, 0, 0, 0x08, 0xB4, 0, 0, 0, 6};
     uint8_t *out, *refs;
-    int negative = 0;
 
     if (!strips) return NULL;
+    if (which == STRIPS_RUN) strips = strip_run_of(p, strips, step / 2, &which);
     for (k = 0; k < strips; k++) {
         int length = (int16_t)(q[0] << 8 | q[1]);
-        uint32_t odd;
-        negative = length < 0;
-        if (negative) length = -length;
-        odd = flip && negative;
-        if (k == 0) {
-            count = odd;
-        } else {
-            count += 2;
-            if ((count & 1) != odd) count++;
-        }
+        int out_of = strip_left_out(length, which);
+        if (length < 0) length = -length;
+        q += 2 + (uint32_t)length * step;
+        if (out_of) continue;
+        if (count) count += 2 + (count & 1); /* the join, then the strip from an even place */
         count += (uint32_t)length;
         vertices += (uint32_t)length;
-        q += 2 + (uint32_t)length * step;
     }
+    strip_run_count = strips;
     if (count > 0xFFFF) return NULL;
 
     base = (uint32_t)(uintptr_t)(p + 4) & ~0xC0000000u;
@@ -357,14 +410,16 @@ strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, 
         for (k = 0; k < strips; k++) {
             int length = (int16_t)(q[0] << 8 | q[1]), i;
             const uint8_t *record = q + 2, *uv = q + 4;
-            uint32_t odd = flip && length < 0;
+            int out_of = strip_left_out(length, which);
             if (length < 0) length = -length;
-            if (k == 0) {
-                if (odd) out = strip_vertex_indexed(out, record, uv, v, p + 4, words), number++;
-            } else {
+            if (out_of) {
+                q = record + (uint32_t)length * step;
+                continue;
+            }
+            if (number) {
                 out = strip_vertex_indexed(out, last_record, last_uv, v, p + 4, words), number++;
                 out = strip_vertex_indexed(out, record, uv, v, p + 4, words), number++;
-                if ((number & 1) != odd) out = strip_vertex_indexed(out, record, uv, v, p + 4, words), number++;
+                if (number & 1) out = strip_vertex_indexed(out, record, uv, v, p + 4, words), number++;
             }
             for (i = 0; i < length; i++) {
                 out = strip_vertex_indexed(out, record, uv, v, p + 4, words), number++;
@@ -375,7 +430,7 @@ strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, 
             q = record;
         }
         port_gx_draw_close();
-        strip_set_result = vertices | (negative ? 1u << 31 : 0);
+        strip_set_result = vertices;
         return q;
     }
     port_gx_write(array, sizeof array);
@@ -391,14 +446,16 @@ strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, 
     for (k = 0; k < strips; k++) {
         int length = (int16_t)(q[0] << 8 | q[1]), i;
         const uint8_t *record = q + 2, *uv = q + 4;
-        uint32_t odd = flip && length < 0;
+        int out_of = strip_left_out(length, which);
         if (length < 0) length = -length;
-        if (k == 0) {
-            if (odd) out = strip_vertex(out, &refs, record, uv, v, number++, words);
-        } else {
+        if (out_of) {
+            q = record + (uint32_t)length * step;
+            continue;
+        }
+        if (number) {
             out = strip_vertex(out, &refs, last_record, last_uv, v, number++, words);
             out = strip_vertex(out, &refs, record, uv, v, number++, words);
-            if ((number & 1) != odd) out = strip_vertex(out, &refs, record, uv, v, number++, words);
+            if (number & 1) out = strip_vertex(out, &refs, record, uv, v, number++, words);
         }
         for (i = 0; i < length; i++) {
             out = strip_vertex(out, &refs, record, uv, v, number++, words);
@@ -409,31 +466,23 @@ strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, 
         q = record;
     }
     port_gx_draw_close();
-    strip_set_result = vertices | (negative ? 1u << 31 : 0);
+    strip_set_result = vertices;
     return q;
 }
 
 const uint8_t *port_ninja_strip_set(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v,
-                                    uint32_t skip, int flip)
+                                    uint32_t skip, uint32_t which)
 {
-    return strip_set(format, strips, p, v, skip, flip, 6);
+    return strip_set(format, strips, p, v, skip, which, 6);
 }
 
 /* fn_802A2F84's untextured strips when they are not drawn from a mesh: a slot is the position and the normal (24 bytes),
  * and so is the draw's vertex (the vertex descriptor and format fn_802A2F84 sets, nothing by index); a vertex of the
- * stream is its slot's number and `skip` halfwords. The strips from `p` that are drawn with one culling (all of them,
- * or with `flip` those of the first one's sign: the caller has set its culling) as one draw, joined as strip_set joins
- * them but each strip from an even place, so that every triangle has its vertices in the faithful order (a strip
- * turned round instead, as strip_set does, changed the depths' rounding of an overlay drawn on the same faces, on x86);
- * straight into the ring, into a display list being recorded or into the pipe (port_gx_draw_open picks the way). It
- * was two guest GX calls a vertex. Returns the stream after them, port_ninja_strip_count their number and
- * port_ninja_strip_result their vertices; NULL, with nothing drawn, for a draw too long. */
-static uint32_t strip_run_count;
-
-uint32_t port_ninja_strip_count(void)
-{
-    return strip_run_count;
-}
+ * stream is its slot's number and `skip` halfwords. The strips from `p` that `which` says, whose culling the caller has
+ * set, as one draw, joined as strip_set joins them; straight into the ring, into a display list being recorded or into
+ * the pipe (port_gx_draw_open picks the way). It was two guest GX calls a vertex. Returns the stream after them,
+ * port_ninja_strip_count the strips gone through and port_ninja_strip_result the vertices drawn; NULL, with nothing drawn,
+ * for a draw too long. */
 
 static inline __attribute__((always_inline)) uint8_t *plain_vertex(uint8_t *out, const uint8_t *record, const uint8_t *v)
 {
@@ -444,28 +493,27 @@ static inline __attribute__((always_inline)) uint8_t *plain_vertex(uint8_t *out,
 }
 
 const uint8_t *port_ninja_strip_run(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v, uint32_t skip,
-                                    int flip)
+                                    uint32_t which)
 {
     const uint32_t step = 2 * (1 + skip);
     uint32_t count = 0, vertices = 0, k, n, number = 0;
     const uint8_t *q = p, *last = NULL;
     uint8_t *out;
-    int first_negative = 0;
 
-    for (k = 0; k < strips; k++) {
+    if (!strips) return NULL;
+    n = which == STRIPS_RUN ? strip_run_of(p, strips, step / 2, &which) : strips;
+    for (k = 0; k < n; k++) {
         int length = (int16_t)(q[0] << 8 | q[1]);
-        int negative = length < 0;
-        if (negative) length = -length;
-        if (k == 0) first_negative = negative;
-        else if (flip && negative != first_negative) break;
+        int out_of = strip_left_out(length, which);
+        if (length < 0) length = -length;
         if (!length) return NULL;
-        if (k) count += 2 + (count & 1); /* the join, then the strip from an even place */
+        q += 2 + (uint32_t)length * step;
+        if (out_of) continue;
+        if (count) count += 2 + (count & 1); /* the join, then the strip from an even place */
         count += (uint32_t)length;
         vertices += (uint32_t)length;
-        q += 2 + (uint32_t)length * step;
     }
-    if (!k || count > 0xFFFF) return NULL;
-    n = k;
+    if (count > 0xFFFF) return NULL;
 
     __GXBeginState();
     out = port_gx_draw_open(0x98 | format, count, count * 24);
@@ -473,8 +521,13 @@ const uint8_t *port_ninja_strip_run(uint32_t format, uint32_t strips, const uint
     for (k = 0; k < n; k++) {
         int length = (int16_t)(q[0] << 8 | q[1]), i;
         const uint8_t *record = q + 2;
+        int out_of = strip_left_out(length, which);
         if (length < 0) length = -length;
-        if (k) { /* last, first (, first): the strip from an even place */
+        if (out_of) {
+            q = record + (uint32_t)length * step;
+            continue;
+        }
+        if (number) { /* last, first (, first): the strip from an even place */
             out = plain_vertex(out, last, v);
             out = plain_vertex(out, record, v);
             number += 2;
@@ -496,9 +549,9 @@ const uint8_t *port_ninja_strip_run(uint32_t format, uint32_t strips, const uint
 /* fn_802A52C4's strips, of the same stream: a slot is the position, the normal and the colour (28 bytes), and so is
  * the draw's vertex before its texture coordinate's index (the vertex descriptor and formats fn_802A52C4 sets). */
 const uint8_t *port_ninja_strip_set_colour(uint32_t format, uint32_t strips, const uint8_t *p, const uint8_t *v,
-                                           uint32_t skip, int flip)
+                                           uint32_t skip, uint32_t which)
 {
-    return strip_set(format, strips, p, v, skip, flip, 7);
+    return strip_set(format, strips, p, v, skip, which, 7);
 }
 
 /* -- models drawn as one (SOAL_NINJA_JOIN, on by default on a 3DS only) ---------------------------------

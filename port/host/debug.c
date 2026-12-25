@@ -38,6 +38,7 @@
 #include "gfx.h"
 #include "bottom_map.h"
 #include "naval_battle.h"
+#include "port_battle_test.h"
 
 /* Words of the game's memory in this build (GEAE8P), by the symbols that name them. */
 #define MAIN_MODE 0x803475CCu    /* lbl_803475CC: the main loop's mode; 6 is the field (main.c) */
@@ -163,6 +164,84 @@ static void start_scene(const char *name)
 }
 
 
+/* SOAL_BATTLE=ENEMY[:STAGE]@RETRACE: from the field at that retrace, a battle against one enemy: the number of its
+ * file battle/ecinitNNN.dat, or 128 more than that of an ebinitNNN.dat (the story's); the stage battle/sNNN.sml (10).
+ * With SOAL_BATTLE_ORDERS the enemy makes each of the moves that its rules hold in turn, one a round, and the party the
+ * orders of the list, one a round, over what was chosen in the menu (A still has to go through it): SLOT:KIND:ACTION
+ * with SLOT 0 to 3, KIND 1 a spell (ACTION 0 to 35), 2 a special move (36 to 61), 3 an attack, 4 guard, 8 the whole
+ * party's or the crew's; the others of the party, and all when the list is through, guard. "guard" alone: no order. */
+static long battle_enemy = -1, battle_round = -1;
+static int order_slot, order_kind, order_action;
+
+int port_battle_enemy(void) { return (int)battle_enemy; }
+
+static const char *battle_orders(void)
+{
+    static const char *orders;
+    if (!orders) orders = port_setting("SOAL_BATTLE_ORDERS", "");
+    return *orders ? orders : NULL;
+}
+
+int port_battle_enemy_turn(int slot)
+{
+    static int turns[12];
+    return battle_enemy >= 0 && battle_orders() && slot >= 0 && slot < 12 ? turns[slot]++ : -1;
+}
+
+void port_battle_enemy_move(int slot, int move, int moves, int action)
+{
+    port_log("retrace %u: the enemy in slot %d makes its move %d of %d, action %d", port_frame, slot, move % moves + 1, moves,
+             action);
+}
+
+int port_battle_orders_on(void) { return battle_enemy >= 0 && battle_orders() != NULL; }
+
+int port_battle_order(int slot)
+{
+    const char *at = battle_orders();
+    long i;
+
+    if (battle_enemy < 0 || !at) return 0;
+    if (slot == 0) {
+        battle_round++;
+        order_slot = -1;
+        for (i = 0; at && i < battle_round; i++) at = strchr(at, ','), at = at ? at + 1 : NULL;
+        if (at && sscanf(at, "%d:%d:%d", &order_slot, &order_kind, &order_action) != 3) order_slot = -1;
+        if (order_slot >= 0) {
+            port_log("retrace %u: the round's order: slot %d, kind %d, action %d", port_frame, order_slot, order_kind, order_action);
+        }
+    }
+    return 1;
+}
+
+int port_battle_order_part(int which)
+{
+    if (which == PORT_ORDER_TARGET) return order_slot;
+    return which == PORT_ORDER_KIND ? order_kind : order_action;
+}
+
+static void start_battle(void)
+{
+    static long enemy = -1, stage = 10, at = -1;
+
+    if (at == -1) {
+        const char *text = port_setting("SOAL_BATTLE", "");
+        at = -2;
+        if (*text && (sscanf(text, "%ld:%ld@%ld", &enemy, &stage, &at) == 3 || sscanf(text, "%ld@%ld", &enemy, &at) == 2)) {
+            if (at < 0) at = -2;
+        }
+    }
+    if (at < 0 || (long)port_frame < at || word(MAIN_MODE) != 6) return;
+    at = -2;
+    battle_enemy = enemy;
+    put_be32(port_ram(0x803473D0u, 4), 1);               /* an event's battle: */
+    put_be32(port_ram(0x803473CCu, 4), 4);               /* any of its formations, its enemy then this one */
+    put_be32(port_ram(0x803473C8u, 4), (uint32_t)stage);
+    put_be32(port_ram(0x803473D8u, 4), 2);               /* the kind of the change to it */
+    put_be32(port_ram(0x803473D4u, 4), 1);
+    port_log("retrace %u: a battle against enemy %ld on stage %ld (SOAL_BATTLE)", port_frame, enemy, stage);
+}
+
 /* SOAL_TRACE=rand logs the state of the C library's random numbers (port/guest/msl_rand.c, the word
  * `next` of the executable's .sdata) at every retrace where it changed since the last one: two runs that
  * should be the same part where their lines first differ. */
@@ -238,10 +317,10 @@ static void trace_commands(void)
 }
 
 /* SOAL_WATCH=PLACE[,PLACE...] logs the 32-bit word at each place (hexadecimal, the console's memory) at every retrace
- * where it changed since the last one, and at the first. A place is an address, or ADDRESS+OFFSET[+OFFSET]: the word
+ * where it changed since the last one, and at the first. A place is an address, or ADDRESS+OFFSET[+OFFSET...]: the word
  * that far into what the pointer there points at, 0 while it points at nothing. */
 #define WATCHED 24
-#define WATCH_STEPS 2
+#define WATCH_STEPS 3
 
 typedef struct Watched {
     uint32_t address, step[WATCH_STEPS], last;
@@ -673,6 +752,7 @@ void port_debug_frame(void)
     if (select) scene_select();
     if (warp) sky_warp(warp);
     if (event) start_event(event);
+    start_battle();
     if (places) place_player(places);
     if (actors) actors_log(actors);
     if (heap_every > 0) heap_log((uint32_t)heap_every);

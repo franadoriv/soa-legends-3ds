@@ -510,6 +510,10 @@ static void fill(const Screen *v0, const Screen *v1, const Screen *v2)
     if (left < state.left) left = state.left;
     if (top < state.top) top = state.top;
     if (right > state.right) right = state.right;
+#ifndef __3DS__
+    if (gfx_wide_clip && left < 64) left = 64;
+    if (gfx_wide_clip && right > 576) right = 576;
+#endif
     if (bottom > state.bottom) bottom = state.bottom;
     if (left >= right || top >= bottom) return;
 

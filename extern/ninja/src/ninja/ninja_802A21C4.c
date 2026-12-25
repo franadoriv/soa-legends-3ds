@@ -11,10 +11,8 @@ extern s16* port_nm_strips(u32 format, u32 strips, s16* p, u32 skip, s32 flip);
 extern u32 port_nm_strip_result(void);
 extern void port_nm_make_records(s16* p, u32 strips, u32 shorts);
 /* Else the strips drawn with one culling as one draw each (port/host/ninja_fast.c). */
-extern int port_ninja_strips(void);
-extern s16* port_ninja_strip_run(u32 format, u32 strips, s16* p, NjPosNrm* v, u32 skip, s32 flip);
-extern u32 port_ninja_strip_result(void);
-extern u32 port_ninja_strip_count(void);
+#include "port_ninja_strips.h"
+extern s16* port_ninja_strip_run(u32 format, u32 strips, s16* p, NjPosNrm* v, u32 skip, u32 which);
 #endif
 
 /* Strip drawer files keep a single-use vertex load in source order where the rest of Ninja lets IRO
@@ -565,19 +563,8 @@ void fn_802A2F84(s16* p, NjPosNrm* v, u32 hdr, s32 side) {
 #ifdef PORT_GUEST
     if (port_ninja_strips() && hdr) {
         u32 front = lbl_803008C0[side][lbl_80347E20], back = lbl_80300898[side][lbl_80347E20];
-        s16* next;
-        while (hdr) {
-            mode = *p < 0 ? back : front;
-            if (cull != mode) {
-                cull = mode;
-                GXSetCullMode(mode);
-            }
-            next = port_ninja_strip_run(GX_VTXFMT0, hdr, p, v, nuv, front != back);
-            if (!next) break;
-            total += port_ninja_strip_result();
-            hdr -= port_ninja_strip_count();
-            p = next;
-        }
+#define DRAW_RUN(which) port_ninja_strip_run(GX_VTXFMT0, hdr, p, v, nuv, which)
+        PORT_NINJA_DRAW_STRIPS(DRAW_RUN, hdr, p, NINJA_STRIPS_PLAIN, nuv, front, back, cull, total);
         if (!hdr) {
             lbl_80347EF0 += total;
             return;

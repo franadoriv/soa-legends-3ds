@@ -1,5 +1,6 @@
 #include "game/effect/eff_lens_flare.h"
 #include "game/memory.h"
+#include "game/effect/eff_screen_edges.h"
 
 #ifdef PORT_GUEST
 /* The glare is a quad over the whole screen, drawn in perspective at its depth. The port's picture is wider than the
@@ -390,7 +391,7 @@ s32 effLensFlareUpdate(Work *work)
     depth=transformed.z+translation.z-1.0f;
     if (!(depth<=0.0f)) return 0;
     njProjectScreen(0,&world,&screen); x=screen.x; y=screen.y;
-    if ((effect->flags&0x10) && (x<0.0f || x>640.0f || y<0.0f || !(y<=480.0f))) return 0;
+    if ((effect->flags&0x10) && (effScreenPlace(x)<0.0f || effScreenPlace(x)>640.0f || y<0.0f || !(y<=480.0f))) return 0;
     fn_802974E0(center);
     if (effect->flags&2) { center->x=640.0f-x; center->y=480.0f-y; }
     else if (effect->flags&4) {

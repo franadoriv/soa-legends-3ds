@@ -10,10 +10,9 @@
 
 #ifdef PORT_GUEST
 /* fn_802A49F4's strips in host code (port/host/ninja_fast.c, SOAL_NINJA_STRIPS). */
-extern int port_ninja_strips(void);
+#include "port_ninja_strips.h"
 extern s16* port_ninja_strip(u32 format, u32 count, s16* p, NjPosNrm* v, u32 skip);
-extern s16* port_ninja_strip_set(u32 format, u32 strips, s16* p, NjPosNrm* v, u32 skip, s32 flip);
-extern u32 port_ninja_strip_result(void);
+extern s16* port_ninja_strip_set(u32 format, u32 strips, s16* p, NjPosNrm* v, u32 skip, u32 which);
 /* A model's strip chunk from its mesh (port/host/ninja_native.c); the slots a strip chunk drawn the faithful
  * way reads, made first when a model drawn natively skipped them. */
 extern s32 port_nm_active(void);
@@ -244,35 +243,30 @@ void fn_802A49F4(s16* p, NjPosNrm* v, s32 hdr, s32 side, f32 scale) {
     hdr &= 0x3fff;
     total = 0;
 #ifdef PORT_GUEST
-    /* The whole set as one strip (port/host/ninja_fast.c): the culling of the strips of positive length,
-     * the others turned round, then the culling the last strip left. */
+    /* The whole set from its mesh, or its strips joined. */
     if (port_ninja_strips()) {
         u32 front = lbl_803008C0[side][lbl_80347E20], back = lbl_80300898[side][lbl_80347E20];
         s32 flip = front != back;
         u32 drawn;
-        s16* end;
         if (!flip || ((front ^ back) == 3 && front != 0 && back != 0)) {
             GXSetCullMode(front);
             if (port_nj_probe() == 13 && port_gx_native_ready()) {
                 __GXBeginState();
                 return;
             }
-            end = NULL;
-            if (port_nm_active()) {
-                end = port_nm_strips(fmt, hdr, p, nuv, flip);
-                if (end) drawn = port_nm_strip_result();
-            }
-            if (!end) {
-                port_nm_make(p, hdr, nuv);
-                end = port_ninja_strip_set(fmt, hdr, p, v, nuv, flip);
-                if (end) drawn = port_ninja_strip_result();
-            }
-            if (end) {
+            if (port_nm_active() && port_nm_strips(fmt, hdr, p, nuv, flip)) {
+                drawn = port_nm_strip_result();
                 if ((drawn >> 31) && flip) GXSetCullMode(back);
                 lbl_80347EF0 += drawn & 0x7FFFFFFF;
                 return;
             }
-            cull = front;
+            port_nm_make(p, hdr, nuv);
+#define DRAW_SET(which) port_ninja_strip_set(fmt, hdr, p, v, nuv, which)
+            PORT_NINJA_DRAW_STRIPS(DRAW_SET, hdr, p, NINJA_STRIPS_TEXTURED, nuv, front, back, cull, total);
+            if (!hdr) {
+                lbl_80347EF0 += total;
+                return;
+            }
         }
     }
     port_nm_make(p, hdr, nuv);

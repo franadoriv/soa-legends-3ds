@@ -220,6 +220,12 @@ void fn_802A8E50(void* buffer, s32 size, s32 pass) {
     }
 }
 
+#ifdef PORT_GUEST
+/* The port draws models from meshes made once: the shape just made in the buffer is told, as the game's other writers do. */
+extern void DCStoreRange(void*, u32);
+#define NJ06_SHAPE_MADE(end) DCStoreRange((void*)lbl_80347FB8, (u32)(end) + 4 - (u32)lbl_80347FB8)
+#endif
+
 /* NON_MATCHING: fn_802A93CC - Stock compiler assigns different saved and stream-walking registers; shape interpolation retains the original fused order. */
 void fn_802A93CC(void* a, void* b, void* c, void* d, u32* src, u32** dst, f32 t) {
     f32 fracA;
@@ -254,6 +260,9 @@ void fn_802A93CC(void* a, void* b, void* c, void* d, u32* src, u32** dst, f32 t)
         hdr = in[0]; /* vertex stream: type and payload size */
         if ((hdr & 0xff) == 0xff) {
             *out = hdr;
+#ifdef PORT_GUEST
+            NJ06_SHAPE_MADE(out);
+#endif
             break;
         }
         size = hdr >> 16;
@@ -364,6 +373,9 @@ void fn_802A9C20(void* a, void* b, f32 t1, f32 t2, f32 t3, void* c, void* d,
         hdr = in[0]; /* vertex stream: type and payload size */
         if ((hdr & 0xff) == 0xff) {
             *out = hdr;
+#ifdef PORT_GUEST
+            NJ06_SHAPE_MADE(out);
+#endif
             break;
         }
         size = hdr >> 16;

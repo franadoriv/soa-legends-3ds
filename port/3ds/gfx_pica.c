@@ -260,11 +260,13 @@ static int picture_flip; /* SOAL_PICA_FLIP: 1 upside down, 2 mirrored */
  * larger than the screen: clouds, smoke) keep their scale and get the picture's scissor, so they show across it. A draw
  * of the console's whole width that reads a copy of the frame (scene changes) is stretched too, its coordinates
  * scaled back about the middle column (span_extend), so that it shows the whole copy at its own scale: the copy holds
- * the wider picture. So is one whose pictures repeat both ways and show one whole repeat across it at least (a pattern
- * that scrolls over the screen: Bleigock's bile in battle): what the wider picture adds is more of the same pattern.
+ * the wider picture. So is one whose pictures repeat both ways and show more than one repeat across it (a pattern that
+ * scrolls over the screen): what the wider picture adds is more of the same pattern.
  * A draw of the console's width whose pictures are plain at its edges gets bands of its edge columns beyond them
  * (gfx_gl_span, gfx_draw.c edge_draw); one that goes on a little past the console's width (GfxSpan.beyond: the
- * spyglass's mask) is drawn whole, with the picture's scissor, and its bands start from its own edges. A mesh of the console's width (more than 8 vertices) whose pictures
+ * spyglass's mask) is drawn whole, with the picture's scissor, and its bands start from its own edges. Any other
+ * picture shown whole across the draw (the effects' fog, rays and vignettes; drawings) is drawn wider, out to the
+ * picture's edges (gfx_span.c has the rule). A mesh of the console's width (more than 8 vertices) whose pictures
  * all repeat both ways is stretched across: the sky map's haze, a grid of triangles over the screen. The other flat draws keep the console's scissor, the 4:3 middle: menus
  * park their panels and icons just outside the console's picture, where the wider one would show them. */
 static volatile int picture_width_wanted = 400;
@@ -277,6 +279,8 @@ static int span_extend;             /* find_units: the draw shows more of its pi
 static int span_edges;              /* gfx_gl_span: the draw's pictures are plain at the console's edges (see below) */
 static int span_whole;              /* gfx_gl_span: such a draw goes on past the console's width: drawn whole */
 static int span_glow;               /* gfx_gl_span: a flash over the console's edge (GfxSpan.glow): drawn whole */
+static int span_fill;               /* gfx_gl_span: GFX_SPAN_FILL, a picture drawn wider by the next three */
+static float span_fill_scale = 1.0f, span_fill_move, span_fill_rows = 1.0f; /* GfxSpan's */
 /* The log names the first few pictures each rule above takes (a texture once, sixteen in all). */
 static void span_note(const char *what, uint32_t address)
 {
@@ -388,7 +392,7 @@ static uint32_t sides_sum;          /* the texture it goes with; 0 before it was
 static int sides_state;             /* 0 not looked for, 1 loaded, -1 none */
 static unsigned sides_width, sides_height; /* the picture's, within sides_art's powers of two */
 static const GfxBinding sides_sampler = {NULL, 0, 0, 1, 1, 0, 0, 0, 0}; /* clamped, linear, no mipmaps */
-#define FLAT_TEXELS 16
+#define FLAT_TEXELS GFX_SPAN_FLAT
 static int ras_channel;             /* the lit channel the vertices carry as their colour */
 /* A last stage that only adds the other channel's colour (PREV + RAS): drawn as a second pass (second_pass). The
  * channel + 1, 0 for none; the passes drawn and those left out, and why (the vertices lit on the CPU, the state). */
@@ -591,104 +595,6 @@ static void scissor_for(int side)
     if (eyes == 1) C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, side, TARGET_HEIGHT, TARGET_WIDTH - side);
 }
 
-/* A picture of the console's width (not a copy of the frame) is "plain at its edges" when, on every row the draw shows,
- * the texels from its first column (and from its last) inward for EDGE_PIXELS of the console's pixels differ by at most
- * EDGE_LEVELS in each of red, green, blue and alpha from that column's: one colour, or colours that change only down
- * the screen (the emblem of the new game's opening: blue all round). gfx_draw.c then draws the draw itself the GPU's
- * way with the console's scissor, so that its depths are the GPU's, and after it (edge_draw), beyond the console's
- * columns, bands of its edge columns out to the picture's edges, with the picture's scissor (gfx_gl_span_edges). A
- * picture with more at its edges keeps the console's 4:3 middle (what is behind shows at the sides). The answers are
- * kept by texture, its decoding and the texels looked at. */
-static int copy_at(uint32_t address); /* a copy of the frame may be there (below) */
-#define EDGE_PIXELS 16
-#define EDGE_LEVELS 12
-#define EDGE_KEPT 8
-
-typedef struct EdgeAnswer {
-    const GfxTexture *texture;
-    uint32_t version, sum;
-    int left, right, top, bottom, strip;
-    int plain;
-} EdgeAnswer;
-
-static int strip_plain(const GfxTexture *t, int edge, int inward, int top, int rows)
-{
-    int left = inward > 0 ? edge : edge + inward, width = (inward > 0 ? inward : -inward) + 1, x, y, c;
-    const int at = inward > 0 ? 0 : width - 1; /* the edge column in the strip */
-    uint32_t *texels;
-    int plain = 1;
-
-    if (left < 0 || top < 0) return 0;
-    texels = malloc((size_t)width * (size_t)rows * sizeof *texels);
-    if (!texels) return 0;
-    if (!gfx_texture_region(t, (unsigned)left, (unsigned)top, (unsigned)width, (unsigned)rows, texels)) plain = 0;
-    for (y = 0; plain && y < rows; y++) {
-        const uint32_t *row = texels + y * width, edge_texel = row[at];
-        for (x = 0; plain && x < width; x++) {
-            for (c = 0; c < 32; c += 8) {
-                int d = (int)(row[x] >> c & 0xFF) - (int)(edge_texel >> c & 0xFF);
-                if (d > EDGE_LEVELS || d < -EDGE_LEVELS) plain = 0;
-            }
-        }
-    }
-    free(texels);
-    return plain;
-}
-
-static int edges_plain(const GfxTexture *t, const GfxSpan *s, unsigned k)
-{
-    static EdgeAnswer kept[EDGE_KEPT];
-    static unsigned next;
-    float w = (float)t->width, h = (float)t->height, step = (s->s_right[k] - s->s_left[k]) * w / (s->x_right - s->x_left);
-    float top_t = s->t_top[k] < s->t_bottom[k] ? s->t_top[k] : s->t_bottom[k];
-    float bottom_t = s->t_top[k] < s->t_bottom[k] ? s->t_bottom[k] : s->t_top[k];
-    EdgeAnswer a;
-    unsigned i;
-
-    if (!(step > 0.0f || step < 0.0f)) return 0;
-    a.texture = t, a.version = t->version, a.sum = t->sum;
-    a.left = (int)floorf(s->s_left[k] * w), a.right = (int)floorf(s->s_right[k] * w);
-    a.top = (int)floorf(top_t * h), a.bottom = (int)floorf(bottom_t * h);
-    a.strip = (int)ceilf(step * EDGE_PIXELS); /* towards the other edge */
-    if (a.strip == 0) a.strip = step > 0.0f ? 1 : -1;
-    for (i = 0; i < EDGE_KEPT; i++) {
-        const EdgeAnswer *e = &kept[i];
-        if (e->texture == t && e->version == a.version && e->sum == a.sum && e->left == a.left &&
-            e->right == a.right && e->top == a.top && e->bottom == a.bottom && e->strip == a.strip)
-            return e->plain;
-    }
-    a.plain = a.bottom >= a.top && strip_plain(t, a.left, a.strip, a.top, a.bottom - a.top + 1) &&
-              strip_plain(t, a.right, -a.strip, a.top, a.bottom - a.top + 1);
-    kept[next++ % EDGE_KEPT] = a;
-    return a.plain;
-}
-
-/* Whether the draw's textures, those larger than FLAT_TEXELS a side, are all plain at the console's edges, and it has
- * one at least; the other textures' coordinates square to the screen too. No indirect stages. */
-static int plain_edges(const GfxSpan *s)
-{
-    unsigned stages = (gfx.bp[0x00] >> 10 & 15) + 1, i;
-    int pictures = 0;
-
-    if (s->kind != 1 || !s->rect || (gfx.bp[0x00] >> 16 & 7)) return 0;
-    for (i = 0; i < stages; i++) {
-        uint32_t order = gfx.bp[0x28 + i / 2] >> (i & 1 ? 12 : 0), image, palette, base, w, h, coord;
-        GfxTexture *t;
-        if (!(order >> 6 & 1)) continue;
-        coord = order >> 3 & 7;
-        if (!(s->square >> coord & 1)) return 0;
-        base = (order & 7) < 4 ? (order & 7) : 0x20 + (order & 7) - 4;
-        image = gfx.bp[0x88 + base], palette = gfx.bp[0x98 + base];
-        w = (image & 0x3FF) + 1, h = (image >> 10 & 0x3FF) + 1;
-        if (w <= FLAT_TEXELS && h <= FLAT_TEXELS) continue;
-        t = gfx_texture((gfx.bp[0x94 + base] & 0xFFFFFF) << 5, w, h, image >> 20 & 15, palette & 0x3FF,
-                        palette >> 10 & 3);
-        if (!t || copy_at(t->address) || !edges_plain(t, s, coord)) return 0;
-        pictures++;
-    }
-    return pictures > 0;
-}
-
 static unsigned power_of_two(unsigned size);
 static int texture_flip;
 
@@ -772,19 +678,26 @@ void gfx_gl_span_edges(int on)
 int gfx_gl_span(const GfxSpan *given)
 {
     static int extend_on = -1; /* SOAL_SPAN_EXTEND=0: neither layers, copies nor plain edges shown wider (comparisons) */
-    GfxSpan plain;
-    const GfxSpan *s = given;
-    int edges;
+    static int fill_on = -1;   /* SOAL_SPAN_FILL=0: no picture drawn wider (GFX_SPAN_FILL, GFX_SPAN_WHOLE; the same) */
+    GfxSpan plain = *given;
+    GfxSpan *s = &plain;
+    int edges, how, whole, fill;
     if (extend_on < 0) extend_on = port_setting_number("SOAL_SPAN_EXTEND", 1) != 0;
-    if (!extend_on && s->kind) {
-        plain = *s;
-        plain.kind = 1, plain.square = 0, plain.rect = 0;
-        s = &plain;
-    }
-    edges = with_textures && plain_edges(s);
+    if (fill_on < 0) fill_on = port_setting_number("SOAL_SPAN_FILL", 1) != 0;
+    if (!extend_on && s->kind) plain.kind = 1, plain.square = 0, plain.rect = 0;
+    how = with_textures ? gfx_span_rule(s) : GFX_SPAN_AS_IT_IS;
+    edges = how == GFX_SPAN_BANDS;
+    fill = how == GFX_SPAN_FILL && fill_on;
+    whole = (edges && s->beyond) || (how == GFX_SPAN_WHOLE && fill_on);
     if (edges != span_edges) span_edges = edges, gfx.state_changed = 1;
-    if ((edges && s->beyond) != span_whole) span_whole = edges && s->beyond, gfx.state_changed = 1;
-    if (span_whole) span_note("a draw past the console's width drawn whole, its pictures plain at its edges: draw", 0);
+    if (whole != span_whole) span_whole = whole, gfx.state_changed = 1;
+    if (whole) span_note("a draw past the console's width drawn whole: texture", (gfx.bp[0x94] & 0xFFFFFF) << 5);
+    if (fill != span_fill || (fill && (s->fill_scale != span_fill_scale || s->fill_move != span_fill_move ||
+                                       s->fill_rows != span_fill_rows))) {
+        span_fill = fill, gfx.state_changed = 1;
+        span_fill_scale = s->fill_scale, span_fill_move = s->fill_move, span_fill_rows = s->fill_rows;
+    }
+    if (fill) span_note("a picture drawn wider, out to the picture's edges: texture", (gfx.bp[0x94] & 0xFFFFFF) << 5);
     if ((given->glow && gfx_pica_span_more()) != span_glow) span_glow = !span_glow, gfx.state_changed = 1;
     if (s->kind == span_draw &&
         (!s->kind || (s->square == span.square && s->mesh == span.mesh &&
@@ -2367,7 +2280,7 @@ void gfx_gl_copy_outside(int outside)
     copy_outside = outside;
 }
 
-static int copy_at(uint32_t address)
+int gfx_span_copy_at(uint32_t address) /* gfx.h */
 {
     return screen_copy.serial && address == screen_copy.address;
 }
@@ -2427,8 +2340,9 @@ static void span_compose(Unit *n, float k, float s)
 
 /* Whether a unit's picture (not a copy of the frame) repeats both ways, as the GPU's does too (no padding to a power of
  * two), and a rectangle of the console's width with its coordinates square to the screen (span) shows one whole repeat
- * of it across at least: then more of it on either side is more of the same pattern (Bleigock's bile: a 32x32 texture
- * scrolled across the screen). A part of an atlas (the menus' noise: 64 texels of 1024) is not stretched so. */
+ * of it across at least: then more of it on either side is more of the same pattern. Only where gfx_span.c has no other
+ * way (one that shows a single repeat is drawn wider). A part of an atlas (the menus' noise: 64 texels of 1024) is not
+ * stretched so. */
 int gfx_pica_span_more(void)
 {
     static int on = -1;
@@ -2440,6 +2354,7 @@ static int repeat_shown(const Unit *n, const GfxBinding *binding, const PicaText
 {
     float across;
     if (!gfx_pica_span_more() || !span.rect || span.beyond || !binding->wrap_s || !binding->wrap_t) return 0;
+    if (span_fill || span_edges || span_whole) return 0; /* gfx_span.c has another way for it */
     if (p->width != binding->texture->width || p->height != binding->texture->height) return 0;
     across = (span.s_right[n->coord] - span.s_left[n->coord]) * 640.0f / (span.x_right - span.x_left) * n->st[0][0];
     return across >= 0.999f || across <= -0.999f;
@@ -3083,8 +2998,8 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
         GPU_LOGICOP_COPY_INVERTED, GPU_LOGICOP_OR_INVERTED, GPU_LOGICOP_NAND, GPU_LOGICOP_SET};
     const uint32_t *viewport = &gfx.xf_register[0x1A];
     unsigned mask = 0;
-    int anchored;
-    float stretch, shift;
+    int anchored, filled;
+    float stretch, shift, rows = 1.0f;
     GPU_TESTFUNC depth;
     GPU_BLENDFACTOR source = GPU_ONE, dest = GPU_ZERO;
     GPU_BLENDEQUATION equation = GPU_BLEND_ADD;
@@ -3099,12 +3014,15 @@ static void apply_with(const GfxState *state, const uint32_t *tev, int slot, int
                   : 1.0f;
     /* a widget anchored to an edge of the picture (gfx_anchor): its flat draws moved by a share of what the picture
      * adds on a side, in the console's pixels, and seen across the picture */
-    anchored = gfx_anchor && stretch == 1.0f && (gfx.xf_register[0x26] & 1);
+    filled = span_fill && span_draw == 1 && stretch == 1.0f && (gfx.xf_register[0x26] & 1);
+    anchored = gfx_anchor && stretch == 1.0f && !filled && (gfx.xf_register[0x26] & 1);
     shift = anchored ? (float)gfx_anchor * 0.01f * (float)(FRAME_LEFT - picture_side) / PIXEL_X : 0.0f;
-    set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]),
-                   gfx_float(viewport[3]) - (float)state->offset_x + shift, gfx_float(viewport[4]) - (float)state->offset_y,
+    if (filled) stretch = span_fill_scale, shift = span_fill_move / span_fill_scale, rows = span_fill_rows;
+    set_projection(gfx_float(viewport[0]), gfx_float(viewport[1]) * rows,
+                   gfx_float(viewport[3]) - (float)state->offset_x + shift,
+                   240.0f + (gfx_float(viewport[4]) - (float)state->offset_y - 240.0f) * rows,
                    gfx_float(viewport[2]), gfx_float(viewport[5]), stretch);
-    scissor_for(stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !span_whole && !span_glow &&
+    scissor_for(!filled && stretch == 1.0f && (gfx.xf_register[0x26] & 1) && span_draw != 2 && !span_edges && !span_whole && !span_glow &&
                         !anchored && !sides_on
                     ? FRAME_LEFT
                     : picture_side);

@@ -19,6 +19,8 @@ reads the executable and the game's files from your disc image, on your own comp
 - **Naval Battles, new in 0.9.0**: a third option in the title menu. Two captains, two consoles, one sky: prepare a
   ship of the story, plan each turn in secret on the bottom screen, and watch both plans collide above. Over the
   internet, from console to console, or alone against the harbour's captain. [See it below](#naval-battles).
+- **First person, new in 0.9.1**: press Y on foot to see through the party's eyes, and walk like that. The Circle Pad
+  walks, the C stick looks, A talks, opens and climbs. Y again goes back.
 - **Stereoscopic 3D**, with the 3D slider.
 - **A useful bottom screen**: the minimap in towns and dungeons, a live world map in flight with a compass and a
   magnifier to drag with the stylus.

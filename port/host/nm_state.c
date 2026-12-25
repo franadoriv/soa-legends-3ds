@@ -547,7 +547,7 @@ extern void GXSetTexCoordGen2(int dst, int func, int src, uint32_t mtx, uint8_t 
 extern void GXSetNumTexGens(uint8_t count);
 /* ninja_native.c, ninja_fast.c */
 extern int port_nm_active(void);
-extern uint32_t *port_nm_walk_note(const uint8_t *list);
+extern uint32_t *port_nm_walk_note(const uint8_t *list, int third_drawer);
 extern const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p, uint32_t skip, int flip);
 extern uint32_t port_nm_strip_result(void);
 extern int port_ninja_strips(void);
@@ -1603,7 +1603,7 @@ int port_nm_walk(int16_t *list, int32_t n, void *data)
     }
     {
         /* the list's own answer, kept by the model's entry while its bytes are those it was converted from */
-        uint32_t *note = port_nm_walk_note(p);
+        uint32_t *note = port_nm_walk_note(p, 0);
         int why;
         if (note && (*note >> 31) && (*note >> 8 & 0xFF) == type) {
             why = (int)(*note & 0xFF);
@@ -1720,7 +1720,7 @@ int port_nm_walk_hidden(int16_t *list, int32_t n, int32_t mode)
     if (mode < 1 || mode > 6) return 1; /* no walk at all */
     if (!port_gx_registers_ready_now() && !port_gx_recording_now()) return 0;
     {
-        uint32_t *note = port_nm_walk_note((const uint8_t *)list);
+        uint32_t *note = port_nm_walk_note((const uint8_t *)list, 0);
         if (!note || !(*note >> 31) || (*note >> 8 & 0xFF) != type || (*note & 0xFF)) return 0;
     }
     for (pass = first[mode]; pass <= last[mode]; pass++) {
@@ -2269,7 +2269,7 @@ int port_nm_walk_third(int16_t *list, int32_t n, void *data)
         return 0;
     }
     {
-        uint32_t *note = port_nm_walk_note(p);
+        uint32_t *note = port_nm_walk_note(p, 1);
         unsigned passes;
         int why;
         if (note && (*note >> 31) && (*note >> 8 & 0xFF) == type) {

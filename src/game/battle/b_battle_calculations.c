@@ -2,6 +2,7 @@
 #include "game/system/game_state.h"
 #ifdef PORT_GUEST
 #include "port_cheats.h"
+#include "port_battle_test.h"
 #endif
 
 extern s32 rand(void);
@@ -105,6 +106,7 @@ static s32 cheatedDamage(s32 damage, void *attacker, void *target)
         toParty |= lbl_80309DE4[slot] == target;
     }
     if (toParty) return port_cheat(PORT_CHEAT_HEALTH) ? 0 : damage;
+    if (port_battle_orders_on() && damage > 1) return 1;
     return fromParty && port_cheat(PORT_CHEAT_DAMAGE) ? 9999 : damage;
 }
 #endif
