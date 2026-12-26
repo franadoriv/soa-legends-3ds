@@ -16,7 +16,7 @@ extern s16* port_ninja_strip_set(u32 format, u32 strips, s16* p, NjPosNrm* v, u3
 /* A model's strip chunk from its mesh (port/host/ninja_native.c); the slots a strip chunk drawn the faithful
  * way reads, made first when a model drawn natively skipped them. */
 extern s32 port_nm_active(void);
-extern s16* port_nm_strips(u32 format, u32 strips, s16* p, u32 skip, s32 flip);
+extern s16* port_nm_strips(u32 format, u32 strips, s16* p, u32 skip);
 extern u32 port_nm_strip_result(void);
 extern void port_nm_make(s16* p, u32 strips, u32 skip);
 /* Measuring aids (ninja_native.c, SOAL_NJ_PROBE). */
@@ -254,7 +254,7 @@ void fn_802A49F4(s16* p, NjPosNrm* v, s32 hdr, s32 side, f32 scale) {
                 __GXBeginState();
                 return;
             }
-            if (port_nm_active() && port_nm_strips(fmt, hdr, p, nuv, flip)) {
+            if (port_nm_active() && port_nm_strips(fmt, hdr, p, nuv)) {
                 drawn = port_nm_strip_result();
                 if ((drawn >> 31) && flip) GXSetCullMode(back);
                 lbl_80347EF0 += drawn & 0x7FFFFFFF;

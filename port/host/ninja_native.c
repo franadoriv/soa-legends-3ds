@@ -1941,8 +1941,10 @@ void port_nm_state_send(void);          /* ... which the stream gets when the dr
 
 /* fn_802A49F4's strip chunk at `p` of the current model (or fn_802A2F84's, format 0: chunk 0x40, records of a slot
  * and `skip` shorts), as one NM_DRAW; the stream after it, or NULL when it
- * cannot be (the faithful way then, after port_nm_make). */
-const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p, uint32_t skip, int flip)
+ * cannot be (the faithful way then, after port_nm_make). The triangles of negative strips are always turned round, also
+ * when nothing is culled: a floor drawn so and the layer of light over it, drawn with one side culled, then give each
+ * triangle's corners in one order, and its depth is rounded alike in both (the layer had holes where it is clipped). */
+const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p, uint32_t skip)
 {
     NmEntry *e = current;
     NmStrips *s = NULL;
@@ -2033,7 +2035,7 @@ const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p
         }
         memcpy(to + 8, m, 48 * s->bone_count);
         to[0] = listed ? NM_LIST_DRAW : NM_DRAW;
-        to[1] = (uint8_t)((flip ? NM_FLIP : 0) | (format == 3 ? NM_FORMAT3 : 0) | (format == 0 ? NM_UNTEXTURED : 0) |
+        to[1] = (uint8_t)(NM_FLIP | (format == 3 ? NM_FORMAT3 : 0) | (format == 0 ? NM_UNTEXTURED : 0) |
                           port_nm_draw_flags);
         to[2] = (uint8_t)s->bone_count;
         to[3] = 0;

@@ -7,7 +7,7 @@
 /* A model's untextured strip chunk from its mesh (port/host/ninja_native.c), as fn_802A49F4's textured ones; the
  * slots it reads made first when it is drawn the faithful way after a model drawn natively skipped them. */
 extern s32 port_nm_active(void);
-extern s16* port_nm_strips(u32 format, u32 strips, s16* p, u32 skip, s32 flip);
+extern s16* port_nm_strips(u32 format, u32 strips, s16* p, u32 skip);
 extern u32 port_nm_strip_result(void);
 extern void port_nm_make_records(s16* p, u32 strips, u32 shorts);
 /* Else the strips drawn with one culling as one draw each (port/host/ninja_fast.c). */
@@ -544,7 +544,7 @@ void fn_802A2F84(s16* p, NjPosNrm* v, u32 hdr, s32 side) {
         if (port_nm_active() && (!flip || ((front ^ back) == 3 && front != 0 && back != 0))) {
             u32 drawn;
             GXSetCullMode(front);
-            if (port_nm_strips(0, hdr & 0x3fff, p, (hdr >> 14) & 3, flip)) {
+            if (port_nm_strips(0, hdr & 0x3fff, p, (hdr >> 14) & 3)) {
                 drawn = port_nm_strip_result();
                 if ((drawn >> 31) && flip) GXSetCullMode(back);
                 lbl_80347EF0 += drawn & 0x7FFFFFFF;

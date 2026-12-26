@@ -548,7 +548,7 @@ extern void GXSetNumTexGens(uint8_t count);
 /* ninja_native.c, ninja_fast.c */
 extern int port_nm_active(void);
 extern uint32_t *port_nm_walk_note(const uint8_t *list, int third_drawer);
-extern const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p, uint32_t skip, int flip);
+extern const uint8_t *port_nm_strips(uint32_t format, uint32_t strips, const uint8_t *p, uint32_t skip);
 extern uint32_t port_nm_strip_result(void);
 extern int port_ninja_strips(void);
 
@@ -1548,7 +1548,7 @@ static void walk_strips(const uint8_t *p, void *data, int cnt, int kind)
             /* the state itself goes with the draw (port_nm_state_send): none for a batch that is not drawn */
             nat.hold = native;
             port_nm_draw_flags = native ? NM_NATIVE_STATE : 0;
-            done = port_nm_strips(kind == 0x41 ? 2 : 3, hdr, p, skip, flip);
+            done = port_nm_strips(kind == 0x41 ? 2 : 3, hdr, p, skip);
             nat.hold = 0;
             port_nm_draw_flags = 0;
             if (done) {
@@ -1896,7 +1896,7 @@ static int walk_record_strips(const uint8_t *p, void *data, int cnt, int kind, u
             /* (the state: port_nm_state_send) */
             nat.hold = native;
             port_nm_draw_flags = native ? NM_NATIVE_STATE : 0;
-            done = port_nm_strips(kind == 0x41 ? 2 : 3, hdr, p, skip, flip);
+            done = port_nm_strips(kind == 0x41 ? 2 : 3, hdr, p, skip);
             nat.hold = 0;
             port_nm_draw_flags = 0;
             if (done) {
